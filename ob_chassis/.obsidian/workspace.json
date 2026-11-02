@@ -4,17 +4,26 @@
     "type": "split",
     "children": [
       {
-        "id": "cdbfa516fb684813",
+        "id": "69eb962cc95a73f5",
         "type": "tabs",
         "children": [
           {
-            "id": "2b419b724e4c5579",
+            "id": "0a89075922fe39df",
             "type": "leaf",
+            "pinned": true,
             "state": {
-              "type": "empty",
-              "state": {},
-              "icon": "lucide-file",
-              "title": "新标签页"
+              "type": "canvas",
+              "state": {
+                "file": "新架构/分层架构.canvas",
+                "viewState": {
+                  "x": -132.5,
+                  "y": -168.5,
+                  "zoom": -0.3106796703222369
+                }
+              },
+              "pinned": true,
+              "icon": "lucide-layout-dashboard",
+              "title": "分层架构"
             }
           }
         ]
@@ -95,6 +104,7 @@
             "state": {
               "type": "backlink",
               "state": {
+                "file": "新架构/分层架构.canvas",
                 "collapseAll": false,
                 "extraContext": false,
                 "sortOrder": "alphabetical",
@@ -113,6 +123,7 @@
             "state": {
               "type": "outgoing-link",
               "state": {
+                "file": "新架构/分层架构.canvas",
                 "linksCollapsed": false,
                 "unlinkedCollapsed": true
               },
@@ -155,6 +166,7 @@
             "state": {
               "type": "outline",
               "state": {
+                "file": "新架构/分层架构.canvas",
                 "followCursor": false,
                 "showSearch": false,
                 "searchQuery": ""
@@ -181,6 +193,27 @@
       "bases:新建数据库": false
     }
   },
-  "active": "2b419b724e4c5579",
-  "lastOpenFiles": []
+  "active": "0a89075922fe39df",
+  "lastOpenFiles": [
+    "其他/其他.md",
+    "其他",
+    "新架构/分层架构.canvas",
+    "新架构/舵向路径算法.md",
+    "新架构/状态估计.md",
+    "新架构/反馈预处理.md",
+    "新架构/wbc整车规划.md",
+    "新架构",
+    "方案/闭环.md",
+    "方案/重构计划.md",
+    "方案/输出.md",
+    "方案/打滑观测.md",
+    "方案/思路.canvas",
+    "方案/命令.md",
+    "方案/反馈处理.md",
+    "方案/反馈.md",
+    "方案/rls辨识.md",
+    "方案/rls摩擦辨识.md",
+    "方案/rls功率控制.md",
+    "方案"
+  ]
 }
