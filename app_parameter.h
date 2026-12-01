@@ -61,9 +61,10 @@
 #define APP_STEER_ID_RB 1u
 #define APP_STEER_ID_RF 3u
 
-/* M3508 转矩常数：当前未标定，填 1.0 表示"反馈扭矩的数值 = 电流 A"。
- * 只影响 DrvDJIMotorBroadcastData_s.torque 的物理含义，不影响通信检查。 */
-#define APP_WHEEL_TORQUE_CONSTANT 1.0f
+/* M3508 转矩常数 (Nm/A)：力分配输出的是 N·m，驱动用本值换算成电流 raw。
+ * 0.3 是 M3508 的典型值；实车标定后改这里（旧代码填 1.0 只是让数值等于电流 A，
+ * 力控用 1.0 会把力矩放大约 3 倍偏小）。 */
+#define APP_WHEEL_TORQUE_CONSTANT 0.3f
 /* GM6020 转矩常数：只用于把反馈电流换成扭矩（发送侧电压控制不经过它）。 */
 #define APP_STEER_TORQUE_CONSTANT 0.741f
 
@@ -99,9 +100,57 @@
 #define APP_STEER_CURRENT_I_LIMIT 16.0f // V
 #define APP_STEER_VOLT_MAX 18.0f        // 电流环输出电压限幅 (V)
 
-/* LF 舵阶跃整定默认值（Live Watch 可改；g_steer_test_enable 默认 0） */
-#define APP_STEER_TEST_STEP_RAD 0.40f
-#define APP_STEER_TEST_DELAY_S 1.0f
-#define APP_STEER_TEST_HOLD_S 2.0f
+/*============================================
+ *              轮向 / 力控（正解 + 3 PID + 分配器）
+ *============================================*/
+#define APP_WHEEL_GEAR_RATIO 19.0f // M3508 P19：电机侧 rad/s → 轮侧 rad/s
+
+/* 3 个速度/角速度 PID → 广义力 W = (Fx [N], Fy [N], Mz [N·m])。
+ * 初值照抄 half_rudder_chassis/app_chassis_force 的力控参数，4 舵全舵需重调。 */
+/* 实测下地：vx 指令 1.8m/s 时反馈只有 0.48，Fx 才 280N，估算电流 0.8A，
+ * 离 10A/轮的半限幅很远。先把速度环增益抬到 3 倍，积分限幅放大到 300N，
+ * 让闭环真正用上电机余量；如果出现高速抖动再往回收 Kp。 */
+#define APP_CHASSIS_VX_KP 1000.0f // N/(m/s)
+#define APP_CHASSIS_VX_KI 80.0f   // N/(m/s)/s
+#define APP_CHASSIS_VX_I_LIMIT 500.0f
+#define APP_CHASSIS_VY_KP 1000.0f
+#define APP_CHASSIS_VY_KI 80.0f
+#define APP_CHASSIS_VY_I_LIMIT 500.0f
+
+#define APP_CHASSIS_W_KP 80.0f           // N·m/(rad/s)
+#define APP_CHASSIS_W_KI 20.0f           // N·m/(rad/s)/s
+#define APP_CHASSIS_W_I_LIMIT 30.0f      // N·m
+#define APP_CHASSIS_VXY_DEADBAND 0.02f   // m/s
+#define APP_CHASSIS_VXY_OUT_LPF_RC 0.02f // s
+#define APP_CHASSIS_W_OUT_LPF_RC 0.07f   // s
+
+/* 双环 yaw：外环角度 PID → 速度给定；云台帧 w 作为外环前馈。
+ *   rate_cmd = PID_angle(θ_ref=0, θ, ff=w_ff)
+ *   Mz       = PID_rate(rate_cmd, w_imu)
+ * θ = 云台相对底盘夹角，正 = 云台在底盘逆时针方向，底盘要正转去追。
+ * 死区在 PID 外做（lib_pid 的死区会把前馈一起清零）。 */
+#define APP_CHASSIS_YAW_ANGLE_KP 3.0f // (rad/s)/rad
+#define APP_CHASSIS_YAW_ANGLE_KI 0.0f // 内环有积分，外环先 P
+#define APP_CHASSIS_YAW_ANGLE_KD 0.0f
+#define APP_CHASSIS_YAW_ANGLE_I_LIMIT 3.0f          // rad/s
+#define APP_CHASSIS_YAW_ANGLE_OUT_MAX 10.0f         // rad/s，外环输出（含前馈）限幅
+#define APP_CHASSIS_YAW_ANGLE_DEADZONE 0.034906585f // 2°
+/* 广义力 PID 输出限幅：按电机侧极限算，再取一半。
+ *   M3508 + C620：±20A，Kt=0.3Nm/A，P19 减速比 19，轮半径 0.05025m
+ *   单轮轮缘力 Fw = Kt*I*gear/R = 0.3*20*19/0.05025 = 2268.7N
+ *   Fx/Fy 全车最大 = 4*Fw = 9074.6N  → 一半 4537.3N
+ *   角点半径 r = sqrt(0.1535²+0.1535²) = 0.21708m
+ *   Mz 最大 = 4*Fw*r = 1969.9N·m      → 一半 985.0N·m
+ * 注意：这是电机/减速器能出的上限的一半，实际还会被轮胎摩擦、转向电机
+ * 和轮地附着限制；Kt/轮半径没标定时这两个值只能当量级参考。 */
+#define APP_CHASSIS_FX_MAX 4537.3f            // N
+#define APP_CHASSIS_FY_MAX 4537.3f            // N
+#define APP_CHASSIS_MZ_MAX 985.0f             // N·m
+#define APP_CHASSIS_YAW_FB_TIMEOUT_US 100000u // yaw DM4310 反馈新鲜度窗口
+
+/* 分配器切换：先只做最小范数解；QP 分支留宏，未实现时编译期报错。 */
+#define CHASSIS_ALLOCATOR_MIN_NORM 0
+#define CHASSIS_ALLOCATOR_QP 1
+#define CHASSIS_ALLOCATOR_SELECT CHASSIS_ALLOCATOR_MIN_NORM
 
 #endif // !__APP_PARAMETER_H

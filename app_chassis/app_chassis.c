@@ -1,26 +1,26 @@
 /**
  * @file app_chassis.c
- * @brief 全舵底盘：IMU + 云台 comm + 8 电机反馈 + **舵向 3 级 PID 位置控制**
+ * @brief 全舵底盘：IMU + 云台 comm + 舵向 3 级 PID + 正解/3 PID/力分配
  *
  * 当前内容：
- *   1) BMI088（drvlib_bmi088_kalman）+ 云台 ↔ 底盘 CAN comm；每拍更新 IMU、
- *      把底盘实测 yaw 角速度回传给云台。
+ *   1) BMI088 + 云台 ↔ 底盘 CAN comm；每拍更新 IMU、回传底盘实测速度。
  *   2) 4 轮向 M3508 + 4 舵向 GM6020_V 的驱动注册/配置与反馈快照。
  *   3) 舵向 4 路 LibMotor 三级级联 PID：位置 → 速度 → 电流/电压。
- *      参数、零点和方向照抄旧全舵车 app/half_rudder_chassis/app_chassis/app_chassis.c。
- *      **轮向还没有控制**，只收反馈；本文件只对 steer 组发 0x1FF。
+ *   4) 运动学正解（当前舵角 + 轮速 → 车体系 vx/vy），w 用 IMU；
+ *      3 个速度/角速度 PID → 广义力 W=(Fx,Fy,Mz)；
+ *      分配器（宏切换，当前只实现最小范数解）→ 各轮轮缘力矩 → M3508。
  *
- * 安全默认：g_steer_control_enable = 0、g_steer_test_enable = 0。
- * 上电后舵向收到的是 0V，不会自己动；要先在 Live Watch 里打开开关再整定。
- *   - 整定 LF：g_steer_test_enable = 1（阶跃序列见 ChassisSteerTestUpdate）
- *   - 正常 4 舵：g_steer_control_enable = 1，目标在 g_steer_target_rad[4]
- *     （舵轮侧 rad，0 = 正前方）
+ * 舵向和轮向都没有独立总开关：
+ *   舵向直接跟随运动学逆解目标；轮向力控直接跟随遥控器数据。
+ *   云台 comm 在线 + yaw DM4310 反馈新鲜 + 模式非 STOP 时才出力；
+ *   掉线 / STOP / θ 不可信时轮向 0 力矩。
  *
- * ⚠ 舵向零点 s_steer_zero 是旧车标定值，换车/重装舵轮后必须重新标定；
- *   若一使能就往某个固定角度转，先查零点，不要直接调 PID。
+ * ⚠ 舵向零点在 robot_def.h 的 MOTOR_STEER_*_OFFSET；轮向方向 s_wheel_dir 旧车全 REVERSE。
+ *   换车/重装后先架空核对零点和方向，再开力控。
+ * ⚠ 力分配用**当前实测舵角**，舵向按逆解目标跟踪；过渡期力方向会随舵角变化。
  *
  * 坐标系：x+ 前、y+ 左、z+ 上；w+ 绕 z 俯视逆时针。
- * CAN 分配、电机 ID 与 PID 参数见 app_parameter.h。
+ * CAN 分配、电机 ID、PID 与分配器参数见 app_parameter.h。
  */
 
 // app
@@ -36,9 +36,16 @@
 #include "comm_media_can_idseq.h"   // CAN IDSEQ 介质配置
 #include "comm_proto_ext.h"         // PROTO_EXT（汉明码 + CRC8）
 #include "drv_djimotor_broadcast.h" // M3508 / GM6020_V 一拖四广播
+#include "drv_dmmotor.h"            // 云台 yaw DM4310（CAN2 只读）
 #include "drv_daemon.h"             // DaemonIsOnline
+#include "drv_vofa.h"              // JustFloat 遥测（4 舵跟随曲线）
 #include "lib_motor.h"              // 舵向 3 级级联 PID + 反馈后处理
+#include "lib_chassis.h"            // 正解 / 力分配内核
+#include "lib_chassis_all_rudder.h" // 4 舵轮矩形四角几何
+#include "lib_pid.h"                // 3 个速度/角速度 PID
+#include "lib_math.h"               // vector3_t / cos / sin
 // bsp
+#include "bsp_dwt.h"        // DWT_GetTimeUs（yaw 反馈新鲜度）
 #include "bsp_log.h"        // 日志（LOG_UART 未开时为空实现）
 #include "bsp_sys_status.h" // BSP_ASSERT_APP_CALL
 // std
@@ -58,11 +65,11 @@ LOG_INSTANCE_DEF(g_chassis_log, "chassis", 20);
 COMM_DEF(gimbal_comm, MEDIA_CAN_IDSEQ, EXT, EXT, gimbal2chassis_data_t, 14, chassis2gimbal_data_t, 12, UNPACK_IN_ISR);
 
 /* 业务数据：rx 由 ISR 写、任务读；tx 由任务填、CommSend 发包 */
-gimbal2chassis_data_t g_gimbal2chassis_data = {0};
-chassis2gimbal_data_t g_chassis2gimbal_data = {0};
+static gimbal2chassis_data_t g_gimbal2chassis_data;
+static chassis2gimbal_data_t g_chassis2gimbal_data;
 
 /* 云台链路在线状态（daemon 判据） */
-volatile uint8_t g_chassis_comm_online = 0u;
+static uint8_t g_chassis_comm_online;
 
 /*============================================
  *              IMU（BMI088 + 卡尔曼）
@@ -79,7 +86,7 @@ static const BMI088_Calib_s s_bmi088_calib = {
 static LibImuTransform_Instance_s s_imu_itf;
 
 /* 底盘系 yaw 角速度 (rad/s，逆时针为正)：回传给云台 */
-volatile float g_chassis_imu_yaw_rate = 0.0f;
+static float g_chassis_imu_yaw_rate;
 
 /*============================================
  *              8 个电机（只通信、不控制）
@@ -163,6 +170,15 @@ static const LibMotorDirection_e s_steer_dir[APP_STEER_NUM] = {
     [APP_STEER_RF] = LIB_MOTOR_DIRECTION_REVERSE,
 };
 
+/* 轮向方向：旧全舵车实测 4 个轮向都 REVERSE（右侧 P19 镜像安装 + 零点已含 180°）。
+ * 正解时 raw 速度 × 本方向 = 车体系正方向；下发力矩时也乘本方向。 */
+static const LibMotorDirection_e s_wheel_dir[APP_WHEEL_NUM] = {
+    [APP_WHEEL_LF] = LIB_MOTOR_DIRECTION_NORMAL,
+    [APP_WHEEL_LB] = LIB_MOTOR_DIRECTION_NORMAL,
+    [APP_WHEEL_RB] = LIB_MOTOR_DIRECTION_NORMAL,
+    [APP_WHEEL_RF] = LIB_MOTOR_DIRECTION_NORMAL,
+};
+
 /* 舵向 3 级级联控制核（位置 → 速度 → 电流/电压） */
 LIB_MOTOR_INSTANCE_DEF(steer_ctrl_lf);
 LIB_MOTOR_INSTANCE_DEF(steer_ctrl_lb);
@@ -176,19 +192,29 @@ static LibMotorInstance *const s_steer_ctrl[APP_STEER_NUM] = {
 };
 
 /*============================================
- *              舵向整定 / 控制状态
+ *              正解 / 力控实例
  *============================================*/
-volatile uint8_t g_steer_control_enable = 0u; // 正常 4 舵位置控制总开关
-volatile uint8_t g_steer_test_enable = 0u;    // LF 阶跃整定，优先于正常控制
+/* 云台 yaw DM4310：与 comm 同在 CAN2（0x001 收令 / 0x011 回帧）。
+ * 本板只注册接收，从不 SetRef/SendCmd/Send，所以不会驱动云台 yaw。 */
+DRV_DMMOTOR_INSTANCE_DEF(gimbal_yaw_motor);
 
-volatile float g_steer_test_step_rad = APP_STEER_TEST_STEP_RAD;
-volatile float g_steer_test_delay_s = APP_STEER_TEST_DELAY_S;
-volatile float g_steer_test_hold_s = APP_STEER_TEST_HOLD_S;
-volatile uint8_t g_steer_test_state = 0u;
-volatile float g_steer_test_target_rad = 0.0f;
+/* 全舵运动学内核（4 舵轮矩形四角）与每次解算的反馈状态 */
+static LibChassisInstance_s s_chassis_ik;
+static LibChassisState_s s_chassis_state;
 
-/* 用户可写：正常 4 舵目标（舵轮侧 rad，0 = 正前方） */
-volatile float g_steer_target_rad[APP_STEER_NUM] = {0};
+/* 3 个速度/角速度 PID：vx, vy, w → 广义力 Fx, Fy, Mz。
+ * yaw 是双环：s_pid_yaw_angle（角度→速度给定）+ s_pid_w（速度→Mz）。 */
+static PIDInstance s_pid_vx;
+static PIDInstance s_pid_vy;
+static PIDInstance s_pid_yaw_angle;
+static PIDInstance s_pid_w;
+
+/*============================================
+ *              舵向目标 / 中间量
+ *============================================*/
+/* 正常 4 舵目标（舵轮侧 rad，0 = 正前方）：由运动学逆解每拍写入。
+ * 逆解在零速/无指令时返回 wheel_speed=0，此时保持上一拍目标不更新。 */
+static float g_steer_target_rad[APP_STEER_NUM];
 
 /* ================= 重要中间量（每拍在 ChassisSteerControl 更新，Live Watch 观察用）=================
  * 顺序统一 LF / LB / RB / RF。
@@ -203,24 +229,76 @@ volatile float g_steer_target_rad[APP_STEER_NUM] = {0};
  *   g_steer_*_err       三级环的误差
  *   g_steer_enable      该舵 LibMotor 当前使能状态
  *   g_steer_reverse     本拍是否选了 ±180° 反向解 */
-volatile int8_t g_steer_reverse[APP_STEER_NUM] = {0};
-volatile float g_steer_target_motor[APP_STEER_NUM] = {0};
-volatile float g_steer_joint_rad[APP_STEER_NUM] = {0};
-volatile float g_steer_speed[APP_STEER_NUM] = {0};
-volatile float g_steer_current[APP_STEER_NUM] = {0};
-volatile float g_steer_angle_out[APP_STEER_NUM] = {0};
-volatile float g_steer_speed_out[APP_STEER_NUM] = {0};
-volatile float g_steer_current_out[APP_STEER_NUM] = {0};
-volatile float g_steer_volt_cmd[APP_STEER_NUM] = {0};
-volatile float g_steer_angle_err[APP_STEER_NUM] = {0};
-volatile float g_steer_speed_err[APP_STEER_NUM] = {0};
-volatile float g_steer_current_err[APP_STEER_NUM] = {0};
-volatile uint8_t g_steer_enable[APP_STEER_NUM] = {0};
-volatile float g_steer_dt_s = 0.0f;
+static int8_t g_steer_reverse[APP_STEER_NUM];
+static float g_steer_target_motor[APP_STEER_NUM];
+static float g_steer_joint_rad[APP_STEER_NUM];
+static float g_steer_speed[APP_STEER_NUM];
+static float g_steer_current[APP_STEER_NUM];
+static float g_steer_angle_out[APP_STEER_NUM];
+static float g_steer_speed_out[APP_STEER_NUM];
+static float g_steer_current_out[APP_STEER_NUM];
+static float g_steer_volt_cmd[APP_STEER_NUM];
+static float g_steer_angle_err[APP_STEER_NUM];
+static float g_steer_speed_err[APP_STEER_NUM];
+static float g_steer_current_err[APP_STEER_NUM];
+static uint8_t g_steer_enable[APP_STEER_NUM];
+static float g_steer_dt_s;
+
+/* ================= 正解 / 力控重要中间量（每拍更新，Live Watch 观察用）=================
+ *   g_chassis_theta         云台相对底盘夹角 θ (rad，逆时针为正)
+ *   g_chassis_theta_valid   1 = 收到过 yaw DM4310 反馈
+ *   g_chassis_vx/vy_fb      正解反馈（车体系 m/s）
+ *   g_chassis_forward_w     正解角速度（仅对照，不参与控制）
+ *   g_chassis_w_fb          参与控制的角速度 = IMU yaw rate (rad/s)
+ *   g_chassis_vx/vy_cmd     旋转到车体系后的目标 (m/s)
+ *   g_chassis_w_cmd         外环角度 PID 输出 = 内环速度给定（含云台 w 前馈）
+ *   g_chassis_yaw_err       外环角度误差（死区内为 0）
+ *   g_chassis_yaw_corr      外环 PID 输出（不含前馈）
+ *   g_chassis_w_ff          云台帧 w 前馈
+ *   g_chassis_cmd_valid     1 = 云台指令有效（comm + θ + 非 STOP），逆解/力控用
+ *   g_chassis_ik_steer_target[4]  逆解期望舵角（舵轮侧 rad）
+ *   g_chassis_ik_wheel_speed[4]   逆解期望轮速大小（轮侧 rad/s，无符号）
+ *   g_chassis_wrench_fx/fy/mz  vx/vy 单环 + yaw 内环速度 PID 输出 = 广义力
+ *   g_chassis_wheel_torque     分配器输出：轮缘力矩 (N·m，沿当前舵向)
+ *   g_chassis_wheel_motor_torque 换到电机侧并乘方向后的下发值 (N·m)
+ *   g_chassis_lateral_force    分配器侧向力 (N，本阶段不参与舵向)
+ *   g_chassis_alloc_ok         1 = 分配器求解成功
+ *   g_chassis_force_dt_s       本拍 dt (s) */
+static float g_chassis_theta;
+static uint8_t g_chassis_theta_valid;
+static float g_chassis_vx_fb;
+static float g_chassis_vy_fb;
+static float g_chassis_forward_w;
+static float g_chassis_w_fb;
+static float g_chassis_vx_cmd;
+static float g_chassis_vy_cmd;
+static float g_chassis_w_cmd;
+/* 跟随/过洞的 yaw 对齐外环中间量 */
+static float g_chassis_yaw_err;  // wrap(θ - 0)，rad
+static float g_chassis_yaw_corr; // 角度环 P+I+D (rad/s)
+static float g_chassis_w_ff;     // 云台帧 w 前馈 (rad/s)
+static uint8_t g_chassis_cmd_valid;
+static float g_chassis_ik_steer_target[APP_STEER_NUM];
+static float g_chassis_ik_wheel_speed[APP_STEER_NUM];
+static float g_chassis_wrench_fx;
+static float g_chassis_wrench_fy;
+static float g_chassis_wrench_mz;
+static float g_chassis_wheel_torque[APP_WHEEL_NUM];
+static float g_chassis_wheel_motor_torque[APP_WHEEL_NUM];
+static float g_chassis_lateral_force[APP_WHEEL_NUM];
+static uint8_t g_chassis_alloc_ok;
+static float g_chassis_force_dt_s;
+/* 力控运行条件诊断：g_chassis_force_block 的位含义
+ *   bit0 = 云台 comm 不在线
+ *   bit1 = yaw DM4310 反馈不新鲜（θ 不可信）
+ *   bit2 = 云台模式是 CHASSIS_MODE_STOP
+ * g_chassis_force_run = 1 表示三个条件全满足、本拍真正进了力控。 */
+static uint8_t g_chassis_force_block;
+static uint8_t g_chassis_force_run;
 
 /* 最新反馈快照：GetData 按值拷贝，不阻塞 ISR；下一阶段控制直接用这两个数组。 */
-DrvDJIMotorBroadcastData_s g_chassis_wheel_data[APP_WHEEL_NUM];
-DrvDJIMotorBroadcastData_s g_chassis_steer_data[APP_STEER_NUM];
+static DrvDJIMotorBroadcastData_s g_chassis_wheel_data[APP_WHEEL_NUM];
+static DrvDJIMotorBroadcastData_s g_chassis_steer_data[APP_STEER_NUM];
 
 /*============================================
  *              回调 / 内部函数
@@ -285,8 +363,6 @@ static void ChassisMotorsInit(void)
 /* ---- 舵向 LibMotor：3 级级联 位置 → 速度 → 电流/电压 ----
  * 末级 CURRENT 的输出按电压 V 解释（GM6020_V 的 SetRef 单位就是 V），
  * 所以电流环 PI 的增益单位是 V/A。4 个舵共用这一套参数。 */
-#define APP_STEER_TEST_INDEX APP_STEER_LF
-
 static void ChassisConfigSteerCtrl(uint8_t i)
 {
     const LibMotor_Config_s cfg = {
@@ -376,31 +452,6 @@ static void ChassisMotorFeedbackUpdate(void)
         g_chassis_steer_data[i] = DrvDJIMotorBroadcastGetData(s_steer_motors[i]);
 }
 
-/* ---- 舵向控制：总开关 → LibMotor 使能边沿 ---- */
-static void ChassisSteerApplyEnable(uint8_t on)
-{
-    static uint8_t last_on = 0u;
-    if (on == last_on)
-        return;
-
-    for (uint8_t i = 0u; i < (uint8_t)APP_STEER_NUM; i++)
-    {
-        if (on != 0u)
-            LibMotorEnable(s_steer_ctrl[i]);
-        else
-            LibMotorDisable(s_steer_ctrl[i]);
-    }
-
-    /* 失能时清掉 ±180° 反向解状态，下次从正解重新判 */
-    if (on == 0u)
-    {
-        for (uint8_t i = 0u; i < (uint8_t)APP_STEER_NUM; i++)
-            g_steer_reverse[i] = 0;
-    }
-
-    last_on = on;
-}
-
 /* ---- 把一舵的 LibMotor 结果/三级环中间量刷进文件全局（Live Watch） ---- */
 static void ChassisSteerSnapshot(uint8_t i, float target_motor, float volt_cmd)
 {
@@ -421,20 +472,6 @@ static void ChassisSteerSnapshot(uint8_t i, float target_motor, float volt_cmd)
     g_steer_current_err[i] = ctrl->pid[LIB_MOTOR_STAGE_CURRENT].error;
 
     g_steer_enable[i] = ctrl->enable;
-}
-
-/* 失能/未参与控制时把该舵的中间量清零，避免 Live Watch 里看到上一拍的旧输出 */
-static void ChassisSteerClearSnapshot(uint8_t i)
-{
-    g_steer_target_motor[i] = 0.0f;
-    g_steer_angle_out[i] = 0.0f;
-    g_steer_speed_out[i] = 0.0f;
-    g_steer_current_out[i] = 0.0f;
-    g_steer_volt_cmd[i] = 0.0f;
-    g_steer_angle_err[i] = 0.0f;
-    g_steer_speed_err[i] = 0.0f;
-    g_steer_current_err[i] = 0.0f;
-    g_steer_enable[i] = 0u;
 }
 
 /* ---- 4 舵位置闭环：3 级 PID + ±180° 等价解 ----
@@ -482,130 +519,398 @@ static void ChassisSteerControlUpdate(float dt_s)
     }
 }
 
-/* ---- LF 舵 3 级 PID 阶跃整定（照抄旧全舵车）----
- * 使能后先保持 0（正前方）g_steer_test_delay_s，再在 ±step 之间按 hold 方波翻转。
- * 只调 LF，4 个舵共用参数；正常控制此时被强制失能。 */
-static void ChassisSteerTestUpdate(float dt_s, uint8_t test_on)
-{
-    static uint8_t prev_on = 0u;
-    static float t = 0.0f;
-
-    LibMotorInstance *ctrl = s_steer_ctrl[APP_STEER_TEST_INDEX];
-    DrvDJIMotorBroadcast_s *motor = s_steer_motors[APP_STEER_TEST_INDEX];
-
-    if (test_on == 0u)
-    {
-        if (prev_on != 0u)
-        {
-            LibMotorDisable(ctrl);
-            DrvDJIMotorBroadcastSetRef(motor, 0.0f);
-        }
-        prev_on = 0u;
-        t = 0.0f;
-        g_steer_test_state = 0u;
-        g_steer_test_target_rad = 0.0f;
-        return;
-    }
-
-    if (prev_on == 0u)
-        t = 0.0f;
-    prev_on = 1u;
-    LibMotorEnable(ctrl); // 正常控制路径会把所有舵失能，这里补回来
-
-    t += dt_s;
-
-    const float delay = (g_steer_test_delay_s > 0.0f) ? g_steer_test_delay_s : 0.0f;
-    float hold = g_steer_test_hold_s;
-    if (hold < 0.1f)
-        hold = 0.1f;
-    float step = g_steer_test_step_rad;
-    if (step < 0.0f)
-        step = -step;
-    if (step > 1.0f)
-        step = 1.0f;
-
-    float target = 0.0f;
-    if (t >= delay)
-    {
-        const uint32_t phase = (uint32_t)((t - delay) / hold);
-        if ((phase & 1u) == 0u)
-        {
-            target = step;
-            g_steer_test_state = 1u;
-        }
-        else
-        {
-            target = -step;
-            g_steer_test_state = 2u;
-        }
-    }
-    else
-    {
-        g_steer_test_state = 0u;
-    }
-    g_steer_test_target_rad = target;
-
-    const DrvDJIMotorBroadcastData_s sd = DrvDJIMotorBroadcastGetData(motor);
-    const LibMotorFeedback_s fb = {
-        .position = sd.position,
-        .speed = sd.speed,
-        .current = sd.current,
-        .timestamp_us = sd.timestamp_us,
-    };
-    const float target_motor = target * APP_STEER_GEAR_RATIO;
-    const float out = LibMotorSetRef(ctrl, target_motor, &fb, dt_s);
-    DrvDJIMotorBroadcastSetRef(motor, out);
-
-    ChassisSteerSnapshot(APP_STEER_TEST_INDEX, target_motor, out);
-}
-
-/* ---- 舵向总入口：整定优先，其次正常 4 舵位置控制；每拍发一次广播组 ---- */
+/* ---- 舵向总入口：逆解目标 → 3 级 PID，每拍发一次广播组 ---- */
 static void ChassisSteerControl(float dt_s)
 {
     g_steer_dt_s = dt_s;
-
-    if (g_steer_test_enable != 0u)
-    {
-        ChassisSteerApplyEnable(0u);
-        ChassisSteerTestUpdate(dt_s, 1u);
-        for (uint8_t i = 0u; i < (uint8_t)APP_STEER_NUM; i++)
-        {
-            if (i != (uint8_t)APP_STEER_TEST_INDEX)
-            {
-                DrvDJIMotorBroadcastSetRef(s_steer_motors[i], 0.0f);
-                ChassisSteerClearSnapshot(i);
-            }
-        }
-        DrvDJIMotorBroadcastGroupSend(&steer_group);
-        return;
-    }
-
-    ChassisSteerTestUpdate(dt_s, 0u);
-    ChassisSteerApplyEnable(g_steer_control_enable);
-
-    if (g_steer_control_enable != 0u)
-    {
-        ChassisSteerControlUpdate(dt_s);
-    }
-    else
-    {
-        for (uint8_t i = 0u; i < (uint8_t)APP_STEER_NUM; i++)
-        {
-            DrvDJIMotorBroadcastSetRef(s_steer_motors[i], 0.0f);
-            ChassisSteerClearSnapshot(i);
-        }
-    }
-
+    ChassisSteerControlUpdate(dt_s);
     DrvDJIMotorBroadcastGroupSend(&steer_group);
 }
 
-/* ---- 回传底盘反馈：本阶段 vx/vy 还没有正解（给 0），w 用 IMU 实测 ---- */
+/*============================================
+ *        正解 / 3 PID / 广义力分配
+ *============================================*/
+/* 云台 yaw DM4310：CAN2 只读，0x001 收令 / 0x011 回帧；本板从不发送。 */
+static void ChassisYawInit(void)
+{
+    BSP_ASSERT_APP_CALL(DrvDMMotorRegister(&gimbal_yaw_motor));
+
+    const DrvDMMotorConfig_s cfg = {
+        .can_e = APP_CHASSIS_COMM_CAN,
+        .can_id = 0x001u,
+        .master_id = 0x011u,
+        .pos_max = M_PI,
+        .vel_range = 30.0f,
+        .t_range = 10.0f,
+        .reload_count = 0u, // 只读，不挂看门狗
+        .fault_action = DAEMON_FAULT_NONE,
+        .timeout_ms = 1u,
+    };
+    BSP_ASSERT_APP_CALL(DrvDMMotorConfig(&gimbal_yaw_motor, &cfg));
+}
+
+/* 全舵运动学内核：矩形四角，轮序 LF/LB/RB/RF。 */
+static void ChassisKinematicsInit(void)
+{
+    const LibChassisAllRudderGeom_s geom = {
+        .half_len = CHASSIS_HALF_LEN,
+        .half_width = CHASSIS_HALF_WIDTH,
+        .radius = CHASSIS_WHEEL_RADIUS,
+    };
+    BSP_ASSERT_APP_CALL(LibChassisAllRudderInit(&s_chassis_ik, &geom));
+    s_chassis_state = (LibChassisState_s){0};
+}
+
+/* 3 个速度/角速度 PID：参数见 app_parameter.h（初值照抄旧力控底盘）。 */
+static void ChassisForcePidInit(void)
+{
+    const PID_Init_Config_s vx_cfg = {
+        .kp = APP_CHASSIS_VX_KP,
+        .ki = APP_CHASSIS_VX_KI,
+        .kd = 0.0f,
+        .integral_limit = APP_CHASSIS_VX_I_LIMIT,
+        .deadband = APP_CHASSIS_VXY_DEADBAND,
+        .out_lpf_rc = APP_CHASSIS_VXY_OUT_LPF_RC,
+        .out_max = APP_CHASSIS_FX_MAX,
+        .out_min = -APP_CHASSIS_FX_MAX,
+        .config_mask = PID_ENABLE_INTEGRAL_LIMIT | PID_ENABLE_DEADBAND | PID_ENABLE_OUTPUT_FILTER | PID_ENABLE_OUTPUT_LIMIT,
+    };
+    const PID_Init_Config_s vy_cfg = {
+        .kp = APP_CHASSIS_VY_KP,
+        .ki = APP_CHASSIS_VY_KI,
+        .kd = 0.0f,
+        .integral_limit = APP_CHASSIS_VY_I_LIMIT,
+        .deadband = APP_CHASSIS_VXY_DEADBAND,
+        .out_lpf_rc = APP_CHASSIS_VXY_OUT_LPF_RC,
+        .out_max = APP_CHASSIS_FY_MAX,
+        .out_min = -APP_CHASSIS_FY_MAX,
+        .config_mask = PID_ENABLE_INTEGRAL_LIMIT | PID_ENABLE_DEADBAND | PID_ENABLE_OUTPUT_FILTER | PID_ENABLE_OUTPUT_LIMIT,
+    };
+    const PID_Init_Config_s yaw_angle_cfg = {
+        .kp = APP_CHASSIS_YAW_ANGLE_KP,
+        .ki = APP_CHASSIS_YAW_ANGLE_KI,
+        .kd = APP_CHASSIS_YAW_ANGLE_KD,
+        .integral_limit = APP_CHASSIS_YAW_ANGLE_I_LIMIT,
+        .deadband = 0.0f, // 死区在 PID 外做，避免把前馈一起清零
+        .error_normalize_range = M_2PI,
+        .out_max = APP_CHASSIS_YAW_ANGLE_OUT_MAX,
+        .out_min = -APP_CHASSIS_YAW_ANGLE_OUT_MAX,
+        .config_mask = PID_ENABLE_INTEGRAL_LIMIT | PID_ENABLE_ERROR_NORMALIZE | PID_ENABLE_OUTPUT_LIMIT,
+    };
+    const PID_Init_Config_s w_cfg = {
+        .kp = APP_CHASSIS_W_KP,
+        .ki = APP_CHASSIS_W_KI,
+        .kd = 0.0f,
+        .integral_limit = APP_CHASSIS_W_I_LIMIT,
+        .deadband = 0.0f, // yaw 不能开死区：lib_pid 死区分支会把积分清零
+        .out_lpf_rc = APP_CHASSIS_W_OUT_LPF_RC,
+        .out_max = APP_CHASSIS_MZ_MAX,
+        .out_min = -APP_CHASSIS_MZ_MAX,
+        .config_mask = PID_ENABLE_INTEGRAL_LIMIT | PID_ENABLE_OUTPUT_FILTER | PID_ENABLE_OUTPUT_LIMIT,
+    };
+
+    LibPIDInit(&s_pid_vx, &vx_cfg);
+    LibPIDInit(&s_pid_vy, &vy_cfg);
+    LibPIDInit(&s_pid_yaw_angle, &yaw_angle_cfg);
+    LibPIDInit(&s_pid_w, &w_cfg);
+    LibPIDReset(&s_pid_vx);
+    LibPIDReset(&s_pid_vy);
+    LibPIDReset(&s_pid_yaw_angle);
+    LibPIDReset(&s_pid_w);
+}
+
+/* 云台遥控 → 车体系目标；同时给出 cmd_valid。
+ * yaw 是双环：这里跑外环角度 PID（输出速度给定），云台帧 w 作为外环前馈；
+ * 内环速度 PID 在 ChassisForcePidUpdate 里跑。 */
+static void ChassisCommandUpdate(float dt_s)
+{
+    g_chassis_cmd_valid = 0u;
+    g_chassis_vx_cmd = 0.0f;
+    g_chassis_vy_cmd = 0.0f;
+    g_chassis_w_cmd = 0.0f;
+    g_chassis_yaw_err = 0.0f;
+    g_chassis_yaw_corr = 0.0f;
+
+    if ((g_chassis_comm_online == 0u) || (g_chassis_theta_valid == 0u) || (g_gimbal2chassis_data.enabled == CHASSIS_MODE_STOP))
+    {
+        LibPIDReset(&s_pid_yaw_angle);
+        return;
+    }
+
+    const float c = Lib_Math_Cos(g_chassis_theta);
+    const float s = Lib_Math_Sin(g_chassis_theta);
+    g_chassis_vx_cmd = c * g_gimbal2chassis_data.vx - s * g_gimbal2chassis_data.vy;
+    g_chassis_vy_cmd = s * g_gimbal2chassis_data.vx + c * g_gimbal2chassis_data.vy;
+
+    const chassis_mode mode = g_gimbal2chassis_data.enabled;
+    g_chassis_w_ff = g_gimbal2chassis_data.w;
+
+    if ((mode == CHASSIS_MODE_NORMAL) || (mode == CHASSIS_MODE_HOLE))
+    {
+        /* 外环角度 PID：θ_ref = 0（对齐云台指向），云台帧 w 作前馈。
+         * 死区在 PID 外做：死区内把误差置 0，前馈仍然保留。 */
+        /* 注意符号：θ = θ_gimbal - θ_chassis，所以 dθ/dt = -w。
+         * 要让 θ→0，θ>0 时底盘必须正转（w>0）。因此外环 error 取 +θ，
+         * 不是 -θ；取反会变成正反馈，θ 直接冲到 ±π。 */
+        float yaw_err = Lib_Math_WrapAngleNegPIToPI(g_chassis_theta - 0.0f);
+        if (Lib_Math_Fabs(yaw_err) < APP_CHASSIS_YAW_ANGLE_DEADZONE)
+            yaw_err = 0.0f;
+
+        /* 让 PID 的 error 直接等于死区处理后的 yaw_err：
+         * setpoint - measure = (theta + yaw_err) - theta = yaw_err */
+        const float setpoint = g_chassis_theta + yaw_err;
+        g_chassis_w_cmd = LibPIDCalculate(&s_pid_yaw_angle, setpoint, g_chassis_theta, g_chassis_w_ff, dt_s);
+        g_chassis_yaw_err = yaw_err;
+        g_chassis_yaw_corr = s_pid_yaw_angle.p_out + s_pid_yaw_angle.i_out + s_pid_yaw_angle.d_out;
+    }
+    else
+    {
+        /* FREE：不跟随云台；GYRO：底盘自转目标还没实现，先给 0 */
+        LibPIDReset(&s_pid_yaw_angle);
+        g_chassis_w_cmd = 0.0f;
+    }
+
+    g_chassis_cmd_valid = 1u;
+}
+
+/* 运动学逆解：车体系 twist → 4 个期望舵角（舵轮侧 rad）。
+ * LibChassisInverse 返回的 steer_target 是任意区间的期望轮向，不做 ±180° 选择；
+ * 选择在 ChassisSteerControlUpdate 里按"离当前角最近、误差≤90°"做。
+ * wheel_speed == 0 表示该轮回转中心速度≈0，不需要转向：保持上一拍目标。 */
+static void ChassisKinematicsInverseUpdate(void)
+{
+    if (g_chassis_cmd_valid == 0u)
+        return;
+
+    const vector3_t twist = {
+        .x = g_chassis_vx_cmd,
+        .y = g_chassis_vy_cmd,
+        .z = g_chassis_w_cmd,
+    };
+    LibChassisRef_s ref = {0};
+    LibChassisInverse(&s_chassis_ik, twist, &ref);
+
+    for (uint8_t i = 0u; i < (uint8_t)APP_STEER_NUM; i++)
+    {
+        g_chassis_ik_steer_target[i] = ref.steer_target[i];
+        g_chassis_ik_wheel_speed[i] = ref.wheel_speed[i];
+
+        if (ref.wheel_speed[i] > 0.0f)
+            g_steer_target_rad[i] = ref.steer_target[i];
+    }
+}
+
+/* 读云台 yaw 反馈 → θ = wrap(yaw - 机械零位)。没有新鲜反馈时 θ=0 且判无效，
+ * 力控不允许在 θ 不可信时出力（否则把操作者系速度转错方向）。 */
+static void ChassisYawUpdate(void)
+{
+    const DrvDMMotorData_s d = DrvDMMotorGetData(&gimbal_yaw_motor);
+    const uint64_t now_us = DWT_GetTimeUs();
+
+    if ((d.timestamp_us == 0u) || (now_us < d.timestamp_us) || ((now_us - d.timestamp_us) > (uint64_t)APP_CHASSIS_YAW_FB_TIMEOUT_US))
+    {
+        g_chassis_theta = 0.0f;
+        g_chassis_theta_valid = 0u;
+        return;
+    }
+
+    g_chassis_theta = Lib_Math_WrapAngleNegPIToPI(d.position - chassis_gimbal_offset);
+    g_chassis_theta_valid = 1u;
+}
+
+/* 运动学正解：当前舵角 + 轮速 → 车体系 vx, vy（w 用 IMU 的，不取正解 w）。
+ * 轮速是电机侧 raw，先乘方向、除减速比换成轮侧 rad/s；舵角是 g_steer_joint_rad。 */
+static void ChassisKinematicsForwardUpdate(void)
+{
+    for (uint8_t i = 0u; i < (uint8_t)APP_WHEEL_NUM; i++)
+    {
+        s_chassis_state.steer_angle[i] = g_steer_joint_rad[i];
+        s_chassis_state.wheel_speed[i] = g_chassis_wheel_data[i].speed * (float)s_wheel_dir[i] / APP_WHEEL_GEAR_RATIO;
+    }
+
+    vector3_t twist = {0};
+    if (LibChassisForward(&s_chassis_ik, &s_chassis_state, &twist) == 0)
+    {
+        g_chassis_vx_fb = twist.x;
+        g_chassis_vy_fb = twist.y;
+        g_chassis_forward_w = twist.z;
+    }
+    else
+    {
+        g_chassis_vx_fb = 0.0f;
+        g_chassis_vy_fb = 0.0f;
+        g_chassis_forward_w = 0.0f;
+    }
+
+    /* 控制用 w 取 IMU（轮速正解出来的 w 只做对照） */
+    g_chassis_w_fb = g_chassis_imu_yaw_rate;
+}
+
+/* 操作者系目标 → 车体系：v_body = R(θ)·v_op，θ = 云台相对底盘夹角。
+ * 云台帧 vx/vy 是操作者系（推前 = 朝云台指向），这里必须转一次。 */
+static void ChassisForcePidUpdate(float dt_s)
+{
+    /* 目标已在 ChassisCommandUpdate 里转到车体系 */
+    g_chassis_wrench_fx = LibPIDCalculate(&s_pid_vx, g_chassis_vx_cmd, g_chassis_vx_fb, 0.0f, dt_s);
+    g_chassis_wrench_fy = LibPIDCalculate(&s_pid_vy, g_chassis_vy_cmd, g_chassis_vy_fb, 0.0f, dt_s);
+    g_chassis_wrench_mz = LibPIDCalculate(&s_pid_w, g_chassis_w_cmd, g_chassis_w_fb, 0.0f, dt_s);
+}
+
+/* 广义力 → 各轮轮缘力矩 + 舵轮侧向力。
+ * 当前只实现最小范数解（lib_chassis 的 (J⁺)ᵀ·W）；QP 分支留宏，未实现直接编译报错。 */
+static void ChassisAllocateWrench(void)
+{
+#if CHASSIS_ALLOCATOR_SELECT == CHASSIS_ALLOCATOR_MIN_NORM
+    const vector3_t wrench = {
+        .x = g_chassis_wrench_fx,
+        .y = g_chassis_wrench_fy,
+        .z = g_chassis_wrench_mz,
+    };
+    LibChassisTorque_s out;
+
+    if (LibChassisAllocateTorque(&s_chassis_ik, &s_chassis_state, wrench, &out) == 0)
+    {
+        g_chassis_alloc_ok = 1u;
+        for (uint8_t i = 0u; i < (uint8_t)APP_WHEEL_NUM; i++)
+        {
+            g_chassis_wheel_torque[i] = out.wheel_torque[i];
+            g_chassis_lateral_force[i] = out.lateral_force[i];
+        }
+    }
+    else
+    {
+        g_chassis_alloc_ok = 0u;
+        for (uint8_t i = 0u; i < (uint8_t)APP_WHEEL_NUM; i++)
+        {
+            g_chassis_wheel_torque[i] = 0.0f;
+            g_chassis_lateral_force[i] = 0.0f;
+        }
+    }
+#elif CHASSIS_ALLOCATOR_SELECT == CHASSIS_ALLOCATOR_QP
+#error "CHASSIS_ALLOCATOR_QP 暂未实现；先把 CHASSIS_ALLOCATOR_SELECT 设为 MIN_NORM"
+#else
+#error "CHASSIS_ALLOCATOR_SELECT 非法"
+#endif
+}
+
+/* 轮缘力矩 → 电机侧力矩 → 0x200 广播。
+ * 轮缘力矩 / 减速比 = 电机侧力矩；再乘轮向方向（旧车 4 个都 REVERSE）。
+ * M3508 驱动的 torque_constant = APP_WHEEL_TORQUE_CONSTANT（Nm/A），
+ * 这里给的是电机侧 N·m，驱动自己换算成电流 raw。 */
+static void ChassisWheelOutput(uint8_t enable)
+{
+    for (uint8_t i = 0u; i < (uint8_t)APP_WHEEL_NUM; i++)
+    {
+        float motor_torque = 0.0f;
+        if (enable != 0u)
+        {
+            motor_torque = g_chassis_wheel_torque[i] / APP_WHEEL_GEAR_RATIO * (float)s_wheel_dir[i];
+        }
+        else
+        {
+            g_chassis_wheel_torque[i] = 0.0f;
+            g_chassis_lateral_force[i] = 0.0f;
+        }
+
+        g_chassis_wheel_motor_torque[i] = motor_torque;
+        DrvDJIMotorBroadcastSetRef(s_wheel_motors[i], motor_torque);
+    }
+
+    DrvDJIMotorBroadcastGroupSend(&wheel_group);
+}
+
+/* 力控总入口（没有独立总开关，直接跟随遥控器/云台数据）：
+ *   run 条件 = 云台 comm 在线 + yaw 反馈新鲜 + 云台模式非 STOP。
+ * 不满足时 3 个 PID 复位、轮向 0 力矩（不是刹车），但仍每拍做正解供观察。 */
+static void ChassisForceControl(float dt_s)
+{
+    g_chassis_force_dt_s = dt_s;
+
+    ChassisKinematicsForwardUpdate();
+
+    uint8_t block = 0u;
+    if (g_chassis_comm_online == 0u)
+        block |= 0x01u;
+    if (g_chassis_theta_valid == 0u)
+        block |= 0x02u;
+    if (g_gimbal2chassis_data.enabled == CHASSIS_MODE_STOP)
+        block |= 0x04u;
+
+    g_chassis_force_block = block;
+    g_chassis_force_run = (uint8_t)((block == 0u) ? 1u : 0u);
+
+    if (block != 0u)
+    {
+        LibPIDReset(&s_pid_vx);
+        LibPIDReset(&s_pid_vy);
+        LibPIDReset(&s_pid_w);
+        g_chassis_wrench_fx = 0.0f;
+        g_chassis_wrench_fy = 0.0f;
+        g_chassis_wrench_mz = 0.0f;
+        g_chassis_alloc_ok = 0u;
+        ChassisWheelOutput(0u);
+        return;
+    }
+
+    ChassisForcePidUpdate(dt_s);
+    ChassisAllocateWrench();
+    ChassisWheelOutput(g_chassis_alloc_ok);
+}
+
+/* ---- 回传底盘反馈：vx/vy 用运动学正解，w 用 IMU 实测 ---- */
 static void ChassisSendFeedback(void)
 {
-    g_chassis2gimbal_data.vx = 0.0f;
-    g_chassis2gimbal_data.vy = 0.0f;
-    g_chassis2gimbal_data.w = g_chassis_imu_yaw_rate;
+    g_chassis2gimbal_data.vx = g_chassis_vx_fb;
+    g_chassis2gimbal_data.vy = g_chassis_vy_fb;
+    g_chassis2gimbal_data.w = g_chassis_w_fb;
     (void)CommSend(&gimbal_comm, (const uint8_t *)&g_chassis2gimbal_data);
+}
+
+/* ---- VOFA 4 舵跟随曲线（JustFloat，500Hz）----
+ *   CH1~4：目标舵角（舵轮侧 rad，已含 ±180° 反向解）
+ *   CH5~8：实测舵角（舵轮侧 rad）
+ * 顺序 LF / LB / RB / RF。 */
+/* ---- VOFA：vx/vy/角度/角速度 4 个 PID + 4 舵跟随曲线（JustFloat，500Hz）----
+ *   CH1~4   vx PID：目标 / 反馈 / 误差 / 输出 Fx
+ *   CH5~8   vy PID：目标 / 反馈 / 误差 / 输出 Fy
+ *   CH9~12  yaw 角度 PID：目标(0) / θ / yaw_err / 输出(P+I+D，rad/s)
+ *   CH13~16 yaw 速度 PID：目标 w_cmd(含前馈) / w_fb / 误差 / 输出 Mz
+ *   CH17~20 舵向目标（舵轮侧 rad，含 ±180° 反向解）
+ *   CH21~24 舵向实测（舵轮侧 rad）
+ *   CH25    遥控器原始 w（前馈，rad/s；CH12 + CH25 ≈ CH13）
+ * 顺序 LF / LB / RB / RF。调试阶段 vx/vy 目标直接取遥控器指令。 */
+static void ChassisVofaSend(void)
+{
+    VofaSetChannel(1, g_chassis_vx_cmd);
+    VofaSetChannel(2, g_chassis_vx_fb);
+    VofaSetChannel(3, g_chassis_vx_cmd - g_chassis_vx_fb);
+    VofaSetChannel(4, g_chassis_wrench_fx);
+
+    VofaSetChannel(5, g_chassis_vy_cmd);
+    VofaSetChannel(6, g_chassis_vy_fb);
+    VofaSetChannel(7, g_chassis_vy_cmd - g_chassis_vy_fb);
+    VofaSetChannel(8, g_chassis_wrench_fy);
+
+    VofaSetChannel(9, 0.0f); // θ_ref = 0
+    VofaSetChannel(10, g_chassis_theta);
+    VofaSetChannel(11, g_chassis_yaw_err);
+    VofaSetChannel(12, g_chassis_yaw_corr);
+
+    VofaSetChannel(13, g_chassis_w_cmd);
+    VofaSetChannel(14, g_chassis_w_fb);
+    VofaSetChannel(15, g_chassis_w_cmd - g_chassis_w_fb);
+    VofaSetChannel(16, g_chassis_wrench_mz);
+
+    for (uint8_t i = 0u; i < (uint8_t)APP_STEER_NUM; i++)
+    {
+        /* 目标也折到 [-π,π] 再发，否则 2π 和实际 0 在图上会差一圈 */
+        const float tgt = Lib_Math_WrapAngleNegPIToPI(g_steer_target_motor[i] / APP_STEER_GEAR_RATIO);
+        VofaSetChannel((uint8_t)(17u + i), tgt);
+        VofaSetChannel((uint8_t)(21u + i), g_steer_joint_rad[i]);
+    }
+
+    VofaSetChannel(25, g_gimbal2chassis_data.w);
+    VofaSend();
 }
 
 /*============================================
@@ -621,6 +926,38 @@ void AppChassisInit(void)
         g_chassis_wheel_data[i] = (DrvDJIMotorBroadcastData_s){0};
     for (uint8_t i = 0u; i < (uint8_t)APP_STEER_NUM; i++)
         g_chassis_steer_data[i] = (DrvDJIMotorBroadcastData_s){0};
+
+    g_chassis_theta = 0.0f;
+    g_chassis_theta_valid = 0u;
+    g_chassis_vx_fb = 0.0f;
+    g_chassis_vy_fb = 0.0f;
+    g_chassis_forward_w = 0.0f;
+    g_chassis_w_fb = 0.0f;
+    g_chassis_vx_cmd = 0.0f;
+    g_chassis_vy_cmd = 0.0f;
+    g_chassis_w_cmd = 0.0f;
+    g_chassis_yaw_err = 0.0f;
+    g_chassis_yaw_corr = 0.0f;
+    g_chassis_w_ff = 0.0f;
+    g_chassis_cmd_valid = 0u;
+    for (uint8_t i = 0u; i < (uint8_t)APP_STEER_NUM; i++)
+    {
+        g_chassis_ik_steer_target[i] = 0.0f;
+        g_chassis_ik_wheel_speed[i] = 0.0f;
+        g_steer_target_rad[i] = 0.0f;
+    }
+    g_chassis_wrench_fx = 0.0f;
+    g_chassis_wrench_fy = 0.0f;
+    g_chassis_wrench_mz = 0.0f;
+    g_chassis_alloc_ok = 0u;
+    g_chassis_force_block = 0u;
+    g_chassis_force_run = 0u;
+    for (uint8_t i = 0u; i < (uint8_t)APP_WHEEL_NUM; i++)
+    {
+        g_chassis_wheel_torque[i] = 0.0f;
+        g_chassis_wheel_motor_torque[i] = 0.0f;
+        g_chassis_lateral_force[i] = 0.0f;
+    }
 
     /* ---- 1. comm：CAN2 / IDSEQ / EXT，收 0x100 段、发 0x110 段 ---- */
     CommMediaCanIdseqConfig_s media_cfg = {
@@ -691,16 +1028,23 @@ void AppChassisInit(void)
         .vofa_enable = 0,
     };
     BSP_ASSERT_APP_CALL(BMI088KalmanConfig(&bmi088, &bmi088_cfg));
-    // 3. 8 个电机驱动：注册 + 配置（只收反馈，控制由下面的 LibMotor 做）
+    // 3. 8 个电机驱动：注册 + 配置（驱动层只做协议收发；闭环在舵向 LibMotor / 力控）
     ChassisMotorsInit();
 
-    // 4. 舵向 LibMotor：注册 + 3 级 PID 配置（默认不使能，等 Live Watch 开开关）
+    // 4. 舵向 LibMotor：注册 + 3 级 PID 配置 + 使能（没有独立开关，直接跟随逆解）
     for (uint8_t i = 0u; i < (uint8_t)APP_STEER_NUM; i++)
         BSP_ASSERT_APP_CALL(LibMotorRegister(s_steer_ctrl[i]));
     for (uint8_t i = 0u; i < (uint8_t)APP_STEER_NUM; i++)
         ChassisConfigSteerCtrl(i);
+    for (uint8_t i = 0u; i < (uint8_t)APP_STEER_NUM; i++)
+        LibMotorEnable(s_steer_ctrl[i]);
 
-    BSPLOG(&g_chassis_log, LOG_LEVEL_INFO, "chassis init: imu + comm(CAN %u) + 8 motors + 4 steer 3-loop PID", (unsigned)APP_CHASSIS_COMM_CAN);
+    // 5. 云台 yaw 只读 + 全舵运动学内核 + 3 个力控 PID
+    ChassisYawInit();
+    ChassisKinematicsInit();
+    ChassisForcePidInit();
+
+    BSPLOG(&g_chassis_log, LOG_LEVEL_INFO, "chassis init: imu + comm(CAN %u) + 8 motors + steer 3-loop + force loop", (unsigned)APP_CHASSIS_COMM_CAN);
 }
 
 void AppChassisRun(float dt, uint64_t time_stamp)
@@ -717,9 +1061,20 @@ void AppChassisRun(float dt, uint64_t time_stamp)
     // 3. 8 路电机反馈快照
     ChassisMotorFeedbackUpdate();
 
-    // 4. 舵向 3 级 PID（整定/正常控制），内部每拍发一次 steer 广播组
+    // 4. 云台 yaw → θ；遥控目标转到车体系；运动学逆解出 4 个舵角目标
+    ChassisYawUpdate();
+    ChassisCommandUpdate(dt_s);
+    ChassisKinematicsInverseUpdate();
+
+    // 5. 舵向 3 级 PID（最短路径 ±180°），内部每拍发一次 steer 广播组
     ChassisSteerControl(dt_s);
 
-    // 5. 回传底盘反馈（w 用 IMU 实测，vx/vy 待正解）
+    // 6. 正解 + 3 个速度/角速度 PID + 分配器 → 轮向力矩
+    ChassisForceControl(dt_s);
+
+    // 7. 回传底盘反馈（vx/vy 正解，w 用 IMU）
     ChassisSendFeedback();
+
+    // 8. VOFA 4 舵跟随曲线
+    ChassisVofaSend();
 }

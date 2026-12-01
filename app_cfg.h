@@ -58,6 +58,7 @@
 #define DRV_SBUS_USED               // SBUS 遥控器驱动
 #define DRVLIB_BMI088_KALMAN_USED   // BMI088 零偏标定 + 线性卡尔曼姿态
 #define DRV_DJIMOTOR_BROADCAST_USED // DJI 电机一拖四广播（舵向 / 驱动）
+#define DRV_DMMOTOR_USED            // DM 电机（本板只读云台 yaw DM4310 反馈）
 #define DRV_LKMOTOR_BROADCAST_USED  // LK 电机一拖四广播（驱动）
 #define LIB_MOTOR_USED              // 三级级联 PID + 反馈后处理（lib/lib_motor）
 #define DRV_AXIS_MIT_LITE_USED      // 单轴 MIT 关节控制
