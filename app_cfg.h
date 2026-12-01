@@ -59,7 +59,7 @@
 #define DRVLIB_BMI088_KALMAN_USED   // BMI088 零偏标定 + 线性卡尔曼姿态
 #define DRV_DJIMOTOR_BROADCAST_USED // DJI 电机一拖四广播（舵向 / 驱动）
 #define DRV_LKMOTOR_BROADCAST_USED  // LK 电机一拖四广播（驱动）
-#define DRVLIB_MOTOR_USED           // 三级级联 PID + 反馈后处理
+#define LIB_MOTOR_USED              // 三级级联 PID + 反馈后处理（lib/lib_motor）
 #define DRV_AXIS_MIT_LITE_USED      // 单轴 MIT 关节控制
 #define DRV_BUZZER_USED             // 蜂鸣器驱动（报警与音乐仲裁）
 #define DRV_SUPER_CAP_YQ2027_USED   // 超级电容（YQ2027）

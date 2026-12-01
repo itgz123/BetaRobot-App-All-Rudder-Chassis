@@ -1,20 +1,26 @@
 /**
  * @file app_chassis.c
- * @brief 全舵底盘：阶段 1（IMU + 云台 comm）+ 阶段 2（8 电机通信检查，不出力）
+ * @brief 全舵底盘：IMU + 云台 comm + 8 电机反馈 + **舵向 3 级 PID 位置控制**
  *
- * 当前只做两件事，**不包含任何控制**：
- *   1) 定义并初始化 BMI088（drvlib_bmi088_kalman）与云台 ↔ 底盘 CAN comm；
- *      每拍更新 IMU、把底盘实测 yaw 角速度回传给云台。
- *   2) 定义 4 轮向 M3508 + 4 舵向 GM6020_V，只 Register/Config、只收反馈。
- *      **本文件没有 SetRef / GroupSend 调用**，电机不会收到任何控制帧；
- *      上电后轮子/舵轮应保持无力（M3508 无使能帧，GM6020_V 不收到 0x1FF 就不出力）。
+ * 当前内容：
+ *   1) BMI088（drvlib_bmi088_kalman）+ 云台 ↔ 底盘 CAN comm；每拍更新 IMU、
+ *      把底盘实测 yaw 角速度回传给云台。
+ *   2) 4 轮向 M3508 + 4 舵向 GM6020_V 的驱动注册/配置与反馈快照。
+ *   3) 舵向 4 路 LibMotor 三级级联 PID：位置 → 速度 → 电流/电压。
+ *      参数、零点和方向照抄旧全舵车 app/half_rudder_chassis/app_chassis/app_chassis.c。
+ *      **轮向还没有控制**，只收反馈；本文件只对 steer 组发 0x1FF。
  *
- * 保留的业务状态：g_chassis_comm_online / g_chassis_imu_yaw_rate /
- * g_gimbal2chassis_data / g_chassis2gimbal_data / g_chassis_wheel_data /
- * g_chassis_steer_data。通信检查用的临时计数器和姿态打印已删除。
+ * 安全默认：g_steer_control_enable = 0、g_steer_test_enable = 0。
+ * 上电后舵向收到的是 0V，不会自己动；要先在 Live Watch 里打开开关再整定。
+ *   - 整定 LF：g_steer_test_enable = 1（阶跃序列见 ChassisSteerTestUpdate）
+ *   - 正常 4 舵：g_steer_control_enable = 1，目标在 g_steer_target_rad[4]
+ *     （舵轮侧 rad，0 = 正前方）
+ *
+ * ⚠ 舵向零点 s_steer_zero 是旧车标定值，换车/重装舵轮后必须重新标定；
+ *   若一使能就往某个固定角度转，先查零点，不要直接调 PID。
  *
  * 坐标系：x+ 前、y+ 左、z+ 上；w+ 绕 z 俯视逆时针。
- * CAN 分配与电机 ID 见 app_parameter.h（实车接线不同时只改那里）。
+ * CAN 分配、电机 ID 与 PID 参数见 app_parameter.h。
  */
 
 // app
@@ -31,6 +37,7 @@
 #include "comm_proto_ext.h"         // PROTO_EXT（汉明码 + CRC8）
 #include "drv_djimotor_broadcast.h" // M3508 / GM6020_V 一拖四广播
 #include "drv_daemon.h"             // DaemonIsOnline
+#include "lib_motor.h"              // 舵向 3 级级联 PID + 反馈后处理
 // bsp
 #include "bsp_log.h"        // 日志（LOG_UART 未开时为空实现）
 #include "bsp_sys_status.h" // BSP_ASSERT_APP_CALL
@@ -136,6 +143,81 @@ static const uint8_t s_steer_ids[APP_STEER_NUM] = {
     [APP_STEER_RF] = (uint8_t)APP_STEER_ID_RF,
 };
 
+/* 舵向零点（电机侧 raw）：轮向给正力矩、车往车体 x+ 走时读到的 raw，
+ * 即"舵角 0 且轮子往前推"的位置。照抄旧全舵车标定值；
+ * ⚠ 换车/重装舵轮后必须重新标定。 */
+static const float s_steer_zero[APP_STEER_NUM] = {
+    [APP_STEER_LF] = MOTOR_STEER_LF_OFFSET, // 左前 id4
+    [APP_STEER_LB] = MOTOR_STEER_LB_OFFSET, // 左后 id2
+    [APP_STEER_RB] = MOTOR_STEER_RB_OFFSET, // 右后 id1
+    [APP_STEER_RF] = MOTOR_STEER_RF_OFFSET, // 右前 id3
+};
+
+/* GM6020 输出轴朝下，raw 增大 = 舵轮俯视顺时针；世界系约定逆时针为正，
+ * 所以 4 个舵都 REVERSE：关节角 = -(raw - 零点)，输出也取反一次。
+ * motor_direction / feedback_direction 必须成对取反（只反一个会变正反馈）。 */
+static const LibMotorDirection_e s_steer_dir[APP_STEER_NUM] = {
+    [APP_STEER_LF] = LIB_MOTOR_DIRECTION_REVERSE,
+    [APP_STEER_LB] = LIB_MOTOR_DIRECTION_REVERSE,
+    [APP_STEER_RB] = LIB_MOTOR_DIRECTION_REVERSE,
+    [APP_STEER_RF] = LIB_MOTOR_DIRECTION_REVERSE,
+};
+
+/* 舵向 3 级级联控制核（位置 → 速度 → 电流/电压） */
+LIB_MOTOR_INSTANCE_DEF(steer_ctrl_lf);
+LIB_MOTOR_INSTANCE_DEF(steer_ctrl_lb);
+LIB_MOTOR_INSTANCE_DEF(steer_ctrl_rb);
+LIB_MOTOR_INSTANCE_DEF(steer_ctrl_rf);
+static LibMotorInstance *const s_steer_ctrl[APP_STEER_NUM] = {
+    [APP_STEER_LF] = &steer_ctrl_lf,
+    [APP_STEER_LB] = &steer_ctrl_lb,
+    [APP_STEER_RB] = &steer_ctrl_rb,
+    [APP_STEER_RF] = &steer_ctrl_rf,
+};
+
+/*============================================
+ *              舵向整定 / 控制状态
+ *============================================*/
+volatile uint8_t g_steer_control_enable = 0u; // 正常 4 舵位置控制总开关
+volatile uint8_t g_steer_test_enable = 0u;    // LF 阶跃整定，优先于正常控制
+
+volatile float g_steer_test_step_rad = APP_STEER_TEST_STEP_RAD;
+volatile float g_steer_test_delay_s = APP_STEER_TEST_DELAY_S;
+volatile float g_steer_test_hold_s = APP_STEER_TEST_HOLD_S;
+volatile uint8_t g_steer_test_state = 0u;
+volatile float g_steer_test_target_rad = 0.0f;
+
+/* 用户可写：正常 4 舵目标（舵轮侧 rad，0 = 正前方） */
+volatile float g_steer_target_rad[APP_STEER_NUM] = {0};
+
+/* ================= 重要中间量（每拍在 ChassisSteerControl 更新，Live Watch 观察用）=================
+ * 顺序统一 LF / LB / RB / RF。
+ *   g_steer_target_motor 本拍电机侧目标 (rad，含 ±180° 反向解)
+ *   g_steer_joint_rad   实测关节角（舵轮侧 rad，已扣零点+方向）
+ *   g_steer_speed       实测速度 (rad/s，电机侧)
+ *   g_steer_current     实测电流 (A)
+ *   g_steer_angle_out   位置环输出 = 速度给定 (rad/s)
+ *   g_steer_speed_out   速度环输出 = 电流给定 (A)
+ *   g_steer_current_out 电流环输出 = 电压给定 (V)
+ *   g_steer_volt_cmd    LibMotorSetRef 实际返回、真正写进 0x1FF 的电压 (V)
+ *   g_steer_*_err       三级环的误差
+ *   g_steer_enable      该舵 LibMotor 当前使能状态
+ *   g_steer_reverse     本拍是否选了 ±180° 反向解 */
+volatile int8_t g_steer_reverse[APP_STEER_NUM] = {0};
+volatile float g_steer_target_motor[APP_STEER_NUM] = {0};
+volatile float g_steer_joint_rad[APP_STEER_NUM] = {0};
+volatile float g_steer_speed[APP_STEER_NUM] = {0};
+volatile float g_steer_current[APP_STEER_NUM] = {0};
+volatile float g_steer_angle_out[APP_STEER_NUM] = {0};
+volatile float g_steer_speed_out[APP_STEER_NUM] = {0};
+volatile float g_steer_current_out[APP_STEER_NUM] = {0};
+volatile float g_steer_volt_cmd[APP_STEER_NUM] = {0};
+volatile float g_steer_angle_err[APP_STEER_NUM] = {0};
+volatile float g_steer_speed_err[APP_STEER_NUM] = {0};
+volatile float g_steer_current_err[APP_STEER_NUM] = {0};
+volatile uint8_t g_steer_enable[APP_STEER_NUM] = {0};
+volatile float g_steer_dt_s = 0.0f;
+
 /* 最新反馈快照：GetData 按值拷贝，不阻塞 ISR；下一阶段控制直接用这两个数组。 */
 DrvDJIMotorBroadcastData_s g_chassis_wheel_data[APP_WHEEL_NUM];
 DrvDJIMotorBroadcastData_s g_chassis_steer_data[APP_STEER_NUM];
@@ -200,6 +282,70 @@ static void ChassisMotorsInit(void)
     }
 }
 
+/* ---- 舵向 LibMotor：3 级级联 位置 → 速度 → 电流/电压 ----
+ * 末级 CURRENT 的输出按电压 V 解释（GM6020_V 的 SetRef 单位就是 V），
+ * 所以电流环 PI 的增益单位是 V/A。4 个舵共用这一套参数。 */
+#define APP_STEER_TEST_INDEX APP_STEER_LF
+
+static void ChassisConfigSteerCtrl(uint8_t i)
+{
+    const LibMotor_Config_s cfg = {
+        .loop_type = LIB_MOTOR_LOOP_ALL,
+        .motor_direction = s_steer_dir[i],
+        .feedback_direction = s_steer_dir[i],
+        .position_mode = LIB_MOTOR_POS_WRAP,
+        .angle_limit_min = -M_PI * APP_STEER_GEAR_RATIO,
+        .angle_limit_max = M_PI * APP_STEER_GEAR_RATIO,
+        .position_span = M_2PI,
+        .position_offset = -s_steer_zero[i],
+        .lpf_enable = LIB_MOTOR_LPF_ENABLE,
+        .lpf_rc = 0.02f,
+        .current_lpf_rc = 0.0f, // 电流环用原始电流
+        .speed_ma_enable = 0u,
+        .angle_feedforward_src = LIB_MOTOR_FF_DISABLE,
+        .speed_feedforward_src = LIB_MOTOR_FF_DISABLE,
+        .current_feedforward_src = LIB_MOTOR_FF_DISABLE,
+        .pid =
+            {
+                [LIB_MOTOR_STAGE_ANGLE] =
+                    {
+                        .kp = APP_STEER_ANGLE_KP, // (rad/s) / rad
+                        .ki = APP_STEER_ANGLE_KI,
+                        .kd = APP_STEER_ANGLE_KD,
+                        .integral_limit = 0.0f,
+                        .d_lpf_rc = APP_STEER_ANGLE_D_LPF_RC,
+                        .out_max = APP_STEER_SPEED_MAX,
+                        .out_min = -APP_STEER_SPEED_MAX,
+                        .config_mask = PID_ENABLE_DERIVATIVE_ON_MEAS | PID_ENABLE_DERIVATIVE_FILTER | PID_ENABLE_OUTPUT_LIMIT,
+                    },
+                [LIB_MOTOR_STAGE_SPEED] =
+                    {
+                        .kp = APP_STEER_SPEED_KP, // A / (rad/s)
+                        .ki = APP_STEER_SPEED_KI,
+                        .kd = 0.0f,
+                        .integral_limit = APP_STEER_SPEED_I_LIMIT,
+                        .out_max = APP_STEER_CURRENT_MAX,
+                        .out_min = -APP_STEER_CURRENT_MAX,
+                        .config_mask = PID_ENABLE_INTEGRAL_LIMIT | PID_ENABLE_OUTPUT_LIMIT,
+                    },
+                [LIB_MOTOR_STAGE_CURRENT] =
+                    {
+                        .kp = APP_STEER_CURRENT_KP, // V / A
+                        .ki = APP_STEER_CURRENT_KI, // V / (A·s)
+                        .kd = 0.0f,
+                        .integral_limit = APP_STEER_CURRENT_I_LIMIT,
+                        .out_max = APP_STEER_VOLT_MAX,
+                        .out_min = -APP_STEER_VOLT_MAX,
+                        .config_mask = PID_ENABLE_INTEGRAL_LIMIT | PID_ENABLE_OUTPUT_LIMIT,
+                    },
+            },
+        .dt_max = 0.01f,
+        .stale_gap = 0.05f,
+        .vofa_enable = 0u,
+    };
+    BSP_ASSERT_APP_CALL(LibMotorConfig(s_steer_ctrl[i], &cfg));
+}
+
 /* ---- IMU：解算 + 安装矩阵变换 ---- */
 static void ChassisImuUpdate(void)
 {
@@ -228,6 +374,229 @@ static void ChassisMotorFeedbackUpdate(void)
 
     for (uint8_t i = 0u; i < (uint8_t)APP_STEER_NUM; i++)
         g_chassis_steer_data[i] = DrvDJIMotorBroadcastGetData(s_steer_motors[i]);
+}
+
+/* ---- 舵向控制：总开关 → LibMotor 使能边沿 ---- */
+static void ChassisSteerApplyEnable(uint8_t on)
+{
+    static uint8_t last_on = 0u;
+    if (on == last_on)
+        return;
+
+    for (uint8_t i = 0u; i < (uint8_t)APP_STEER_NUM; i++)
+    {
+        if (on != 0u)
+            LibMotorEnable(s_steer_ctrl[i]);
+        else
+            LibMotorDisable(s_steer_ctrl[i]);
+    }
+
+    /* 失能时清掉 ±180° 反向解状态，下次从正解重新判 */
+    if (on == 0u)
+    {
+        for (uint8_t i = 0u; i < (uint8_t)APP_STEER_NUM; i++)
+            g_steer_reverse[i] = 0;
+    }
+
+    last_on = on;
+}
+
+/* ---- 把一舵的 LibMotor 结果/三级环中间量刷进文件全局（Live Watch） ---- */
+static void ChassisSteerSnapshot(uint8_t i, float target_motor, float volt_cmd)
+{
+    const LibMotorInstance *ctrl = s_steer_ctrl[i];
+
+    g_steer_target_motor[i] = target_motor;
+    g_steer_joint_rad[i] = (float)ctrl->data.position / APP_STEER_GEAR_RATIO;
+    g_steer_speed[i] = ctrl->data.speed;
+    g_steer_current[i] = ctrl->data.current;
+
+    g_steer_angle_out[i] = ctrl->pid[LIB_MOTOR_STAGE_ANGLE].output;
+    g_steer_speed_out[i] = ctrl->pid[LIB_MOTOR_STAGE_SPEED].output;
+    g_steer_current_out[i] = ctrl->pid[LIB_MOTOR_STAGE_CURRENT].output;
+    g_steer_volt_cmd[i] = volt_cmd;
+
+    g_steer_angle_err[i] = ctrl->pid[LIB_MOTOR_STAGE_ANGLE].error;
+    g_steer_speed_err[i] = ctrl->pid[LIB_MOTOR_STAGE_SPEED].error;
+    g_steer_current_err[i] = ctrl->pid[LIB_MOTOR_STAGE_CURRENT].error;
+
+    g_steer_enable[i] = ctrl->enable;
+}
+
+/* 失能/未参与控制时把该舵的中间量清零，避免 Live Watch 里看到上一拍的旧输出 */
+static void ChassisSteerClearSnapshot(uint8_t i)
+{
+    g_steer_target_motor[i] = 0.0f;
+    g_steer_angle_out[i] = 0.0f;
+    g_steer_speed_out[i] = 0.0f;
+    g_steer_current_out[i] = 0.0f;
+    g_steer_volt_cmd[i] = 0.0f;
+    g_steer_angle_err[i] = 0.0f;
+    g_steer_speed_err[i] = 0.0f;
+    g_steer_current_err[i] = 0.0f;
+    g_steer_enable[i] = 0u;
+}
+
+/* ---- 4 舵位置闭环：3 级 PID + ±180° 等价解 ----
+ * target 是舵轮侧角度（0 = 正前方），换到电机侧乘传动比；
+ * 误差 > 90° 时选反向解（目标 +π），保证舵角误差永远 ≤90°。
+ * 反向解下轮向速度要取负；本阶段还没上轮向，先只把状态记在 g_steer_reverse。 */
+static void ChassisSteerControlUpdate(float dt_s)
+{
+    for (uint8_t i = 0u; i < (uint8_t)APP_STEER_NUM; i++)
+    {
+        const DrvDJIMotorBroadcastData_s sd = DrvDJIMotorBroadcastGetData(s_steer_motors[i]);
+        const LibMotorFeedback_s fb = {
+            .position = sd.position,
+            .speed = sd.speed,
+            .current = sd.current,
+            .timestamp_us = sd.timestamp_us,
+        };
+
+        const float alpha = g_steer_target_rad[i] * APP_STEER_GEAR_RATIO;
+        int8_t rev = (g_steer_reverse[i] != 0) ? 1 : 0;
+        if (sd.timestamp_us != 0u)
+        {
+            const float err = Lib_Math_WrapAngleNegPIToPI(alpha - (float)s_steer_ctrl[i]->data.position);
+            if (rev == 0)
+            {
+                if (Lib_Math_Fabs(err) > M_PI_2)
+                    rev = 1;
+            }
+            else if (Lib_Math_Fabs(err) < (M_PI_2 - APP_STEER_REV_HYST_RAD))
+            {
+                rev = 0;
+            }
+        }
+        else
+        {
+            rev = 0; // 没有反馈时先按正解走，别凭空翻 180°
+        }
+        g_steer_reverse[i] = rev;
+
+        const float target_motor = alpha + ((rev != 0) ? M_PI : 0.0f);
+        const float out = LibMotorSetRef(s_steer_ctrl[i], target_motor, &fb, dt_s);
+        DrvDJIMotorBroadcastSetRef(s_steer_motors[i], out);
+
+        ChassisSteerSnapshot(i, target_motor, out);
+    }
+}
+
+/* ---- LF 舵 3 级 PID 阶跃整定（照抄旧全舵车）----
+ * 使能后先保持 0（正前方）g_steer_test_delay_s，再在 ±step 之间按 hold 方波翻转。
+ * 只调 LF，4 个舵共用参数；正常控制此时被强制失能。 */
+static void ChassisSteerTestUpdate(float dt_s, uint8_t test_on)
+{
+    static uint8_t prev_on = 0u;
+    static float t = 0.0f;
+
+    LibMotorInstance *ctrl = s_steer_ctrl[APP_STEER_TEST_INDEX];
+    DrvDJIMotorBroadcast_s *motor = s_steer_motors[APP_STEER_TEST_INDEX];
+
+    if (test_on == 0u)
+    {
+        if (prev_on != 0u)
+        {
+            LibMotorDisable(ctrl);
+            DrvDJIMotorBroadcastSetRef(motor, 0.0f);
+        }
+        prev_on = 0u;
+        t = 0.0f;
+        g_steer_test_state = 0u;
+        g_steer_test_target_rad = 0.0f;
+        return;
+    }
+
+    if (prev_on == 0u)
+        t = 0.0f;
+    prev_on = 1u;
+    LibMotorEnable(ctrl); // 正常控制路径会把所有舵失能，这里补回来
+
+    t += dt_s;
+
+    const float delay = (g_steer_test_delay_s > 0.0f) ? g_steer_test_delay_s : 0.0f;
+    float hold = g_steer_test_hold_s;
+    if (hold < 0.1f)
+        hold = 0.1f;
+    float step = g_steer_test_step_rad;
+    if (step < 0.0f)
+        step = -step;
+    if (step > 1.0f)
+        step = 1.0f;
+
+    float target = 0.0f;
+    if (t >= delay)
+    {
+        const uint32_t phase = (uint32_t)((t - delay) / hold);
+        if ((phase & 1u) == 0u)
+        {
+            target = step;
+            g_steer_test_state = 1u;
+        }
+        else
+        {
+            target = -step;
+            g_steer_test_state = 2u;
+        }
+    }
+    else
+    {
+        g_steer_test_state = 0u;
+    }
+    g_steer_test_target_rad = target;
+
+    const DrvDJIMotorBroadcastData_s sd = DrvDJIMotorBroadcastGetData(motor);
+    const LibMotorFeedback_s fb = {
+        .position = sd.position,
+        .speed = sd.speed,
+        .current = sd.current,
+        .timestamp_us = sd.timestamp_us,
+    };
+    const float target_motor = target * APP_STEER_GEAR_RATIO;
+    const float out = LibMotorSetRef(ctrl, target_motor, &fb, dt_s);
+    DrvDJIMotorBroadcastSetRef(motor, out);
+
+    ChassisSteerSnapshot(APP_STEER_TEST_INDEX, target_motor, out);
+}
+
+/* ---- 舵向总入口：整定优先，其次正常 4 舵位置控制；每拍发一次广播组 ---- */
+static void ChassisSteerControl(float dt_s)
+{
+    g_steer_dt_s = dt_s;
+
+    if (g_steer_test_enable != 0u)
+    {
+        ChassisSteerApplyEnable(0u);
+        ChassisSteerTestUpdate(dt_s, 1u);
+        for (uint8_t i = 0u; i < (uint8_t)APP_STEER_NUM; i++)
+        {
+            if (i != (uint8_t)APP_STEER_TEST_INDEX)
+            {
+                DrvDJIMotorBroadcastSetRef(s_steer_motors[i], 0.0f);
+                ChassisSteerClearSnapshot(i);
+            }
+        }
+        DrvDJIMotorBroadcastGroupSend(&steer_group);
+        return;
+    }
+
+    ChassisSteerTestUpdate(dt_s, 0u);
+    ChassisSteerApplyEnable(g_steer_control_enable);
+
+    if (g_steer_control_enable != 0u)
+    {
+        ChassisSteerControlUpdate(dt_s);
+    }
+    else
+    {
+        for (uint8_t i = 0u; i < (uint8_t)APP_STEER_NUM; i++)
+        {
+            DrvDJIMotorBroadcastSetRef(s_steer_motors[i], 0.0f);
+            ChassisSteerClearSnapshot(i);
+        }
+    }
+
+    DrvDJIMotorBroadcastGroupSend(&steer_group);
 }
 
 /* ---- 回传底盘反馈：本阶段 vx/vy 还没有正解（给 0），w 用 IMU 实测 ---- */
@@ -322,16 +691,22 @@ void AppChassisInit(void)
         .vofa_enable = 0,
     };
     BSP_ASSERT_APP_CALL(BMI088KalmanConfig(&bmi088, &bmi088_cfg));
-    // 3. 8 个电机（只注册/配置，不使能、不下发）
+    // 3. 8 个电机驱动：注册 + 配置（只收反馈，控制由下面的 LibMotor 做）
     ChassisMotorsInit();
 
-    BSPLOG(&g_chassis_log, LOG_LEVEL_INFO, "chassis stage1/2 init: imu + comm(CAN %u) + 8 motors (no control)", (unsigned)APP_CHASSIS_COMM_CAN);
+    // 4. 舵向 LibMotor：注册 + 3 级 PID 配置（默认不使能，等 Live Watch 开开关）
+    for (uint8_t i = 0u; i < (uint8_t)APP_STEER_NUM; i++)
+        BSP_ASSERT_APP_CALL(LibMotorRegister(s_steer_ctrl[i]));
+    for (uint8_t i = 0u; i < (uint8_t)APP_STEER_NUM; i++)
+        ChassisConfigSteerCtrl(i);
+
+    BSPLOG(&g_chassis_log, LOG_LEVEL_INFO, "chassis init: imu + comm(CAN %u) + 8 motors + 4 steer 3-loop PID", (unsigned)APP_CHASSIS_COMM_CAN);
 }
 
 void AppChassisRun(float dt, uint64_t time_stamp)
 {
-    (void)dt;
     (void)time_stamp;
+    const float dt_s = dt * 0.001f; // APP_TASK_DEF 的 dt 是 ms，控制核要秒
 
     // 1. IMU
     ChassisImuUpdate();
@@ -339,9 +714,12 @@ void AppChassisRun(float dt, uint64_t time_stamp)
     // 2. 云台链路在线状态（收帧在 ISR 里完成）
     g_chassis_comm_online = ChassisCommIsOnline();
 
-    // 3. 8 路电机反馈（只读，不下发）
+    // 3. 8 路电机反馈快照
     ChassisMotorFeedbackUpdate();
 
-    // 4. 回传底盘反馈（w 用 IMU 实测，vx/vy 待正解）
+    // 4. 舵向 3 级 PID（整定/正常控制），内部每拍发一次 steer 广播组
+    ChassisSteerControl(dt_s);
+
+    // 5. 回传底盘反馈（w 用 IMU 实测，vx/vy 待正解）
     ChassisSendFeedback();
 }

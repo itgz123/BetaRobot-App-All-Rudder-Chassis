@@ -72,4 +72,36 @@
 #define APP_CHASSIS_MOTOR_DAEMON_RELOAD_MS 100u
 #define APP_CHASSIS_MOTOR_CAN_TIMEOUT_MS 1u
 
+/*============================================
+ *              舵向 3 级 PID（位置 → 速度 → 电流）
+ *============================================*/
+/* 参数照抄旧全舵车 app/half_rudder_chassis/app_chassis/app_chassis.c，
+ * 4 个舵共用一套；实车可能还要重调。
+ *   ANGLE   输出 = 电机侧速度给定 (rad/s)
+ *   SPEED   输出 = 电流给定 (A)
+ *   CURRENT 输出 = 电压给定 (V)（GM6020_V 的 SetRef 单位就是 V） */
+#define APP_STEER_GEAR_RATIO 1.0f      // 舵向电机→舵轮（GM6020 直驱 = 1.0）
+#define APP_STEER_REV_HYST_RAD 0.0873f // ±180° 等价解回切迟滞 (5°)
+
+#define APP_STEER_ANGLE_KP 8.0f
+#define APP_STEER_ANGLE_KI 0.0f
+#define APP_STEER_ANGLE_KD 0.20f
+#define APP_STEER_ANGLE_D_LPF_RC 0.02f
+#define APP_STEER_SPEED_MAX 8.0f // 角环输出限幅 (rad/s)
+
+#define APP_STEER_SPEED_KP 0.5f
+#define APP_STEER_SPEED_KI 0.20f
+#define APP_STEER_SPEED_I_LIMIT 1.0f
+#define APP_STEER_CURRENT_MAX 2.0f // 速环输出限幅 (A)
+
+#define APP_STEER_CURRENT_KP 3.0f       // V/A
+#define APP_STEER_CURRENT_KI 100.0f     // V/(A·s)
+#define APP_STEER_CURRENT_I_LIMIT 16.0f // V
+#define APP_STEER_VOLT_MAX 18.0f        // 电流环输出电压限幅 (V)
+
+/* LF 舵阶跃整定默认值（Live Watch 可改；g_steer_test_enable 默认 0） */
+#define APP_STEER_TEST_STEP_RAD 0.40f
+#define APP_STEER_TEST_DELAY_S 1.0f
+#define APP_STEER_TEST_HOLD_S 2.0f
+
 #endif // !__APP_PARAMETER_H
