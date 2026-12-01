@@ -10,5 +10,6 @@
   "showIndentGuide": true,
   "spellcheck": false,
   "autoPairBrackets": false,
-  "autoConvertHtml": true
+  "autoConvertHtml": true,
+  "alwaysUpdateLinks": true
 }

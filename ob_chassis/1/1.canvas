@@ -1,0 +1,13 @@
+{
+	"nodes":[
+		{"id":"838b8385881653ff","type":"file","file":"1/input.md","x":-820,"y":-580,"width":700,"height":160},
+		{"id":"57937abdfdb7a01e","type":"file","file":"1/processing.md","x":-820,"y":-380,"width":700,"height":754},
+		{"id":"df05a13d6563d46d","type":"file","file":"1/control.md","x":-80,"y":-380,"width":700,"height":754},
+		{"id":"c444bd4a92fd0fae","type":"file","file":"1/output.md","x":-80,"y":-580,"width":700,"height":160}
+	],
+	"edges":[
+		{"id":"402c6c514ab1c99a","fromNode":"838b8385881653ff","fromSide":"bottom","toNode":"57937abdfdb7a01e","toSide":"top"},
+		{"id":"c8727a656b2378eb","fromNode":"57937abdfdb7a01e","fromSide":"right","toNode":"df05a13d6563d46d","toSide":"left"},
+		{"id":"0b97e7e764df5758","fromNode":"df05a13d6563d46d","fromSide":"top","toNode":"c444bd4a92fd0fae","toSide":"bottom"}
+	]
+}
