@@ -9,7 +9,7 @@
 #define __APP_CFG_H
 
 /* 锁定 BetaRobot 主仓库版本；未定义或版本不匹配时 BetaRobot_version.h 会 #error */
-#define APP_LOCKED_BETAROBOT_VERSION 20261102133833
+#define APP_LOCKED_BETAROBOT_VERSION 20261201170303
 #include "BetaRobot_version.h"
 
 #include "bsp_map.h"
@@ -82,7 +82,6 @@
 #define DEVELOPMENT_BOARD DM_MC02
 #define HAL_CONFIG_NAME DM_MC02
 
-#define VOFA_UART UART_7
-#define LOG_UART UART_10
+#define VOFA_UART UART_10
 
 #endif // __APP_CFG_H
