@@ -15,7 +15,7 @@
  *   云台 comm 在线 + yaw DM4310 反馈新鲜 + 模式非 STOP 时才出力；
  *   掉线 / STOP / θ 不可信时轮向 0 力矩。
  *
- * ⚠ 舵向零点在 robot_def.h 的 MOTOR_STEER_*_OFFSET；轮向方向 s_wheel_dir 旧车全 REVERSE。
+ * ⚠ 舵向零点/零位和电机方向在 robot_def.h（MOTOR_STEER_*_OFFSET、MOTOR_*_DIR）。
  *   换车/重装后先架空核对零点和方向，再开力控。
  * ⚠ 力分配用**当前实测舵角**，舵向按逆解目标跟踪；过渡期力方向会随舵角变化。
  *
@@ -38,7 +38,7 @@
 #include "drv_djimotor_broadcast.h" // M3508 / GM6020_V 一拖四广播
 #include "drv_dmmotor.h"            // 云台 yaw DM4310（CAN2 只读）
 #include "drv_daemon.h"             // DaemonIsOnline
-#include "drv_vofa.h"              // JustFloat 遥测（4 舵跟随曲线）
+#include "drv_vofa.h"               // JustFloat 遥测（4 舵跟随曲线）
 #include "lib_motor.h"              // 舵向 3 级级联 PID + 反馈后处理
 #include "lib_chassis.h"            // 正解 / 力分配内核
 #include "lib_chassis_all_rudder.h" // 4 舵轮矩形四角几何
@@ -53,7 +53,7 @@
 
 /* 日志实例：初始化失败只由 BSP_ASSERT_APP_CALL 计数，这里保留给后续阶段。
  * LOG_UART 未定义时 BSPLOG 是空实现，不占 Flash。 */
-LOG_INSTANCE_DEF(g_chassis_log, "chassis", 20);
+LOG_INSTANCE_DEF(g_chassis_log, "chassis", APP_CHASSIS_LOG_BUF_SIZE);
 
 /*============================================
  *              云台 ↔ 底盘 comm
@@ -79,7 +79,7 @@ BMI088_KALMAN_INSTANCE_DEF(bmi088);
 /* PC 端标定结果（写死进固件；换 IMU / 拆装 / 改安装后重新标定并重烧）。
  * TODO 全舵底盘 IMU 标定后填：全 0 = 不修正（先保证能读出数据）。 */
 static const BMI088_Calib_s s_bmi088_calib = {
-    .gyro = {.bias = {0.0f, 0.0f, 0.0f}},
+    .gyro = {.bias = {CHASSIS_IMU_GYRO_BIAS_X, CHASSIS_IMU_GYRO_BIAS_Y, CHASSIS_IMU_GYRO_BIAS_Z}},
 };
 
 /* IMU 系 → 底盘系（安装矩阵来自 robot_def.h）。 */
@@ -164,19 +164,19 @@ static const float s_steer_zero[APP_STEER_NUM] = {
  * 所以 4 个舵都 REVERSE：关节角 = -(raw - 零点)，输出也取反一次。
  * motor_direction / feedback_direction 必须成对取反（只反一个会变正反馈）。 */
 static const LibMotorDirection_e s_steer_dir[APP_STEER_NUM] = {
-    [APP_STEER_LF] = LIB_MOTOR_DIRECTION_REVERSE,
-    [APP_STEER_LB] = LIB_MOTOR_DIRECTION_REVERSE,
-    [APP_STEER_RB] = LIB_MOTOR_DIRECTION_REVERSE,
-    [APP_STEER_RF] = LIB_MOTOR_DIRECTION_REVERSE,
+    [APP_STEER_LF] = MOTOR_STEER_LF_DIR,
+    [APP_STEER_LB] = MOTOR_STEER_LB_DIR,
+    [APP_STEER_RB] = MOTOR_STEER_RB_DIR,
+    [APP_STEER_RF] = MOTOR_STEER_RF_DIR,
 };
 
-/* 轮向方向：旧全舵车实测 4 个轮向都 REVERSE（右侧 P19 镜像安装 + 零点已含 180°）。
+/* 轮向方向：来自 robot_def.h 的 MOTOR_WHEEL_*_DIR。
  * 正解时 raw 速度 × 本方向 = 车体系正方向；下发力矩时也乘本方向。 */
 static const LibMotorDirection_e s_wheel_dir[APP_WHEEL_NUM] = {
-    [APP_WHEEL_LF] = LIB_MOTOR_DIRECTION_NORMAL,
-    [APP_WHEEL_LB] = LIB_MOTOR_DIRECTION_NORMAL,
-    [APP_WHEEL_RB] = LIB_MOTOR_DIRECTION_NORMAL,
-    [APP_WHEEL_RF] = LIB_MOTOR_DIRECTION_NORMAL,
+    [APP_WHEEL_LF] = MOTOR_WHEEL_LF_DIR,
+    [APP_WHEEL_LB] = MOTOR_WHEEL_LB_DIR,
+    [APP_WHEEL_RB] = MOTOR_WHEEL_RB_DIR,
+    [APP_WHEEL_RF] = MOTOR_WHEEL_RF_DIR,
 };
 
 /* 舵向 3 级级联控制核（位置 → 速度 → 电流/电压） */
@@ -375,9 +375,9 @@ static void ChassisConfigSteerCtrl(uint8_t i)
         .position_span = M_2PI,
         .position_offset = -s_steer_zero[i],
         .lpf_enable = LIB_MOTOR_LPF_ENABLE,
-        .lpf_rc = 0.02f,
-        .current_lpf_rc = 0.0f, // 电流环用原始电流
-        .speed_ma_enable = 0u,
+        .lpf_rc = APP_STEER_LPF_RC,
+        .current_lpf_rc = APP_STEER_CURRENT_LPF_RC,
+        .speed_ma_enable = APP_STEER_SPEED_MA_ENABLE,
         .angle_feedforward_src = LIB_MOTOR_FF_DISABLE,
         .speed_feedforward_src = LIB_MOTOR_FF_DISABLE,
         .current_feedforward_src = LIB_MOTOR_FF_DISABLE,
@@ -388,7 +388,7 @@ static void ChassisConfigSteerCtrl(uint8_t i)
                         .kp = APP_STEER_ANGLE_KP, // (rad/s) / rad
                         .ki = APP_STEER_ANGLE_KI,
                         .kd = APP_STEER_ANGLE_KD,
-                        .integral_limit = 0.0f,
+                        .integral_limit = APP_STEER_ANGLE_I_LIMIT,
                         .d_lpf_rc = APP_STEER_ANGLE_D_LPF_RC,
                         .out_max = APP_STEER_SPEED_MAX,
                         .out_min = -APP_STEER_SPEED_MAX,
@@ -398,7 +398,7 @@ static void ChassisConfigSteerCtrl(uint8_t i)
                     {
                         .kp = APP_STEER_SPEED_KP, // A / (rad/s)
                         .ki = APP_STEER_SPEED_KI,
-                        .kd = 0.0f,
+                        .kd = APP_STEER_SPEED_KD,
                         .integral_limit = APP_STEER_SPEED_I_LIMIT,
                         .out_max = APP_STEER_CURRENT_MAX,
                         .out_min = -APP_STEER_CURRENT_MAX,
@@ -408,16 +408,16 @@ static void ChassisConfigSteerCtrl(uint8_t i)
                     {
                         .kp = APP_STEER_CURRENT_KP, // V / A
                         .ki = APP_STEER_CURRENT_KI, // V / (A·s)
-                        .kd = 0.0f,
+                        .kd = APP_STEER_CURRENT_KD,
                         .integral_limit = APP_STEER_CURRENT_I_LIMIT,
                         .out_max = APP_STEER_VOLT_MAX,
                         .out_min = -APP_STEER_VOLT_MAX,
                         .config_mask = PID_ENABLE_INTEGRAL_LIMIT | PID_ENABLE_OUTPUT_LIMIT,
                     },
             },
-        .dt_max = 0.01f,
-        .stale_gap = 0.05f,
-        .vofa_enable = 0u,
+        .dt_max = APP_STEER_DT_MAX_S,
+        .stale_gap = APP_STEER_STALE_GAP_S,
+        .vofa_enable = APP_STEER_VOFA_ENABLE,
     };
     BSP_ASSERT_APP_CALL(LibMotorConfig(s_steer_ctrl[i], &cfg));
 }
@@ -536,15 +536,15 @@ static void ChassisYawInit(void)
     BSP_ASSERT_APP_CALL(DrvDMMotorRegister(&gimbal_yaw_motor));
 
     const DrvDMMotorConfig_s cfg = {
-        .can_e = APP_CHASSIS_COMM_CAN,
-        .can_id = 0x001u,
-        .master_id = 0x011u,
-        .pos_max = M_PI,
-        .vel_range = 30.0f,
-        .t_range = 10.0f,
-        .reload_count = 0u, // 只读，不挂看门狗
+        .can_e = APP_CHASSIS_YAW_CAN,
+        .can_id = APP_CHASSIS_YAW_DM_CAN_ID,
+        .master_id = APP_CHASSIS_YAW_DM_MASTER_ID,
+        .pos_max = APP_CHASSIS_YAW_DM_POS_MAX,
+        .vel_range = APP_CHASSIS_YAW_DM_VEL_RANGE,
+        .t_range = APP_CHASSIS_YAW_DM_T_RANGE,
+        .reload_count = (uint16_t)APP_CHASSIS_YAW_DM_RELOAD_COUNT, // 只读，不挂看门狗
         .fault_action = DAEMON_FAULT_NONE,
-        .timeout_ms = 1u,
+        .timeout_ms = APP_CHASSIS_YAW_DM_TIMEOUT_MS,
     };
     BSP_ASSERT_APP_CALL(DrvDMMotorConfig(&gimbal_yaw_motor, &cfg));
 }
@@ -567,7 +567,7 @@ static void ChassisForcePidInit(void)
     const PID_Init_Config_s vx_cfg = {
         .kp = APP_CHASSIS_VX_KP,
         .ki = APP_CHASSIS_VX_KI,
-        .kd = 0.0f,
+        .kd = APP_CHASSIS_VX_KD,
         .integral_limit = APP_CHASSIS_VX_I_LIMIT,
         .deadband = APP_CHASSIS_VXY_DEADBAND,
         .out_lpf_rc = APP_CHASSIS_VXY_OUT_LPF_RC,
@@ -578,7 +578,7 @@ static void ChassisForcePidInit(void)
     const PID_Init_Config_s vy_cfg = {
         .kp = APP_CHASSIS_VY_KP,
         .ki = APP_CHASSIS_VY_KI,
-        .kd = 0.0f,
+        .kd = APP_CHASSIS_VY_KD,
         .integral_limit = APP_CHASSIS_VY_I_LIMIT,
         .deadband = APP_CHASSIS_VXY_DEADBAND,
         .out_lpf_rc = APP_CHASSIS_VXY_OUT_LPF_RC,
@@ -591,7 +591,7 @@ static void ChassisForcePidInit(void)
         .ki = APP_CHASSIS_YAW_ANGLE_KI,
         .kd = APP_CHASSIS_YAW_ANGLE_KD,
         .integral_limit = APP_CHASSIS_YAW_ANGLE_I_LIMIT,
-        .deadband = 0.0f, // 死区在 PID 外做，避免把前馈一起清零
+        .deadband = APP_CHASSIS_YAW_ANGLE_PID_DEADBAND, // 死区在 PID 外做，避免把前馈一起清零
         .error_normalize_range = M_2PI,
         .out_max = APP_CHASSIS_YAW_ANGLE_OUT_MAX,
         .out_min = -APP_CHASSIS_YAW_ANGLE_OUT_MAX,
@@ -600,9 +600,9 @@ static void ChassisForcePidInit(void)
     const PID_Init_Config_s w_cfg = {
         .kp = APP_CHASSIS_W_KP,
         .ki = APP_CHASSIS_W_KI,
-        .kd = 0.0f,
+        .kd = APP_CHASSIS_W_KD,
         .integral_limit = APP_CHASSIS_W_I_LIMIT,
-        .deadband = 0.0f, // yaw 不能开死区：lib_pid 死区分支会把积分清零
+        .deadband = APP_CHASSIS_W_PID_DEADBAND, // yaw 不能开死区：lib_pid 死区分支会把积分清零
         .out_lpf_rc = APP_CHASSIS_W_OUT_LPF_RC,
         .out_max = APP_CHASSIS_MZ_MAX,
         .out_min = -APP_CHASSIS_MZ_MAX,
@@ -990,8 +990,8 @@ void AppChassisInit(void)
         .x_axis = {CHASSIS_IMU_X_AXIS_X, CHASSIS_IMU_X_AXIS_Y, CHASSIS_IMU_X_AXIS_Z},
         .y_axis = {CHASSIS_IMU_Y_AXIS_X, CHASSIS_IMU_Y_AXIS_Y, CHASSIS_IMU_Y_AXIS_Z},
         .z_axis = {CHASSIS_IMU_Z_AXIS_X, CHASSIS_IMU_Z_AXIS_Y, CHASSIS_IMU_Z_AXIS_Z},
-        .alpha_lpf_rc = 0.0f, // 底盘暂不用角加速度
-        .alpha_limit = 0.0f,
+        .alpha_lpf_rc = CHASSIS_IMU_ALPHA_LPF_RC, // 底盘暂不用角加速度
+        .alpha_limit = CHASSIS_IMU_ALPHA_LIMIT,
     };
     BSP_ASSERT_APP_CALL(LibImuTransformInit(&s_imu_itf, &itf_cfg));
 
@@ -999,33 +999,33 @@ void AppChassisInit(void)
     BMI088Kalman_Config_s bmi088_cfg = {
         .imu =
             {
-                .spi_e = SPI_BMI088,
-                .cs_acc_e = GPIO_BMI088_CS_ACCEL,
-                .cs_gyro_e = GPIO_BMI088_CS_GYRO,
-                .int_acc_e = GPIO_BMI088_INT_ACCEL,
-                .int_gyro_e = GPIO_BMI088_INT_GYRO,
-                .daemon_reload = 20,
+                .spi_e = CHASSIS_IMU_SPI,
+                .cs_acc_e = CHASSIS_IMU_CS_ACCEL,
+                .cs_gyro_e = CHASSIS_IMU_CS_GYRO,
+                .int_acc_e = CHASSIS_IMU_INT_ACCEL,
+                .int_gyro_e = CHASSIS_IMU_INT_GYRO,
+                .daemon_reload = APP_IMU_DAEMON_RELOAD_MS,
                 .daemon_fault = DAEMON_FAULT_NONE,
-                .acc_range = BMI088_ACC_RANGE_3G, // 底盘加速度不会太大，3g 换分辨率
-                .acc_bwp = BMI088_ACC_BWP_NORMAL,
-                .acc_odr = BMI088_ACC_ODR_400, // 倾角只用低频校正
-                .gyro_range = BMI088_GYRO_RANGE_2000,
-                .gyro_conf = BMI088_GYRO_CONF_1000_116, // 1000Hz ODR 与 2ms 任务匹配
-                .work_mode = BMI088_MODE_INT,           // DRDY 中断驱动
-                .spi_mode = BSP_DMA_MODE,               // INT 模式只能用 IT/DMA
-                .spi_timeout_ms = 10,
+                .acc_range = APP_IMU_ACC_RANGE, // 底盘加速度不会太大，3g 换分辨率
+                .acc_bwp = APP_IMU_ACC_BWP,
+                .acc_odr = APP_IMU_ACC_ODR, // 倾角只用低频校正
+                .gyro_range = APP_IMU_GYRO_RANGE,
+                .gyro_conf = APP_IMU_GYRO_CONF, // 1000Hz ODR 与 2ms 任务匹配
+                .work_mode = APP_IMU_WORK_MODE, // DRDY 中断驱动
+                .spi_mode = APP_IMU_SPI_MODE,   // INT 模式只能用 IT/DMA
+                .spi_timeout_ms = APP_IMU_SPI_TIMEOUT_MS,
             },
         .calib = &s_bmi088_calib,
         /* KF 噪声：q_tilt 大 → 跟陀螺；r_tilt 大 → acc 只做慢速绝对定姿。
          * TODO 底盘加减速会污染 acc 倾角：下一阶段接 vx/vy 差分门控
          *      （BMI088KalmanSetAccelGate）后再整定。 */
-        .q_tilt = 1e-5f,
-        .q_bias = 0.0f,
-        .r_tilt = 4e-2f,
-        .bias_est_disable = 0,
-        .dt_max = 0.01f,
-        .temp_lpf_alpha = 0.01f,
-        .vofa_enable = 0,
+        .q_tilt = APP_IMU_Q_TILT,
+        .q_bias = APP_IMU_Q_BIAS,
+        .r_tilt = APP_IMU_R_TILT,
+        .bias_est_disable = APP_IMU_BIAS_EST_DISABLE,
+        .dt_max = APP_IMU_DT_MAX_S,
+        .temp_lpf_alpha = APP_IMU_TEMP_LPF_ALPHA,
+        .vofa_enable = APP_IMU_VOFA_ENABLE,
     };
     BSP_ASSERT_APP_CALL(BMI088KalmanConfig(&bmi088, &bmi088_cfg));
     // 3. 8 个电机驱动：注册 + 配置（驱动层只做协议收发；闭环在舵向 LibMotor / 力控）
@@ -1050,7 +1050,7 @@ void AppChassisInit(void)
 void AppChassisRun(float dt, uint64_t time_stamp)
 {
     (void)time_stamp;
-    const float dt_s = dt * 0.001f; // APP_TASK_DEF 的 dt 是 ms，控制核要秒
+    const float dt_s = dt * APP_CHASSIS_MS_TO_S; // APP_TASK_DEF 的 dt 是 ms，控制核要秒
 
     // 1. IMU
     ChassisImuUpdate();

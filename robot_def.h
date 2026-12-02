@@ -1,6 +1,8 @@
 #ifndef __ROBOT_DEF_H
 #define __ROBOT_DEF_H
 
+#include "bsp_map.h" // SPI_BMI088 / GPIO_BMI088_* 等板级枚举
+
 /*============================================
  *              坐标系 / 机械常数
  *============================================*/
@@ -58,5 +60,44 @@
 #define MOTOR_STEER_LB_OFFSET 0.154165074f // 左后 id2
 #define MOTOR_STEER_RB_OFFSET 4.20310739f  // 右后 id1
 #define MOTOR_STEER_RF_OFFSET 3.13162184f  // 右前 id3
+
+/*============================================
+ *              电机方向
+ *============================================*/
+/* 1 = LIB_MOTOR_DIRECTION_NORMAL，-1 = LIB_MOTOR_DIRECTION_REVERSE。
+ * app_chassis.c 的 s_steer_dir / s_wheel_dir 直接引用这里；换电机/重装后只改这里。
+ * 舵向：GM6020 输出轴朝下，raw 增大 = 俯视顺时针；世界系逆时针为正，所以 4 个都 REVERSE。
+ * 轮向：当前实测 4 个都 NORMAL。 */
+#define MOTOR_STEER_LF_DIR (-1)
+#define MOTOR_STEER_LB_DIR (-1)
+#define MOTOR_STEER_RB_DIR (-1)
+#define MOTOR_STEER_RF_DIR (-1)
+
+#define MOTOR_WHEEL_LF_DIR (1)
+#define MOTOR_WHEEL_LB_DIR (1)
+#define MOTOR_WHEEL_RB_DIR (1)
+#define MOTOR_WHEEL_RF_DIR (1)
+
+/*============================================
+ *              IMU 标定 / 安装补偿
+ *============================================*/
+/* 陀螺零偏 (rad/s)：PC 端静止标定后写这里；全 0 = 不修正。 */
+#define CHASSIS_IMU_GYRO_BIAS_X 0.0f
+#define CHASSIS_IMU_GYRO_BIAS_Y 0.0f
+#define CHASSIS_IMU_GYRO_BIAS_Z 0.0f
+
+/* 安装矩阵输出的角加速度低通/限幅：底盘不用角加速度，先全 0。 */
+#define CHASSIS_IMU_ALPHA_LPF_RC 0.0f
+#define CHASSIS_IMU_ALPHA_LIMIT 0.0f
+
+/*============================================
+ *              IMU 板级连接
+ *============================================*/
+/* 开发板上 BMI088 的 SPI / 片选 / 中断引脚。 */
+#define CHASSIS_IMU_SPI SPI_BMI088
+#define CHASSIS_IMU_CS_ACCEL GPIO_BMI088_CS_ACCEL
+#define CHASSIS_IMU_CS_GYRO GPIO_BMI088_CS_GYRO
+#define CHASSIS_IMU_INT_ACCEL GPIO_BMI088_INT_ACCEL
+#define CHASSIS_IMU_INT_GYRO GPIO_BMI088_INT_GYRO
 
 #endif // !__ROBOT_DEF_H

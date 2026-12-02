@@ -1,12 +1,13 @@
 /**
  * @file app_parameter.h
- * @brief all_rudder_chassis 的**硬件 / 链路参数**（阶段 1~2：IMU + comm + 8 电机通信检查）
+ * @brief all_rudder_chassis 的硬件 / 链路 / 控制参数
  *
- * 当前阶段只做到"能收到数据"：
- *   - 云台 ↔ 底盘 CAN 链路：收 gimbal2chassis、回 chassis2gimbal；
- *   - BMI088 IMU：初始化 + 姿态/角速度；
- *   - 8 个电机（4 轮向 M3508 + 4 舵向 GM6020_V）：只注册/配置、只收反馈，**从不下发**。
- * 控制参数（PID、舵角零点、功率上限…）等进入下一阶段再加，不要写在这里污染硬件定义。
+ * 内容：
+ *   - CAN 分配、云台 comm、电机 ID、转矩常数、看门狗；
+ *   - BMI088 / 卡尔曼配置、云台 yaw DM4310 配置；
+ *   - 舵向 3 级 PID、LibMotor 配置；
+ *   - vx/vy/yaw 双环 PID、广义力限幅、分配器选择。
+ * 机械零位/安装方向/电机方向/IMU 标定等整车相关量在 robot_def.h。
  *
  * ⚠ 一条 CAN 总线一个广播组：轮向与舵向分属两条总线（见下方三行 `*_CAN`）。
  *   若实车接线与默认值不同，只改这三行即可，其余代码不动。
@@ -15,7 +16,9 @@
 #ifndef __APP_PARAMETER_H
 #define __APP_PARAMETER_H
 
-#include "bsp_map.h" // BoardCAN_e（CAN_1 / CAN_2 / CAN_3）
+#include "bsp_map.h"        // BoardCAN_e（CAN_1 / CAN_2 / CAN_3）
+#include "drv_bmi088.h"     // BMI088 量程/ODR/工作模式枚举
+#include "lib_math_const.h" // M_PI
 
 /*============================================
  *              CAN 总线分配
@@ -28,8 +31,71 @@
  * ⚠ 两端必须接在**同一对物理 CAN 线**上：若云台板 comm 接的是云台 CAN1，
  *   底盘 CAN2 就要和云台 CAN1 相连；若云台板接 CAN2，则云台代码也要改 CAN2。 */
 #define APP_CHASSIS_COMM_CAN CAN_2
+#define APP_CHASSIS_YAW_CAN CAN_2
 #define APP_CHASSIS_WHEEL_CAN CAN_1
 #define APP_CHASSIS_STEER_CAN CAN_3
+
+/*============================================
+ *              通用 / 日志
+ *============================================*/
+#define APP_CHASSIS_LOG_BUF_SIZE 20u
+#define APP_CHASSIS_MS_TO_S 0.001f // 任务 dt (ms) → 控制 dt (s)
+
+/*============================================
+ *              BMI088 / 卡尔曼
+ *============================================*/
+/* 器件与安装：标定零偏/安装轴在 robot_def.h；这里是驱动/滤波器配置。 */
+#define APP_IMU_DAEMON_RELOAD_MS 20u
+#define APP_IMU_ACC_RANGE BMI088_ACC_RANGE_3G
+#define APP_IMU_ACC_BWP BMI088_ACC_BWP_NORMAL
+#define APP_IMU_ACC_ODR BMI088_ACC_ODR_400
+#define APP_IMU_GYRO_RANGE BMI088_GYRO_RANGE_2000
+#define APP_IMU_GYRO_CONF BMI088_GYRO_CONF_1000_116
+#define APP_IMU_WORK_MODE BMI088_MODE_INT
+#define APP_IMU_SPI_MODE BSP_DMA_MODE
+#define APP_IMU_SPI_TIMEOUT_MS 10u
+
+/* KF 噪声与温补。q_tilt 大 → 更信陀螺；r_tilt 大 → acc 只做慢速绝对定姿。 */
+#define APP_IMU_Q_TILT 1e-5f
+#define APP_IMU_Q_BIAS 0.0f
+#define APP_IMU_R_TILT 4e-2f
+#define APP_IMU_BIAS_EST_DISABLE 0u
+#define APP_IMU_DT_MAX_S 0.01f
+#define APP_IMU_TEMP_LPF_ALPHA 0.01f
+#define APP_IMU_VOFA_ENABLE 0u
+
+/*============================================
+ *              云台 yaw DM4310（只读）
+ *============================================*/
+#define APP_CHASSIS_YAW_DM_CAN_ID 0x001u
+#define APP_CHASSIS_YAW_DM_MASTER_ID 0x011u
+#define APP_CHASSIS_YAW_DM_POS_MAX M_PI
+#define APP_CHASSIS_YAW_DM_VEL_RANGE 30.0f
+#define APP_CHASSIS_YAW_DM_T_RANGE 10.0f
+#define APP_CHASSIS_YAW_DM_TIMEOUT_MS 1u
+#define APP_CHASSIS_YAW_DM_RELOAD_COUNT 0u
+
+/*============================================
+ *              舵向 LibMotor 配置
+ *============================================*/
+#define APP_STEER_LPF_RC 0.02f
+#define APP_STEER_CURRENT_LPF_RC 0.0f // 电流环用原始电流
+#define APP_STEER_SPEED_MA_ENABLE 0u
+#define APP_STEER_DT_MAX_S 0.01f
+#define APP_STEER_STALE_GAP_S 0.05f
+#define APP_STEER_VOFA_ENABLE 0u
+#define APP_STEER_ANGLE_I_LIMIT 0.0f // 位置环不加积分
+#define APP_STEER_SPEED_KD 0.0f
+#define APP_STEER_CURRENT_KD 0.0f
+
+/*============================================
+ *              力控 PID 的零值项
+ *============================================*/
+#define APP_CHASSIS_VX_KD 0.0f
+#define APP_CHASSIS_VY_KD 0.0f
+#define APP_CHASSIS_W_KD 0.0f
+#define APP_CHASSIS_W_PID_DEADBAND 0.0f
+#define APP_CHASSIS_YAW_ANGLE_PID_DEADBAND 0.0f
 
 /*============================================
  *              云台 ↔ 底盘 comm
@@ -107,9 +173,9 @@
 
 /* 3 个速度/角速度 PID → 广义力 W = (Fx [N], Fy [N], Mz [N·m])。
  * 初值照抄 half_rudder_chassis/app_chassis_force 的力控参数，4 舵全舵需重调。 */
-/* 实测下地：vx 指令 1.8m/s 时反馈只有 0.48，Fx 才 280N，估算电流 0.8A，
- * 离 10A/轮的半限幅很远。先把速度环增益抬到 3 倍，积分限幅放大到 300N，
- * 让闭环真正用上电机余量；如果出现高速抖动再往回收 Kp。 */
+/* 下地实测：vx 指令 1.0m/s 时反馈 0.60，Fx 平均 370N，估算电流 1A，
+ * 离 10A/轮的半限幅仍很远。当前增益继续放大到 1000/80/500，让闭环用上
+ * 电机余量；如果高速抖动先回收 Kp，积分拱车则降低 Ki。 */
 #define APP_CHASSIS_VX_KP 1000.0f // N/(m/s)
 #define APP_CHASSIS_VX_KI 80.0f   // N/(m/s)/s
 #define APP_CHASSIS_VX_I_LIMIT 500.0f
