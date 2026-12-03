@@ -169,23 +169,55 @@
 /*============================================
  *              轮向 / 力控（正解 + 3 PID + 分配器）
  *============================================*/
+/*============================================
+ *          质量 / 惯量 / 摩擦前馈
+ *============================================*/
+/* 四轮静态质量分布 (kg)，总质量 = 14kg。质量前馈用总质量。 */
+#define APP_CHASSIS_MASS_LF 3.5f // kg
+#define APP_CHASSIS_MASS_LB 3.5f // kg
+#define APP_CHASSIS_MASS_RB 3.5f // kg
+#define APP_CHASSIS_MASS_RF 3.5f // kg
+#define APP_CHASSIS_MASS_ALL (APP_CHASSIS_MASS_LF + APP_CHASSIS_MASS_LB + APP_CHASSIS_MASS_RB + APP_CHASSIS_MASS_RF)
+#define APP_CHASSIS_GRAVITY 9.81f // m/s²
+
+/* 绕 z 轴转动惯量 (kg·m²)：先给 0，后续辨识/称重后填。 */
+#define APP_CHASSIS_YAW_INERTIA 0.0f
+
+/* 广义摩擦前馈：dry 是库仑项 (N / N·m)，viscous 是粘滞项 (N/(m/s) / N·m/(rad/s))。
+ * 先全部给 0；辨识后只改这里。 */
+#define APP_CHASSIS_FRIC_X_DRY_N 0.0f
+#define APP_CHASSIS_FRIC_Y_DRY_N 0.0f
+#define APP_CHASSIS_FRIC_MZ_DRY_NM 0.0f
+#define APP_CHASSIS_FRIC_X_VISCOUS 0.0f
+#define APP_CHASSIS_FRIC_Y_VISCOUS 0.0f
+#define APP_CHASSIS_FRIC_MZ_VISCOUS 0.0f
+
+/* 前馈微分/滤波：指令加速度和角加速度做一阶低通 + 限幅，避免摇杆阶跃打出尖峰。
+ * 坡度用加速度计估的 pitch/roll，慢低通取准静态值；符号不对时翻 SIGN。 */
+#define APP_CHASSIS_FF_ACC_LPF_RC 0.05f   // s
+#define APP_CHASSIS_FF_ACC_MAX 8.0f       // m/s²
+#define APP_CHASSIS_FF_ALPHA_LPF_RC 0.05f // s
+#define APP_CHASSIS_FF_ALPHA_MAX 20.0f    // rad/s²
+#define APP_CHASSIS_SLOPE_LPF_RC 1.0f     // s
+#define APP_CHASSIS_SLOPE_ACC_GATE 1.0f   // m/s²，超过此加速度时冻结坡度更新
+
 #define APP_WHEEL_GEAR_RATIO (268.0f / 17.0f) // M3508 使用机械自研减速箱：电机侧 rad/s → 轮侧 rad/s
 
 /* 3 个速度/角速度 PID → 广义力 W = (Fx [N], Fy [N], Mz [N·m])。
  * 初值照抄 half_rudder_chassis/app_chassis_force 的力控参数，4 舵全舵需重调。 */
-/* 下地实测后把速度环增益放大到 1000/80；但换 0.02Nm/A 电机后半限幅只有
- * 251N，积分限幅必须压在力限幅以下，否则停车会积分饱和。 */
+/* 加质量/坡度前馈后，闭环只负责修模型误差，速度环增益从 1000/80 降到
+ * 200/10；yaw 内环也从 20/5 降到 10/2。积分限幅均压在力限幅以下。 */
 
-#define APP_CHASSIS_VX_KP 1000.0f // N/(m/s)
-#define APP_CHASSIS_VX_KI 80.0f   // N/(m/s)/s
-#define APP_CHASSIS_VX_I_LIMIT 150.0f
-#define APP_CHASSIS_VY_KP 1000.0f
-#define APP_CHASSIS_VY_KI 80.0f
-#define APP_CHASSIS_VY_I_LIMIT 150.0f
+#define APP_CHASSIS_VX_KP 200.0f // N/(m/s)
+#define APP_CHASSIS_VX_KI 10.0f  // N/(m/s)/s
+#define APP_CHASSIS_VX_I_LIMIT 80.0f
+#define APP_CHASSIS_VY_KP 200.0f
+#define APP_CHASSIS_VY_KI 10.0f
+#define APP_CHASSIS_VY_I_LIMIT 80.0f
 
-#define APP_CHASSIS_W_KP 20.0f           // N·m/(rad/s)
-#define APP_CHASSIS_W_KI 5.0f            // N·m/(rad/s)/s
-#define APP_CHASSIS_W_I_LIMIT 15.0f      // N·m
+#define APP_CHASSIS_W_KP 10.0f           // N·m/(rad/s)
+#define APP_CHASSIS_W_KI 2.0f            // N·m/(rad/s)/s
+#define APP_CHASSIS_W_I_LIMIT 8.0f       // N·m
 #define APP_CHASSIS_VXY_DEADBAND 0.02f   // m/s
 #define APP_CHASSIS_VXY_OUT_LPF_RC 0.02f // s
 #define APP_CHASSIS_W_OUT_LPF_RC 0.02f   // s
@@ -195,7 +227,7 @@
  *   Mz       = PID_rate(rate_cmd, w_imu)
  * θ = 云台相对底盘夹角，正 = 云台在底盘逆时针方向，底盘要正转去追。
  * 死区在 PID 外做（lib_pid 的死区会把前馈一起清零）。 */
-#define APP_CHASSIS_YAW_ANGLE_KP 2.0f // (rad/s)/rad
+#define APP_CHASSIS_YAW_ANGLE_KP 1.5f // (rad/s)/rad
 #define APP_CHASSIS_YAW_ANGLE_KI 0.0f // 内环有积分，外环先 P
 #define APP_CHASSIS_YAW_ANGLE_KD 0.0f
 #define APP_CHASSIS_YAW_ANGLE_I_LIMIT 3.0f          // rad/s

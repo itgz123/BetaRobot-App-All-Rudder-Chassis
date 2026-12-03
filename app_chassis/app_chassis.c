@@ -87,6 +87,10 @@ static LibImuTransform_Instance_s s_imu_itf;
 
 /* 底盘系 yaw 角速度 (rad/s，逆时针为正)：回传给云台 */
 static float g_chassis_imu_yaw_rate;
+/* 底盘系姿态（由安装矩阵后的 acc 估）：pitch 抬头为正，roll 左侧抬高为正 */
+static float g_chassis_pitch;
+static float g_chassis_roll;
+static uint8_t g_chassis_imu_valid;
 
 /*============================================
  *              8 个电机（只通信、不控制）
@@ -288,6 +292,33 @@ static float g_chassis_wheel_motor_torque[APP_WHEEL_NUM];
 static float g_chassis_lateral_force[APP_WHEEL_NUM];
 static uint8_t g_chassis_alloc_ok;
 static float g_chassis_force_dt_s;
+/* 前馈中间量（Live Watch 观察）：mass/gravity 进 Fx/Fy，inertia/friction 进 Mz */
+static float g_chassis_ff_fx;
+static float g_chassis_ff_fy;
+static float g_chassis_ff_mz;
+static float g_chassis_ff_mass_fx;
+static float g_chassis_ff_mass_fy;
+static float g_chassis_ff_gravity_fx;
+static float g_chassis_ff_gravity_fy;
+static float g_chassis_ff_inertia_mz;
+static float g_chassis_ff_friction_fx;
+static float g_chassis_ff_friction_fy;
+static float g_chassis_ff_friction_mz;
+static float g_chassis_ax_cmd;
+static float g_chassis_ay_cmd;
+static float g_chassis_alpha_cmd;
+static float g_chassis_slope_pitch;
+static float g_chassis_slope_roll;
+/* 前馈滤波器状态 */
+static float s_ff_prev_vx_cmd;
+static float s_ff_prev_vy_cmd;
+static float s_ff_prev_w_cmd;
+static float s_ff_ax_lpf;
+static float s_ff_ay_lpf;
+static float s_ff_alpha_lpf;
+static float s_ff_pitch_lpf;
+static float s_ff_roll_lpf;
+static uint8_t s_ff_primed;
 /* 力控运行条件诊断：g_chassis_force_block 的位含义
  *   bit0 = 云台 comm 不在线
  *   bit1 = yaw DM4310 反馈不新鲜（θ 不可信）
@@ -439,6 +470,25 @@ static void ChassisImuUpdate(void)
     {
         /* 底盘系 z 轴角速度直接就是绕竖直轴的 w（IMU 已按安装矩阵转正）。 */
         g_chassis_imu_yaw_rate = out.gyro.z;
+
+        /* 当前安装下 out.acc 是底盘系比力 a-g，静止时 z≈+g；
+         * BMI088 原始 z 朝下（roll≈π），安装矩阵 z=-1 后正好翻正。
+         * 定义：pitch 抬头为正（绕 +y 的右手正方向是低头，这里取反），
+         *       roll 左侧抬高为正。
+         * 因此下面两组符号是确定的，不再留 SIGN 开关；若改安装矩阵需重推。
+         * 用上一拍指令加速度扣掉比力里的线加速度，避免把加速误判成上坡。 */
+        const float ax_comp = g_chassis_ax_cmd;
+        const float ay_comp = g_chassis_ay_cmd;
+        g_chassis_pitch = Lib_Math_Atan2(-(out.acc.x - ax_comp), out.acc.z);
+        g_chassis_roll = Lib_Math_Atan2(out.acc.y - ay_comp, out.acc.z);
+        g_chassis_imu_valid = 1u;
+    }
+    else
+    {
+        g_chassis_imu_yaw_rate = 0.0f;
+        g_chassis_pitch = 0.0f;
+        g_chassis_roll = 0.0f;
+        g_chassis_imu_valid = 0u;
     }
 }
 
@@ -659,6 +709,7 @@ static void ChassisCommandUpdate(float dt_s)
         /* 让 PID 的 error 直接等于死区处理后的 yaw_err：
          * setpoint - measure = (theta + yaw_err) - theta = yaw_err */
         const float setpoint = g_chassis_theta + yaw_err;
+        /* 角度环前馈 = 云台 w；质量/惯量/摩擦是力矩级前馈，走内环 Mz_ff。 */
         g_chassis_w_cmd = LibPIDCalculate(&s_pid_yaw_angle, setpoint, g_chassis_theta, g_chassis_w_ff, dt_s);
         g_chassis_yaw_err = yaw_err;
         g_chassis_yaw_corr = s_pid_yaw_angle.p_out + s_pid_yaw_angle.i_out + s_pid_yaw_angle.d_out;
@@ -746,14 +797,127 @@ static void ChassisKinematicsForwardUpdate(void)
     g_chassis_w_fb = g_chassis_imu_yaw_rate;
 }
 
+/*============================================
+ *        质量 / 惯量 / 摩擦前馈
+ *============================================*/
+/* 一阶低通：rc=0 时直通 */
+static float ChassisFfLpf(float target, float state, float rc, float dt_s)
+{
+    if (rc <= 0.0f)
+        return target;
+    const float a = dt_s / (rc + dt_s);
+    return state + (target - state) * a;
+}
+
+static void ChassisFeedforwardReset(void)
+{
+    s_ff_prev_vx_cmd = g_chassis_vx_cmd;
+    s_ff_prev_vy_cmd = g_chassis_vy_cmd;
+    s_ff_prev_w_cmd = g_chassis_w_cmd;
+    s_ff_ax_lpf = 0.0f;
+    s_ff_ay_lpf = 0.0f;
+    s_ff_alpha_lpf = 0.0f;
+    s_ff_pitch_lpf = g_chassis_pitch;
+    s_ff_roll_lpf = g_chassis_roll;
+    s_ff_primed = 1u;
+
+    g_chassis_ff_fx = 0.0f;
+    g_chassis_ff_fy = 0.0f;
+    g_chassis_ff_mz = 0.0f;
+    g_chassis_ff_mass_fx = 0.0f;
+    g_chassis_ff_mass_fy = 0.0f;
+    g_chassis_ff_gravity_fx = 0.0f;
+    g_chassis_ff_gravity_fy = 0.0f;
+    g_chassis_ff_inertia_mz = 0.0f;
+    g_chassis_ff_friction_fx = 0.0f;
+    g_chassis_ff_friction_fy = 0.0f;
+    g_chassis_ff_friction_mz = 0.0f;
+    g_chassis_ax_cmd = 0.0f;
+    g_chassis_ay_cmd = 0.0f;
+    g_chassis_alpha_cmd = 0.0f;
+}
+
+/* 前馈框架：
+ *   Fx_ff = m*ax_cmd + m*g*sin(pitch) + Ffric_x
+ *   Fy_ff = m*ay_cmd + m*g*sin(roll)  + Ffric_y
+ *   Mz_ff = J*alpha_cmd + Mfric_z
+ * 只有质量 m 先给非零；J 和摩擦系数都先给 0。
+ * 前进加速（ax_cmd>0）和上坡（pitch>0）都产生 +Fx。 */
+static void ChassisFeedforwardUpdate(float dt_s)
+{
+    if (dt_s <= 0.0f)
+        return;
+
+    if (s_ff_primed == 0u)
+    {
+        s_ff_prev_vx_cmd = g_chassis_vx_cmd;
+        s_ff_prev_vy_cmd = g_chassis_vy_cmd;
+        s_ff_prev_w_cmd = g_chassis_w_cmd;
+        s_ff_pitch_lpf = g_chassis_pitch;
+        s_ff_roll_lpf = g_chassis_roll;
+        s_ff_primed = 1u;
+    }
+
+    /* 指令加速度/角加速度：差分 + 限幅 + 低通，避免摇杆阶跃产生尖峰 */
+    const float ax_raw = Lib_Math_Clamp((g_chassis_vx_cmd - s_ff_prev_vx_cmd) / dt_s, -APP_CHASSIS_FF_ACC_MAX, APP_CHASSIS_FF_ACC_MAX);
+    const float ay_raw = Lib_Math_Clamp((g_chassis_vy_cmd - s_ff_prev_vy_cmd) / dt_s, -APP_CHASSIS_FF_ACC_MAX, APP_CHASSIS_FF_ACC_MAX);
+    const float alpha_raw = Lib_Math_Clamp((g_chassis_w_cmd - s_ff_prev_w_cmd) / dt_s, -APP_CHASSIS_FF_ALPHA_MAX, APP_CHASSIS_FF_ALPHA_MAX);
+
+    s_ff_ax_lpf = ChassisFfLpf(ax_raw, s_ff_ax_lpf, APP_CHASSIS_FF_ACC_LPF_RC, dt_s);
+    s_ff_ay_lpf = ChassisFfLpf(ay_raw, s_ff_ay_lpf, APP_CHASSIS_FF_ACC_LPF_RC, dt_s);
+    s_ff_alpha_lpf = ChassisFfLpf(alpha_raw, s_ff_alpha_lpf, APP_CHASSIS_FF_ALPHA_LPF_RC, dt_s);
+
+    /* 坡度：只信 IMU 有效时的准静态 pitch/roll；慢低通压掉加减速污染 */
+    const float pitch_target = (g_chassis_imu_valid != 0u) ? g_chassis_pitch : 0.0f;
+    const float roll_target = (g_chassis_imu_valid != 0u) ? g_chassis_roll : 0.0f;
+    /* 加速时 acc 里的线加速度会污染坡度；超过门限就冻结坡度，只用质量项出力 */
+    if ((Lib_Math_Fabs(s_ff_ax_lpf) < APP_CHASSIS_SLOPE_ACC_GATE) && (Lib_Math_Fabs(s_ff_ay_lpf) < APP_CHASSIS_SLOPE_ACC_GATE))
+    {
+        s_ff_pitch_lpf = ChassisFfLpf(pitch_target, s_ff_pitch_lpf, APP_CHASSIS_SLOPE_LPF_RC, dt_s);
+        s_ff_roll_lpf = ChassisFfLpf(roll_target, s_ff_roll_lpf, APP_CHASSIS_SLOPE_LPF_RC, dt_s);
+    }
+
+    /* 质量项 + 重力坡度项 */
+    g_chassis_ff_mass_fx = APP_CHASSIS_MASS_ALL * s_ff_ax_lpf;
+    g_chassis_ff_mass_fy = APP_CHASSIS_MASS_ALL * s_ff_ay_lpf;
+    /* 抬头（pitch>0）时重力沿车体 -x，需要 +Fx 才能顶住；左侧抬高同理 +Fy。 */
+    g_chassis_ff_gravity_fx = APP_CHASSIS_MASS_ALL * APP_CHASSIS_GRAVITY * Lib_Math_Sin(s_ff_pitch_lpf);
+    g_chassis_ff_gravity_fy = APP_CHASSIS_MASS_ALL * APP_CHASSIS_GRAVITY * Lib_Math_Sin(s_ff_roll_lpf);
+
+    /* 惯量项 */
+    g_chassis_ff_inertia_mz = APP_CHASSIS_YAW_INERTIA * s_ff_alpha_lpf;
+
+    /* 摩擦项：库仑 + 粘滞，方向取实测速度方向；系数为 0 时无作用 */
+    const float sgn_x = (g_chassis_vx_fb > 0.0f) ? 1.0f : ((g_chassis_vx_fb < 0.0f) ? -1.0f : 0.0f);
+    const float sgn_y = (g_chassis_vy_fb > 0.0f) ? 1.0f : ((g_chassis_vy_fb < 0.0f) ? -1.0f : 0.0f);
+    const float sgn_w = (g_chassis_w_fb > 0.0f) ? 1.0f : ((g_chassis_w_fb < 0.0f) ? -1.0f : 0.0f);
+    g_chassis_ff_friction_fx = sgn_x * APP_CHASSIS_FRIC_X_DRY_N + APP_CHASSIS_FRIC_X_VISCOUS * g_chassis_vx_fb;
+    g_chassis_ff_friction_fy = sgn_y * APP_CHASSIS_FRIC_Y_DRY_N + APP_CHASSIS_FRIC_Y_VISCOUS * g_chassis_vy_fb;
+    g_chassis_ff_friction_mz = sgn_w * APP_CHASSIS_FRIC_MZ_DRY_NM + APP_CHASSIS_FRIC_MZ_VISCOUS * g_chassis_w_fb;
+
+    g_chassis_ff_fx = g_chassis_ff_mass_fx + g_chassis_ff_gravity_fx + g_chassis_ff_friction_fx;
+    g_chassis_ff_fy = g_chassis_ff_mass_fy + g_chassis_ff_gravity_fy + g_chassis_ff_friction_fy;
+    g_chassis_ff_mz = g_chassis_ff_inertia_mz + g_chassis_ff_friction_mz;
+
+    g_chassis_ax_cmd = s_ff_ax_lpf;
+    g_chassis_ay_cmd = s_ff_ay_lpf;
+    g_chassis_alpha_cmd = s_ff_alpha_lpf;
+    g_chassis_slope_pitch = s_ff_pitch_lpf;
+    g_chassis_slope_roll = s_ff_roll_lpf;
+
+    s_ff_prev_vx_cmd = g_chassis_vx_cmd;
+    s_ff_prev_vy_cmd = g_chassis_vy_cmd;
+    s_ff_prev_w_cmd = g_chassis_w_cmd;
+}
+
 /* 操作者系目标 → 车体系：v_body = R(θ)·v_op，θ = 云台相对底盘夹角。
  * 云台帧 vx/vy 是操作者系（推前 = 朝云台指向），这里必须转一次。 */
 static void ChassisForcePidUpdate(float dt_s)
 {
     /* 目标已在 ChassisCommandUpdate 里转到车体系 */
-    g_chassis_wrench_fx = LibPIDCalculate(&s_pid_vx, g_chassis_vx_cmd, g_chassis_vx_fb, 0.0f, dt_s);
-    g_chassis_wrench_fy = LibPIDCalculate(&s_pid_vy, g_chassis_vy_cmd, g_chassis_vy_fb, 0.0f, dt_s);
-    g_chassis_wrench_mz = LibPIDCalculate(&s_pid_w, g_chassis_w_cmd, g_chassis_w_fb, 0.0f, dt_s);
+    g_chassis_wrench_fx = LibPIDCalculate(&s_pid_vx, g_chassis_vx_cmd, g_chassis_vx_fb, g_chassis_ff_fx, dt_s);
+    g_chassis_wrench_fy = LibPIDCalculate(&s_pid_vy, g_chassis_vy_cmd, g_chassis_vy_fb, g_chassis_ff_fy, dt_s);
+    g_chassis_wrench_mz = LibPIDCalculate(&s_pid_w, g_chassis_w_cmd, g_chassis_w_fb, g_chassis_ff_mz, dt_s);
 }
 
 /* 广义力 → 各轮轮缘力矩 + 舵轮侧向力。
@@ -844,6 +1008,7 @@ static void ChassisForceControl(float dt_s)
         LibPIDReset(&s_pid_vx);
         LibPIDReset(&s_pid_vy);
         LibPIDReset(&s_pid_w);
+        ChassisFeedforwardReset();
         g_chassis_wrench_fx = 0.0f;
         g_chassis_wrench_fy = 0.0f;
         g_chassis_wrench_mz = 0.0f;
@@ -852,6 +1017,7 @@ static void ChassisForceControl(float dt_s)
         return;
     }
 
+    ChassisFeedforwardUpdate(dt_s);
     ChassisForcePidUpdate(dt_s);
     ChassisAllocateWrench();
     ChassisWheelOutput(g_chassis_alloc_ok);
@@ -920,6 +1086,9 @@ void AppChassisInit(void)
 {
     g_chassis_comm_online = 0u;
     g_chassis_imu_yaw_rate = 0.0f;
+    g_chassis_pitch = 0.0f;
+    g_chassis_roll = 0.0f;
+    g_chassis_imu_valid = 0u;
     g_gimbal2chassis_data = (gimbal2chassis_data_t){0};
     g_chassis2gimbal_data = (chassis2gimbal_data_t){0};
     for (uint8_t i = 0u; i < (uint8_t)APP_WHEEL_NUM; i++)
@@ -952,6 +1121,31 @@ void AppChassisInit(void)
     g_chassis_alloc_ok = 0u;
     g_chassis_force_block = 0u;
     g_chassis_force_run = 0u;
+    g_chassis_ff_fx = 0.0f;
+    g_chassis_ff_fy = 0.0f;
+    g_chassis_ff_mz = 0.0f;
+    g_chassis_ff_mass_fx = 0.0f;
+    g_chassis_ff_mass_fy = 0.0f;
+    g_chassis_ff_gravity_fx = 0.0f;
+    g_chassis_ff_gravity_fy = 0.0f;
+    g_chassis_ff_inertia_mz = 0.0f;
+    g_chassis_ff_friction_fx = 0.0f;
+    g_chassis_ff_friction_fy = 0.0f;
+    g_chassis_ff_friction_mz = 0.0f;
+    g_chassis_ax_cmd = 0.0f;
+    g_chassis_ay_cmd = 0.0f;
+    g_chassis_alpha_cmd = 0.0f;
+    g_chassis_slope_pitch = 0.0f;
+    g_chassis_slope_roll = 0.0f;
+    s_ff_prev_vx_cmd = 0.0f;
+    s_ff_prev_vy_cmd = 0.0f;
+    s_ff_prev_w_cmd = 0.0f;
+    s_ff_ax_lpf = 0.0f;
+    s_ff_ay_lpf = 0.0f;
+    s_ff_alpha_lpf = 0.0f;
+    s_ff_pitch_lpf = 0.0f;
+    s_ff_roll_lpf = 0.0f;
+    s_ff_primed = 0u;
     for (uint8_t i = 0u; i < (uint8_t)APP_WHEEL_NUM; i++)
     {
         g_chassis_wheel_torque[i] = 0.0f;
