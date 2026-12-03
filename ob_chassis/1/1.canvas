@@ -1,7 +1,7 @@
 {
 	"nodes":[
 		{"id":"838b8385881653ff","type":"file","file":"1/input.md","x":-820,"y":-580,"width":700,"height":160},
-		{"id":"57937abdfdb7a01e","type":"file","file":"1/processing.md","x":-820,"y":-380,"width":700,"height":754},
+		{"id":"57937abdfdb7a01e","type":"file","file":"1/observation.md","x":-820,"y":-380,"width":700,"height":754},
 		{"id":"df05a13d6563d46d","type":"file","file":"1/control.md","x":-80,"y":-380,"width":700,"height":754},
 		{"id":"c444bd4a92fd0fae","type":"file","file":"1/output.md","x":-80,"y":-580,"width":700,"height":160}
 	],

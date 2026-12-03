@@ -29,6 +29,7 @@
           {
             "id": "5105406e604a4705",
             "type": "leaf",
+            "pinned": true,
             "state": {
               "type": "markdown",
               "state": {
@@ -36,12 +37,29 @@
                 "mode": "source",
                 "source": false
               },
+              "pinned": true,
               "icon": "lucide-file",
               "title": "control"
             }
+          },
+          {
+            "id": "145a6256485db7a2",
+            "type": "leaf",
+            "pinned": true,
+            "state": {
+              "type": "markdown",
+              "state": {
+                "file": "1/observation.md",
+                "mode": "source",
+                "source": false
+              },
+              "pinned": true,
+              "icon": "lucide-file",
+              "title": "observation"
+            }
           }
         ],
-        "currentTab": 1
+        "currentTab": 2
       }
     ],
     "direction": "vertical"
@@ -208,18 +226,18 @@
       "bases:新建数据库": false
     }
   },
-  "active": "5105406e604a4705",
+  "active": "145a6256485db7a2",
   "lastOpenFiles": [
-    "1/input.md",
     "1/control.md",
+    "1/observation.md",
     "1/1.canvas",
-    "1/output.md",
-    "1/interface.md",
-    "1/note.md",
-    "1/processing.md",
-    "其他/rls功率控制.md",
     "其他/其他.md",
     "其他/打滑观测.md",
+    "1/2027底盘功率规则.md",
+    "1/output.md",
+    "1/input.md",
+    "1/interface.md",
+    "1/note.md",
     "其他/重构计划.md",
     "其他/未命名.md",
     "方案/思路.canvas",
