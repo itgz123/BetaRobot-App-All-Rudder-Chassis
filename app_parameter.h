@@ -100,6 +100,19 @@
 #define APP_CHASSIS_MOTOR_CAN_TIMEOUT_MS 1u
 
 /*============================================
+ *              超级电容 YQ2027
+ *============================================*/
+/* 挂在轮向电机同一路 CAN（robot_def.h 的 APP_CHASSIS_WHEEL_CAN）。协议默认 0x061/0x052。
+ * 参数沿用 half_rudder：20ms 一帧、70W 裁判上限、DCDC 使能、主动充电 255。
+ * 当前只做"使能 + 反馈接入"，不做功率限制/能量管理/boost 功率分配。 */
+#define APP_CHASSIS_SUPER_CAP_TX_ID 0x061u
+#define APP_CHASSIS_SUPER_CAP_RX_ID 0x052u
+#define APP_CHASSIS_SUPER_CAP_CAN_TIMEOUT_MS 1u
+#define APP_CHASSIS_SUPER_CAP_DAEMON_RELOAD_MS 100u
+#define APP_CHASSIS_SUPER_CAP_SEND_PERIOD_MS 20u
+#define APP_CHASSIS_SUPER_CAP_REFEREE_POWER_LIMIT_W 70u
+
+/*============================================
  *              舵向 3 级 PID（位置 → 速度 → 电流）
  *============================================*/
 /* 参数照抄旧全舵车 app/half_rudder_chassis/app_chassis/app_chassis.c，
@@ -175,7 +188,7 @@
 
 /* 小陀螺模式：不对齐云台 yaw，底盘按固定角速度自转 (rad/s，逆时针为正)。
  * 想反方向就填负值；实车按轮胎/电机能力调，4 rad/s ≈ 0.64 r/s。 */
-#define APP_CHASSIS_GYRO_W 6.0f
+#define APP_CHASSIS_GYRO_W 3.0f
 /* 广义力 PID 输出限幅：按当前电机参数的最大能力，再取一半。
  *   C620 ±20A，Kt=0.02Nm/A（电机侧），gear=268/17=15.7647，R=0.05025m
  *   单轮轮缘力 Fw = Kt*I*gear/R = 0.02*20*15.7647/0.05025 = 125.5N

@@ -37,6 +37,7 @@
 #include "comm_proto_ext.h"         // PROTO_EXT（汉明码 + CRC8）
 #include "drv_djimotor_broadcast.h" // M3508 / GM6020_V 一拖四广播
 #include "drv_dmmotor.h"            // 云台 yaw DM4310（CAN2 只读）
+#include "drv_super_cap_yq2027.h"   // 超级电容 YQ2027（与轮向同 CAN）
 #include "drv_daemon.h"             // DaemonIsOnline
 #include "drv_vofa.h"               // JustFloat 遥测（4 舵跟随曲线）
 #include "lib_motor.h"              // 舵向 3 级级联 PID + 反馈后处理
@@ -70,6 +71,15 @@ static chassis2gimbal_data_t g_chassis2gimbal_data;
 
 /* 云台链路在线状态（daemon 判据） */
 static uint8_t g_chassis_comm_online;
+
+/*============================================
+ *              超级电容 YQ2027
+ *============================================*/
+/* 挂在轮向电机同一路 CAN；命令 0x061 / 反馈 0x052。 */
+SUPER_CAP_YQ2027_INSTANCE_DEF(super_cap);
+static SuperCapYq2027Data_s g_super_cap_data;
+static SuperCapYq2027Command_s s_super_cap_cmd;
+static float s_super_cap_send_accum_s;
 
 /*============================================
  *              IMU（BMI088 + 卡尔曼）
@@ -1134,6 +1144,50 @@ static void ChassisVofaSend(void)
     VofaSend();
 }
 
+/* ---- 超级电容：注册/配置 + 周期使能命令 ---- */
+static void ChassisSuperCapInit(void)
+{
+    BSP_ASSERT_APP_CALL(SuperCapYq2027Register(&super_cap));
+
+    const SuperCapYq2027Config_s cfg = {
+        .can_e = APP_CHASSIS_WHEEL_CAN,
+        .tx_id = APP_CHASSIS_SUPER_CAP_TX_ID,
+        .rx_id = APP_CHASSIS_SUPER_CAP_RX_ID,
+        .timeout_ms = APP_CHASSIS_SUPER_CAP_CAN_TIMEOUT_MS,
+        .reload_count = (uint16_t)APP_CHASSIS_SUPER_CAP_DAEMON_RELOAD_MS,
+        .fault_action = DAEMON_FAULT_NONE,
+    };
+    BSP_ASSERT_APP_CALL(SuperCapYq2027Config(&super_cap, &cfg));
+
+    s_super_cap_cmd = (SuperCapYq2027Command_s){
+        .enable_dcdc = 1u,
+        .clear_error = 1u,
+        .enable_active_charging_limit = 1u,
+        .active_charging_limit_ratio = 255u,
+        .referee_power_limit = (uint16_t)APP_CHASSIS_SUPER_CAP_REFEREE_POWER_LIMIT_W,
+        .referee_energy_buffer = 0u,
+    };
+    s_super_cap_send_accum_s = 0.0f;
+    g_super_cap_data = (SuperCapYq2027Data_s){0};
+}
+
+/* 每拍取反馈；按 20ms 周期发一帧使能命令。即使底盘失能也保持 DCDC 使能/充电。 */
+static void ChassisSuperCapUpdate(float dt_s)
+{
+    g_super_cap_data = SuperCapYq2027GetData(&super_cap);
+
+    const float period_s = (float)APP_CHASSIS_SUPER_CAP_SEND_PERIOD_MS * APP_CHASSIS_MS_TO_S;
+    if (period_s <= 0.0f)
+        return;
+
+    s_super_cap_send_accum_s += dt_s;
+    if (s_super_cap_send_accum_s >= period_s)
+    {
+        s_super_cap_send_accum_s -= period_s;
+        (void)SuperCapYq2027Send(&super_cap, &s_super_cap_cmd);
+    }
+}
+
 /*============================================
  *              对外接口
  *============================================*/
@@ -1281,6 +1335,9 @@ void AppChassisInit(void)
     // 3. 8 个电机驱动：注册 + 配置（驱动层只做协议收发；闭环在舵向 LibMotor / 力控）
     ChassisMotorsInit();
 
+    // 3.5 超级电容：与轮向同 CAN，注册/配置 + 使能命令
+    ChassisSuperCapInit();
+
     // 4. 舵向 LibMotor：注册 + 3 级 PID 配置 + 使能（没有独立开关，直接跟随逆解）
     for (uint8_t i = 0u; i < (uint8_t)APP_STEER_NUM; i++)
         BSP_ASSERT_APP_CALL(LibMotorRegister(s_steer_ctrl[i]));
@@ -1294,7 +1351,8 @@ void AppChassisInit(void)
     ChassisKinematicsInit();
     ChassisForcePidInit();
 
-    BSPLOG(&g_chassis_log, LOG_LEVEL_INFO, "chassis init: imu + comm(CAN %u) + 8 motors + steer 3-loop + force loop", (unsigned)APP_CHASSIS_COMM_CAN);
+    BSPLOG(&g_chassis_log, LOG_LEVEL_INFO, "chassis init: imu + comm(CAN %u) + 8 motors + supercap + steer 3-loop + force loop",
+           (unsigned)APP_CHASSIS_COMM_CAN);
 }
 
 void AppChassisRun(float dt, uint64_t time_stamp)
@@ -1318,8 +1376,8 @@ void AppChassisRun(float dt, uint64_t time_stamp)
 
     /* 失能条件与力控一致：comm 在线 + θ 有效 + 非 STOP。
      * 失能时轮向 0 力矩、舵向 disable/0V，全部自由，不做位置保持。 */
-    g_chassis_enabled = (uint8_t)((g_chassis_comm_online != 0u) && (g_chassis_theta_valid != 0u) &&
-                                  (CHASSIS_COMM_GET_MODE(g_gimbal2chassis_data) != CHASSIS_MODE_STOP));
+    g_chassis_enabled =
+        (uint8_t)((g_chassis_comm_online != 0u) && (g_chassis_theta_valid != 0u) && (CHASSIS_COMM_GET_MODE(g_gimbal2chassis_data) != CHASSIS_MODE_STOP));
 
     // 5. 舵向 3 级 PID（最短路径 ±180°），内部每拍发一次 steer 广播组
     ChassisSteerControl(dt_s);
@@ -1332,4 +1390,7 @@ void AppChassisRun(float dt, uint64_t time_stamp)
 
     // 8. VOFA 4 舵跟随曲线
     ChassisVofaSend();
+
+    // 9. 超级电容：反馈快照 + 20ms 周期命令
+    ChassisSuperCapUpdate(dt_s);
 }
