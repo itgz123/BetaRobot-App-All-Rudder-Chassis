@@ -102,7 +102,7 @@
  *============================================*/
 /* 与云台侧 app/all_rudder_gimbal/app_parameter.h 的 CHASSIS_COMM_* 一一对应：
  * 云台 tx=0x100 段 / rx=0x110 段，底盘侧对调。
- * 14B payload → 整帧 19B（3 个 CAN 包 0x110~0x112）；
+ * 13B payload → 整帧 18B（3 个 CAN 包 0x110~0x112）；
  * 12B payload → 整帧 17B（3 个 CAN 包 0x100~0x102）。
  * CAN1 上还有经典帧电机，介质必须 CLASSIC，不能开 FD。 */
 #define APP_CHASSIS_COMM_TX_ID 0x110u

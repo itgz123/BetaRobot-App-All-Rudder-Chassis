@@ -58,11 +58,11 @@ LOG_INSTANCE_DEF(g_chassis_log, "chassis", APP_CHASSIS_LOG_BUF_SIZE);
 /*============================================
  *              云台 ↔ 底盘 comm
  *============================================*/
-/* 一个实例双向：底盘 rx = gimbal2chassis（14B，云台 tx 0x100 段），
+/* 一个实例双向：底盘 rx = gimbal2chassis（13B，云台 tx 0x100 段），
  *              tx = chassis2gimbal（12B，底盘 tx 0x110 段）。
  * 线上帧 = [0xA5][seq][EXT 编码区][CRC8][0x5A]；UNPACK_IN_ISR = 中断里直接解包，
  * 回调只做 memcpy + 计数，足够短。 */
-COMM_DEF(gimbal_comm, MEDIA_CAN_IDSEQ, EXT, EXT, gimbal2chassis_data_t, 14, chassis2gimbal_data_t, 12, UNPACK_IN_ISR);
+COMM_DEF(gimbal_comm, MEDIA_CAN_IDSEQ, EXT, EXT, gimbal2chassis_data_t, 13, chassis2gimbal_data_t, 12, UNPACK_IN_ISR);
 
 /* 业务数据：rx 由 ISR 写、任务读；tx 由任务填、CommSend 发包 */
 static gimbal2chassis_data_t g_gimbal2chassis_data;
@@ -681,7 +681,7 @@ static void ChassisCommandUpdate(float dt_s)
     g_chassis_yaw_err = 0.0f;
     g_chassis_yaw_corr = 0.0f;
 
-    if ((g_chassis_comm_online == 0u) || (g_chassis_theta_valid == 0u) || (g_gimbal2chassis_data.enabled == CHASSIS_MODE_STOP))
+    if ((g_chassis_comm_online == 0u) || (g_chassis_theta_valid == 0u) || (CHASSIS_COMM_GET_MODE(g_gimbal2chassis_data) == CHASSIS_MODE_STOP))
     {
         LibPIDReset(&s_pid_yaw_angle);
         return;
@@ -692,7 +692,7 @@ static void ChassisCommandUpdate(float dt_s)
     g_chassis_vx_cmd = c * g_gimbal2chassis_data.vx - s * g_gimbal2chassis_data.vy;
     g_chassis_vy_cmd = s * g_gimbal2chassis_data.vx + c * g_gimbal2chassis_data.vy;
 
-    const chassis_mode mode = g_gimbal2chassis_data.enabled;
+    const chassis_mode mode = CHASSIS_COMM_GET_MODE(g_gimbal2chassis_data);
     g_chassis_w_ff = g_gimbal2chassis_data.w;
 
     if ((mode == CHASSIS_MODE_NORMAL) || (mode == CHASSIS_MODE_HOLE))
@@ -997,7 +997,7 @@ static void ChassisForceControl(float dt_s)
         block |= 0x01u;
     if (g_chassis_theta_valid == 0u)
         block |= 0x02u;
-    if (g_gimbal2chassis_data.enabled == CHASSIS_MODE_STOP)
+    if (CHASSIS_COMM_GET_MODE(g_gimbal2chassis_data) == CHASSIS_MODE_STOP)
         block |= 0x04u;
 
     g_chassis_force_block = block;
