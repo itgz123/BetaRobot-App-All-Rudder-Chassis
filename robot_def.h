@@ -54,7 +54,7 @@
  *     θ = wrap(yaw 实测关节角 − chassis_gimbal_offset)
  * 实测：底盘 / 云台对正时 DM yaw 原始位置（yaw_motor.data[1].position）= 1.762 rad。
  * 摇杆向量的旋转与底盘跟随目标角都用这个 θ；换机构 / 重装 yaw 后必须重新标定。 */
-#define chassis_gimbal_offset 1.762f
+#define chassis_gimbal_offset -2.7246f
 // 舵向电机角度偏置（这个角度下，给轮向正力矩，力向前x+方向）
 #define MOTOR_STEER_LF_OFFSET 2.09311676f  // 左前 id4
 #define MOTOR_STEER_LB_OFFSET 0.154165074f // 左后 id2
