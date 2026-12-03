@@ -3,37 +3,21 @@
  * @brief all_rudder_chassis 的硬件 / 链路 / 控制参数
  *
  * 内容：
- *   - CAN 分配、云台 comm、电机 ID、转矩常数、看门狗；
+ *   - 云台 comm 链路（CAN ID / 超时 / daemon）；
  *   - BMI088 / 卡尔曼配置、云台 yaw DM4310 配置；
  *   - 舵向 3 级 PID、LibMotor 配置；
- *   - vx/vy/yaw 双环 PID、广义力限幅、分配器选择。
- * 机械零位/安装方向/电机方向/IMU 标定等整车相关量在 robot_def.h。
+ *   - vx/vy/yaw 双环 PID、前馈滤波/限幅、广义力限幅、分配器选择。
  *
- * ⚠ 一条 CAN 总线一个广播组：轮向与舵向分属两条总线（见下方三行 `*_CAN`）。
- *   若实车接线与默认值不同，只改这三行即可，其余代码不动。
+ * 机械/硬件相关量（CAN 总线分配、电机 ID、转矩常数、减速比、质量/惯量/
+ * 摩擦、几何、零位、安装与电机方向）统一在 robot_def.h。
  */
 
 #ifndef __APP_PARAMETER_H
 #define __APP_PARAMETER_H
 
-#include "bsp_map.h"        // BoardCAN_e（CAN_1 / CAN_2 / CAN_3）
+#include "bsp_map.h"        // BSP_DMA_MODE 等板级枚举
 #include "drv_bmi088.h"     // BMI088 量程/ODR/工作模式枚举
 #include "lib_math_const.h" // M_PI
-
-/*============================================
- *              CAN 总线分配
- *============================================*/
-/* 三条总线：
- *   CAN_1：轮向 M3508（0x200 广播 / 0x201~0x204 反馈）
- *   CAN_2：底盘 ↔ 云台 comm（实车接线确认在 CAN2；旧半舵底盘也是 CAN2，
- *          旧半舵云台是 CAN1 —— 板的枚举名不同，物理上是同一对 CAN 线）
- *   CAN_3：舵向 GM6020_V（0x1FF 广播 / 0x205~0x208 反馈）
- * ⚠ 两端必须接在**同一对物理 CAN 线**上：若云台板 comm 接的是云台 CAN1，
- *   底盘 CAN2 就要和云台 CAN1 相连；若云台板接 CAN2，则云台代码也要改 CAN2。 */
-#define APP_CHASSIS_COMM_CAN CAN_2
-#define APP_CHASSIS_YAW_CAN CAN_2
-#define APP_CHASSIS_WHEEL_CAN CAN_1
-#define APP_CHASSIS_STEER_CAN CAN_3
 
 /*============================================
  *              通用 / 日志
@@ -110,30 +94,6 @@
 #define APP_CHASSIS_COMM_CAN_TIMEOUT_MS 1u
 #define APP_CHASSIS_COMM_DAEMON_RELOAD_MS 10u
 
-/*============================================
- *              8 个电机
- *============================================*/
-/* ID 与旧全舵车一致：左前 4、左后 2、右后 1、右前 3。
- * 轮向 M3508 的反馈是 0x201~0x204（控制帧 0x200）；
- * 舵向 GM6020_V 的反馈是 0x205~0x208（电压控制帧 0x1FF）。
- * 两族 ID 可以相同：反馈 ID 段不同，且分属不同总线。 */
-#define APP_WHEEL_ID_LF 4u
-#define APP_WHEEL_ID_LB 2u
-#define APP_WHEEL_ID_RB 1u
-#define APP_WHEEL_ID_RF 3u
-
-#define APP_STEER_ID_LF 4u
-#define APP_STEER_ID_LB 2u
-#define APP_STEER_ID_RB 1u
-#define APP_STEER_ID_RF 3u
-
-/* 轮向电机转矩常数 (Nm/A，**电机侧**)：力分配输出的是 N·m，驱动用本值
- * 把电机侧 N·m 换算成电流 raw。当前电机手册值 0.02，不是 M3508 默认的
- * 0.3；轮侧等效 = 0.02*(268/17) ≈ 0.315 Nm/A。换电机/减速箱后必须重填。 */
-#define APP_WHEEL_TORQUE_CONSTANT 0.02f
-/* GM6020 转矩常数：只用于把反馈电流换成扭矩（发送侧电压控制不经过它）。 */
-#define APP_STEER_TORQUE_CONSTANT 0.741f
-
 /* 电机反馈看门狗：reload_count 单位 ms（daemon 任务 1ms 一拍）。
  * 电机在 1Mbps 总线上通常 1kHz 回帧，100ms 只用于"拔线/掉电"判定。 */
 #define APP_CHASSIS_MOTOR_DAEMON_RELOAD_MS 100u
@@ -147,7 +107,6 @@
  *   ANGLE   输出 = 电机侧速度给定 (rad/s)
  *   SPEED   输出 = 电流给定 (A)
  *   CURRENT 输出 = 电压给定 (V)（GM6020_V 的 SetRef 单位就是 V） */
-#define APP_STEER_GEAR_RATIO 1.0f      // 舵向电机→舵轮（GM6020 直驱 = 1.0）
 #define APP_STEER_REV_HYST_RAD 0.0873f // ±180° 等价解回切迟滞 (5°)
 
 #define APP_STEER_ANGLE_KP 8.0f
@@ -172,25 +131,7 @@
 /*============================================
  *          质量 / 惯量 / 摩擦前馈
  *============================================*/
-/* 四轮静态质量分布 (kg)，总质量 = 14kg。质量前馈用总质量。 */
-#define APP_CHASSIS_MASS_LF 3.5f // kg
-#define APP_CHASSIS_MASS_LB 3.5f // kg
-#define APP_CHASSIS_MASS_RB 3.5f // kg
-#define APP_CHASSIS_MASS_RF 3.5f // kg
-#define APP_CHASSIS_MASS_ALL (APP_CHASSIS_MASS_LF + APP_CHASSIS_MASS_LB + APP_CHASSIS_MASS_RB + APP_CHASSIS_MASS_RF)
 #define APP_CHASSIS_GRAVITY 9.81f // m/s²
-
-/* 绕 z 轴转动惯量 (kg·m²)：先给 0，后续辨识/称重后填。 */
-#define APP_CHASSIS_YAW_INERTIA 0.0f
-
-/* 广义摩擦前馈：dry 是库仑项 (N / N·m)，viscous 是粘滞项 (N/(m/s) / N·m/(rad/s))。
- * 先全部给 0；辨识后只改这里。 */
-#define APP_CHASSIS_FRIC_X_DRY_N 0.0f
-#define APP_CHASSIS_FRIC_Y_DRY_N 0.0f
-#define APP_CHASSIS_FRIC_MZ_DRY_NM 0.0f
-#define APP_CHASSIS_FRIC_X_VISCOUS 0.0f
-#define APP_CHASSIS_FRIC_Y_VISCOUS 0.0f
-#define APP_CHASSIS_FRIC_MZ_VISCOUS 0.0f
 
 /* 前馈微分/滤波：指令加速度和角加速度做一阶低通 + 限幅，避免摇杆阶跃打出尖峰。
  * 坡度用加速度计估的 pitch/roll，慢低通取准静态值；符号不对时翻 SIGN。 */
@@ -200,8 +141,6 @@
 #define APP_CHASSIS_FF_ALPHA_MAX 20.0f    // rad/s²
 #define APP_CHASSIS_SLOPE_LPF_RC 1.0f     // s
 #define APP_CHASSIS_SLOPE_ACC_GATE 1.0f   // m/s²，超过此加速度时冻结坡度更新
-
-#define APP_WHEEL_GEAR_RATIO (268.0f / 17.0f) // M3508 使用机械自研减速箱：电机侧 rad/s → 轮侧 rad/s
 
 /* 3 个速度/角速度 PID → 广义力 W = (Fx [N], Fy [N], Mz [N·m])。
  * 初值照抄 half_rudder_chassis/app_chassis_force 的力控参数，4 舵全舵需重调。 */

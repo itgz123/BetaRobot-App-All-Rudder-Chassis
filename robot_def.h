@@ -100,4 +100,64 @@
 #define CHASSIS_IMU_INT_ACCEL GPIO_BMI088_INT_ACCEL
 #define CHASSIS_IMU_INT_GYRO GPIO_BMI088_INT_GYRO
 
+/*============================================
+ *              CAN 总线分配（实车接线）
+ *============================================*/
+/* 三条总线：
+ *   CAN_1：轮向 M3508（0x200 广播 / 0x201~0x204 反馈）
+ *   CAN_2：底盘 ↔ 云台 comm；yaw DM4310 也只读挂在 CAN2
+ *   CAN_3：舵向 GM6020_V（0x1FF 广播 / 0x205~0x208 反馈）
+ * 换线只改这里；电机 ID/转矩常数/减速比也在本文件。 */
+#define APP_CHASSIS_COMM_CAN CAN_2
+#define APP_CHASSIS_YAW_CAN CAN_2
+#define APP_CHASSIS_WHEEL_CAN CAN_1
+#define APP_CHASSIS_STEER_CAN CAN_3
+
+/*============================================
+ *              电机 ID / 转矩常数
+ *============================================*/
+/* ID 与旧全舵车一致：左前 4、左后 2、右后 1、右前 3。
+ * 轮向 M3508 反馈 0x201~0x204（控制 0x200）；舵向 GM6020_V 反馈 0x205~0x208（控制 0x1FF）。 */
+#define APP_WHEEL_ID_LF 4u
+#define APP_WHEEL_ID_LB 2u
+#define APP_WHEEL_ID_RB 1u
+#define APP_WHEEL_ID_RF 3u
+
+#define APP_STEER_ID_LF 4u
+#define APP_STEER_ID_LB 2u
+#define APP_STEER_ID_RB 1u
+#define APP_STEER_ID_RF 3u
+
+/* 轮向电机转矩常数 (Nm/A，电机侧)：驱动用它把电机侧 N·m 换成电流 raw。
+ * 当前电机手册值 0.02，不是 M3508 默认 0.3；轮侧等效 ≈ 0.315 Nm/A。 */
+#define APP_WHEEL_TORQUE_CONSTANT 0.02f
+/* GM6020 转矩常数：只用于反馈电流 → 扭矩；发送侧电压控制不经过它。 */
+#define APP_STEER_TORQUE_CONSTANT 0.741f
+
+/*============================================
+ *              减速比 / 质量 / 惯量 / 摩擦
+ *============================================*/
+/* 机械减速比：电机侧 rad/s → 轮侧/舵轮侧 rad/s。 */
+#define APP_WHEEL_GEAR_RATIO (268.0f / 17.0f) // 自研减速箱
+#define APP_STEER_GEAR_RATIO 1.0f             // GM6020 直驱
+
+/* 四轮静态质量分布 (kg)，总质量 = 14kg。质量前馈用总质量。 */
+#define APP_CHASSIS_MASS_LF 3.5f
+#define APP_CHASSIS_MASS_LB 3.5f
+#define APP_CHASSIS_MASS_RB 3.5f
+#define APP_CHASSIS_MASS_RF 3.5f
+#define APP_CHASSIS_MASS_ALL (APP_CHASSIS_MASS_LF + APP_CHASSIS_MASS_LB + APP_CHASSIS_MASS_RB + APP_CHASSIS_MASS_RF)
+
+/* 绕 z 轴转动惯量 (kg·m²)：先给 0，后续辨识/称重后填。 */
+#define APP_CHASSIS_YAW_INERTIA 0.0f
+
+/* 广义摩擦前馈：dry = 库仑项 (N / N·m)，viscous = 粘滞项 (N/(m/s) / N·m/(rad/s))。
+ * 先全部给 0；辨识后只改这里。 */
+#define APP_CHASSIS_FRIC_X_DRY_N 0.0f
+#define APP_CHASSIS_FRIC_Y_DRY_N 0.0f
+#define APP_CHASSIS_FRIC_MZ_DRY_NM 0.0f
+#define APP_CHASSIS_FRIC_X_VISCOUS 0.0f
+#define APP_CHASSIS_FRIC_Y_VISCOUS 0.0f
+#define APP_CHASSIS_FRIC_MZ_VISCOUS 0.0f
+
 #endif // !__ROBOT_DEF_H
