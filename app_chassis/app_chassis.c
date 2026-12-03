@@ -611,9 +611,17 @@ static void ChassisSteerControl(float dt_s)
     g_steer_dt_s = dt_s;
 
     if (g_chassis_enabled != 0u)
+    {
+        /* 失能期间 LibMotor 被 Disable；恢复使能时必须显式 Enable，
+         * 否则反馈照收但 SetRef 永远返回 0（就是之前“能看反馈不能转”的原因）。 */
+        for (uint8_t i = 0u; i < (uint8_t)APP_STEER_NUM; i++)
+            LibMotorEnable(s_steer_ctrl[i]);
         ChassisSteerControlUpdate(dt_s);
+    }
     else
+    {
         ChassisSteerDisable(dt_s);
+    }
 
     DrvDJIMotorBroadcastGroupSend(&steer_group);
 }
