@@ -292,6 +292,8 @@ static float g_chassis_wheel_motor_torque[APP_WHEEL_NUM];
 static float g_chassis_lateral_force[APP_WHEEL_NUM];
 static uint8_t g_chassis_alloc_ok;
 static float g_chassis_force_dt_s;
+/* 底盘总使能：comm 在线 + θ 有效 + 非 STOP；失能时所有电机 0 力矩 */
+static uint8_t g_chassis_enabled;
 /* 前馈中间量（Live Watch 观察）：mass/gravity 进 Fx/Fy，inertia/friction 进 Mz */
 static float g_chassis_ff_fx;
 static float g_chassis_ff_fy;
@@ -569,11 +571,50 @@ static void ChassisSteerControlUpdate(float dt_s)
     }
 }
 
-/* ---- 舵向总入口：逆解目标 → 3 级 PID，每拍发一次广播组 ---- */
+/* 失能：舵向 LibMotor 全部 disable，输出 0V/0 力矩（自由，不是位置保持）。
+ * LibMotorSetRef 在 enable=0 时不会跑位置环，只处理反馈，避免再使能位置跳变；
+ * 这里传的 0 不是位置参考，输出已被库强制为 0。 */
+static void ChassisSteerDisable(float dt_s)
+{
+    for (uint8_t i = 0u; i < (uint8_t)APP_STEER_NUM; i++)
+    {
+        const DrvDJIMotorBroadcastData_s sd = DrvDJIMotorBroadcastGetData(s_steer_motors[i]);
+        const LibMotorFeedback_s fb = {
+            .position = sd.position,
+            .speed = sd.speed,
+            .current = sd.current,
+            .timestamp_us = sd.timestamp_us,
+        };
+
+        LibMotorDisable(s_steer_ctrl[i]);
+        (void)LibMotorSetRef(s_steer_ctrl[i], 0.0f, &fb, dt_s);
+        DrvDJIMotorBroadcastSetRef(s_steer_motors[i], 0.0f);
+
+        g_steer_target_motor[i] = 0.0f;
+        g_steer_angle_out[i] = 0.0f;
+        g_steer_speed_out[i] = 0.0f;
+        g_steer_current_out[i] = 0.0f;
+        g_steer_volt_cmd[i] = 0.0f;
+        g_steer_angle_err[i] = 0.0f;
+        g_steer_speed_err[i] = 0.0f;
+        g_steer_current_err[i] = 0.0f;
+        g_steer_enable[i] = 0u;
+        g_steer_joint_rad[i] = (float)s_steer_ctrl[i]->data.position / APP_STEER_GEAR_RATIO;
+        g_steer_speed[i] = s_steer_ctrl[i]->data.speed;
+        g_steer_current[i] = s_steer_ctrl[i]->data.current;
+    }
+}
+
+/* ---- 舵向总入口：使能时逆解目标 → 3 级 PID；失能时全部 0 力矩 ---- */
 static void ChassisSteerControl(float dt_s)
 {
     g_steer_dt_s = dt_s;
-    ChassisSteerControlUpdate(dt_s);
+
+    if (g_chassis_enabled != 0u)
+        ChassisSteerControlUpdate(dt_s);
+    else
+        ChassisSteerDisable(dt_s);
+
     DrvDJIMotorBroadcastGroupSend(&steer_group);
 }
 
@@ -1127,6 +1168,7 @@ void AppChassisInit(void)
     g_chassis_alloc_ok = 0u;
     g_chassis_force_block = 0u;
     g_chassis_force_run = 0u;
+    g_chassis_enabled = 0u;
     g_chassis_ff_fx = 0.0f;
     g_chassis_ff_fy = 0.0f;
     g_chassis_ff_mz = 0.0f;
@@ -1265,6 +1307,11 @@ void AppChassisRun(float dt, uint64_t time_stamp)
     ChassisYawUpdate();
     ChassisCommandUpdate(dt_s);
     ChassisKinematicsInverseUpdate();
+
+    /* 失能条件与力控一致：comm 在线 + θ 有效 + 非 STOP。
+     * 失能时轮向 0 力矩、舵向 disable/0V，全部自由，不做位置保持。 */
+    g_chassis_enabled = (uint8_t)((g_chassis_comm_online != 0u) && (g_chassis_theta_valid != 0u) &&
+                                  (CHASSIS_COMM_GET_MODE(g_gimbal2chassis_data) != CHASSIS_MODE_STOP));
 
     // 5. 舵向 3 级 PID（最短路径 ±180°），内部每拍发一次 steer 广播组
     ChassisSteerControl(dt_s);
