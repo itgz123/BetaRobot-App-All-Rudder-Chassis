@@ -233,6 +233,10 @@
 #define APP_CHASSIS_YAW_ANGLE_I_LIMIT 3.0f          // rad/s
 #define APP_CHASSIS_YAW_ANGLE_OUT_MAX 5.0f          // rad/s，外环输出（含前馈）限幅
 #define APP_CHASSIS_YAW_ANGLE_DEADZONE 0.034906585f // 2°
+
+/* 小陀螺模式：不对齐云台 yaw，底盘按固定角速度自转 (rad/s，逆时针为正)。
+ * 想反方向就填负值；实车按轮胎/电机能力调，4 rad/s ≈ 0.64 r/s。 */
+#define APP_CHASSIS_GYRO_W 6.0f
 /* 广义力 PID 输出限幅：按当前电机参数的最大能力，再取一半。
  *   C620 ±20A，Kt=0.02Nm/A（电机侧），gear=268/17=15.7647，R=0.05025m
  *   单轮轮缘力 Fw = Kt*I*gear/R = 0.02*20*15.7647/0.05025 = 125.5N

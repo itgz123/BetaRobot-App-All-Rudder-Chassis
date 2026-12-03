@@ -714,9 +714,15 @@ static void ChassisCommandUpdate(float dt_s)
         g_chassis_yaw_err = yaw_err;
         g_chassis_yaw_corr = s_pid_yaw_angle.p_out + s_pid_yaw_angle.i_out + s_pid_yaw_angle.d_out;
     }
+    else if (mode == CHASSIS_MODE_GYRO)
+    {
+        /* 小陀螺：不做 yaw 角度对齐，直接给固定角速度；内环速率 PID 去跟。 */
+        LibPIDReset(&s_pid_yaw_angle);
+        g_chassis_w_cmd = APP_CHASSIS_GYRO_W;
+    }
     else
     {
-        /* FREE：不跟随云台；GYRO：底盘自转目标还没实现，先给 0 */
+        /* FREE：不跟随云台，也不主动自转 */
         LibPIDReset(&s_pid_yaw_angle);
         g_chassis_w_cmd = 0.0f;
     }
