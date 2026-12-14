@@ -24,11 +24,11 @@
 /*============================================
  *              IMU 安装
  *============================================*/
-/* 开发板上 IMU 的 3 个轴在底盘系中的单位方向（lib_imu_transform 的配置口径）：
- *   x 轴：(0,-1,0)
- *   y 轴：(-1,0,0)
+/* 开发板上 IMU 的 3 个轴在底盘系中的单位方向（lib_imu_preproc / ESKF 的安装矩阵口径）：
+ *   x 轴：(1,0,0)
+ *   y 轴：(0,-1,0)
  *   z 轴：(0,0,-1)
- * 即 IMU 相对底盘绕 x/y 各转了 90°（z 朝下）。 */
+ * 即 IMU 相对底盘绕 x 轴转了 180°（z 朝下）。 */
 #define CHASSIS_IMU_X_AXIS_X (1.0f)
 #define CHASSIS_IMU_X_AXIS_Y (0.0f)
 #define CHASSIS_IMU_X_AXIS_Z (0.0f)
@@ -41,11 +41,12 @@
 #define CHASSIS_IMU_Z_AXIS_Y (0.0f)
 #define CHASSIS_IMU_Z_AXIS_Z (-1.0f)
 
-/* IMU 中心在底盘系的位置 (m)。开发板固定在车体中心，暂按 0 处理；
- * 后续实测出杆臂后填这里（只影响加速度计的杆臂补偿，不影响姿态/角速度）。 */
-#define CHASSIS_IMU_POS_X (0.0f)
-#define CHASSIS_IMU_POS_Y (0.0f)
-#define CHASSIS_IMU_POS_Z (0.0f)
+/* IMU 中心在底盘系的位置 (m)，轮速正解 + IMU 拟合（data/1/analysis/lever_arm_2026-12-14.md）：
+ * x/y 段间稳定；z 靠 roll/pitch 小角速度激励，纯偏航下较弱（约 ±0.02m）。
+ * 只影响加速度计的杆臂补偿，不影响姿态/角速度。 */
+#define CHASSIS_IMU_POS_X (-0.047f)
+#define CHASSIS_IMU_POS_Y (+0.147f)
+#define CHASSIS_IMU_POS_Z (+0.093f)
 
 /*============================================
  *              机械零位
@@ -54,11 +55,12 @@
  *     θ = wrap(yaw 实测关节角 − chassis_gimbal_offset)
  * 实测：底盘 / 云台对正时 DM yaw 原始位置（yaw_motor.data[1].position）= 1.762 rad。
  * 摇杆向量的旋转与底盘跟随目标角都用这个 θ；换机构 / 重装 yaw 后必须重新标定。 */
-#define chassis_gimbal_offset -2.51888f    // 舵向电机角度偏置（这个角度下，给轮向正力矩，力向前x+方向）
-#define MOTOR_STEER_LF_OFFSET 2.09311676f  // 左前 id4
-#define MOTOR_STEER_LB_OFFSET 0.154165074f // 左后 id2
-#define MOTOR_STEER_RB_OFFSET 4.20310739f  // 右后 id1
-#define MOTOR_STEER_RF_OFFSET 3.13162184f  // 右前 id3
+#define chassis_gimbal_offset -2.51888f // 舵向电机角度偏置（这个角度下，给轮向正力矩，力向前x+方向）
+//
+#define MOTOR_STEER_LF_OFFSET 2.63921404f  // 左前
+#define MOTOR_STEER_LB_OFFSET 0.685689449f // 左后
+#define MOTOR_STEER_RB_OFFSET 4.6947484f   // 右后
+#define MOTOR_STEER_RF_OFFSET 1.55929148f  // 右前
 
 /*============================================
  *              电机方向
@@ -80,14 +82,11 @@
 /*============================================
  *              IMU 标定 / 安装补偿
  *============================================*/
-/* 陀螺零偏 (rad/s)：PC 端静止标定后写这里；全 0 = 不修正。 */
-#define CHASSIS_IMU_GYRO_BIAS_X 0.0f
-#define CHASSIS_IMU_GYRO_BIAS_Y 0.0f
-#define CHASSIS_IMU_GYRO_BIAS_Z 0.0f
-
-/* 安装矩阵输出的角加速度低通/限幅：底盘不用角加速度，先全 0。 */
-#define CHASSIS_IMU_ALPHA_LPF_RC 0.0f
-#define CHASSIS_IMU_ALPHA_LIMIT 0.0f
+/* 陀螺零偏 (rad/s，传感器系)：2026-12-14 静止标定，data/1/vofa+.csv，
+ * 20~88s，均值 15.13℃（温差 1.88℃，tempco=0）；换 IMU/拆装/改安装重标。 */
+#define CHASSIS_IMU_GYRO_BIAS_X (-0.000864f)
+#define CHASSIS_IMU_GYRO_BIAS_Y (+0.005120f)
+#define CHASSIS_IMU_GYRO_BIAS_Z (-0.001384f)
 
 /*============================================
  *              IMU 板级连接
@@ -117,15 +116,15 @@
  *============================================*/
 /* ID 与旧全舵车一致：左前 4、左后 2、右后 1、右前 3。
  * 轮向 M3508 反馈 0x201~0x204（控制 0x200）；舵向 GM6020_V 反馈 0x205~0x208（控制 0x1FF）。 */
-#define APP_WHEEL_ID_LF 4u
+#define APP_WHEEL_ID_LF 1u
 #define APP_WHEEL_ID_LB 2u
-#define APP_WHEEL_ID_RB 1u
-#define APP_WHEEL_ID_RF 3u
+#define APP_WHEEL_ID_RB 3u
+#define APP_WHEEL_ID_RF 4u
 
-#define APP_STEER_ID_LF 4u
+#define APP_STEER_ID_LF 1u
 #define APP_STEER_ID_LB 2u
-#define APP_STEER_ID_RB 1u
-#define APP_STEER_ID_RF 3u
+#define APP_STEER_ID_RB 3u
+#define APP_STEER_ID_RF 4u
 
 /* 轮向电机转矩常数 (Nm/A，电机侧)：驱动用它把电机侧 N·m 换成电流 raw。
  * 当前电机手册值 0.02，不是 M3508 默认 0.3；轮侧等效 ≈ 0.315 Nm/A。 */

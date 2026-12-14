@@ -4,7 +4,8 @@
  *
  * 内容：
  *   - 云台 comm 链路（CAN ID / 超时 / daemon）；
- *   - BMI088 / 卡尔曼配置、云台 yaw DM4310 配置；
+ *   - BMI088 / ESKF 配置、云台 yaw DM4310 配置；
+ *   - ESKF VOFA 块 base/enable（参考 axis 的 vofa_base_ch/vofa_enable）；
  *   - 舵向 3 级 PID、LibMotor 配置；
  *   - vx/vy/yaw 双环 PID、前馈滤波/限幅、广义力限幅、分配器选择。
  *
@@ -26,9 +27,9 @@
 #define APP_CHASSIS_MS_TO_S 0.001f // 任务 dt (ms) → 控制 dt (s)
 
 /*============================================
- *              BMI088 / 卡尔曼
+ *              BMI088 / ESKF
  *============================================*/
-/* 器件与安装：标定零偏/安装轴在 robot_def.h；这里是驱动/滤波器配置。 */
+/* 器件与安装：陀螺零偏/安装轴在 robot_def.h；这里是驱动/ESKF 配置。 */
 #define APP_IMU_DAEMON_RELOAD_MS 20u
 #define APP_IMU_ACC_RANGE BMI088_ACC_RANGE_3G
 #define APP_IMU_ACC_BWP BMI088_ACC_BWP_NORMAL
@@ -39,13 +40,25 @@
 #define APP_IMU_SPI_MODE BSP_DMA_MODE
 #define APP_IMU_SPI_TIMEOUT_MS 10u
 
-/* KF 噪声与温补。q_tilt 大 → 更信陀螺；r_tilt 大 → acc 只做慢速绝对定姿。 */
-#define APP_IMU_Q_TILT 1e-5f
-#define APP_IMU_Q_BIAS 0.0f
-#define APP_IMU_R_TILT 4e-2f
-#define APP_IMU_BIAS_EST_DISABLE 0u
+/* ESKF 噪声与预处理。q_att 大 → 更信陀螺；r_acc 大 → acc 只做慢速绝对定姿。 */
+#define APP_IMU_Q_ATT 1e-5f
+#define APP_IMU_Q_BG 0.0f
+#define APP_IMU_R_ACC 4e-2f
+#define APP_IMU_P0_ATT 0.0f         // 0 = 模块默认 1e-2
+#define APP_IMU_P0_BG 0.0f          // 0 = 模块默认 1e-4
+#define APP_IMU_BIAS_EST_DISABLE 1u // 1 = 冻结零偏残差（用离线标定值，不估 b_g）；0 = 在线估零偏
 #define APP_IMU_DT_MAX_S 0.01f
 #define APP_IMU_TEMP_LPF_ALPHA 0.01f
+#define APP_IMU_GYRO_GATE 1.5f // 小陀螺模式 3 rad/s 时 acc 会被门掉；靠陀螺维持姿态，停转后恢复
+
+/*============================================
+ *              ESKF VOFA 块（参考 axis 的 vofa_base_ch/vofa_enable）
+ *============================================*/
+/* ESKF 只写通道，不自己发帧；app 的 active VOFA 函数统一发。
+ * 当前是 IMU 安装位置（杆臂）标定帧，VOFA_CHANNELS=25，标定块关闭；开块时 base=26、
+ * VOFA_CHANNELS=44：标定块 CH26~CH44（base+0~base+18），写传感器系 gyro/acc、
+ * 温度、生效零偏、四元数。enable=1 才写块；0 不写。 */
+#define APP_IMU_VOFA_BASE_CH 26u
 #define APP_IMU_VOFA_ENABLE 0u
 
 /*============================================
@@ -188,7 +201,7 @@
 
 /* 小陀螺模式：不对齐云台 yaw，底盘按固定角速度自转 (rad/s，逆时针为正)。
  * 想反方向就填负值；实车按轮胎/电机能力调，4 rad/s ≈ 0.64 r/s。 */
-#define APP_CHASSIS_GYRO_W 3.0f
+#define APP_CHASSIS_GYRO_W 6.0f
 /* 广义力 PID 输出限幅：按当前电机参数的最大能力，再取一半。
  *   C620 ±20A，Kt=0.02Nm/A（电机侧），gear=268/17=15.7647，R=0.05025m
  *   单轮轮缘力 Fw = Kt*I*gear/R = 0.02*20*15.7647/0.05025 = 125.5N

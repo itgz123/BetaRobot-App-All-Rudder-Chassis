@@ -30,27 +30,30 @@
 #include "app_parameter.h" // CAN 分配 / 电机 ID / 链路超时
 #include "robot_def.h"     // IMU 安装方向与位置
 // drv / drvlib
-#include "drvlib_bmi088_kalman.h"   // BMI088 通信 + 线性卡尔曼姿态
-#include "lib_imu_transform.h"      // IMU 系 → 底盘系（陀螺/加速度 + 杆臂补偿）
-#include "drv_comm.h"               // CommInstance / CommRegister / CommSend
-#include "comm_media_can_idseq.h"   // CAN IDSEQ 介质配置
-#include "comm_proto_ext.h"         // PROTO_EXT（汉明码 + CRC8）
-#include "drv_djimotor_broadcast.h" // M3508 / GM6020_V 一拖四广播
-#include "drv_dmmotor.h"            // 云台 yaw DM4310（CAN2 只读）
-#include "drv_super_cap_yq2027.h"   // 超级电容 YQ2027（与轮向同 CAN）
-#include "drv_daemon.h"             // DaemonIsOnline
-#include "drv_vofa.h"               // JustFloat 遥测（4 舵跟随曲线）
-#include "lib_motor.h"              // 舵向 3 级级联 PID + 反馈后处理
-#include "lib_chassis.h"            // 正解 / 力分配内核
-#include "lib_chassis_all_rudder.h" // 4 舵轮矩形四角几何
-#include "lib_pid.h"                // 3 个速度/角速度 PID
-#include "lib_math.h"               // vector3_t / cos / sin
+#include "drvlib_bmi088_kalman_eskf.h" // BMI088 通信 + 预处理 + 四元数 ESKF
+#include "drv_comm.h"                  // CommInstance / CommRegister / CommSend
+#include "comm_media_can_idseq.h"      // CAN IDSEQ 介质配置
+#include "comm_proto_ext.h"            // PROTO_EXT（汉明码 + CRC8）
+#include "drv_djimotor_broadcast.h"    // M3508 / GM6020_V 一拖四广播
+#include "drv_dmmotor.h"               // 云台 yaw DM4310（CAN2 只读）
+#include "drv_super_cap_yq2027.h"      // 超级电容 YQ2027（与轮向同 CAN）
+#include "drv_daemon.h"                // DaemonIsOnline
+#include "drv_vofa.h"                  // JustFloat 遥测（4 舵跟随曲线）
+#include "lib_motor.h"                 // 舵向 3 级级联 PID + 反馈后处理
+#include "lib_chassis.h"               // 正解 / 力分配内核
+#include "lib_chassis_all_rudder.h"    // 4 舵轮矩形四角几何
+#include "lib_pid.h"                   // 3 个速度/角速度 PID
+#include "lib_math.h"                  // vector3_t / cos / sin
 // bsp
 #include "bsp_dwt.h"        // DWT_GetTimeUs（yaw 反馈新鲜度）
 #include "bsp_log.h"        // 日志（LOG_UART 未开时为空实现）
 #include "bsp_sys_status.h" // BSP_ASSERT_APP_CALL
 // std
 #include <string.h>
+
+#if (APP_IMU_VOFA_ENABLE != 0u) && ((APP_IMU_VOFA_BASE_CH) + 18u) > VOFA_CHANNELS
+#error "APP_IMU_VOFA_BASE_CH + 18 exceeds VOFA_CHANNELS"
+#endif
 
 /* 日志实例：初始化失败只由 BSP_ASSERT_APP_CALL 计数，这里保留给后续阶段。
  * LOG_UART 未定义时 BSPLOG 是空实现，不占 Flash。 */
@@ -82,25 +85,38 @@ static SuperCapYq2027Command_s s_super_cap_cmd;
 static float s_super_cap_send_accum_s;
 
 /*============================================
- *              IMU（BMI088 + 卡尔曼）
+ *              IMU（BMI088 + ESKF）
  *============================================*/
-BMI088_KALMAN_INSTANCE_DEF(bmi088);
+/* BMI088 通信实例：app 直接 Register/Config，ESKF 只读不碰硬件 */
+BMI088_INSTANCE_DEF(bmi088_imu);
+
+/* 四元数 ESKF：控制用；标定数据写到 VOFA 块，由 app 统一发 */
+BMI088_KALMAN_ESKF_INSTANCE_DEF(bmi088_eskf);
 
 /* PC 端标定结果（写死进固件；换 IMU / 拆装 / 改安装后重新标定并重烧）。
- * TODO 全舵底盘 IMU 标定后填：全 0 = 不修正（先保证能读出数据）。 */
-static const BMI088_Calib_s s_bmi088_calib = {
-    .gyro = {.bias = {CHASSIS_IMU_GYRO_BIAS_X, CHASSIS_IMU_GYRO_BIAS_Y, CHASSIS_IMU_GYRO_BIAS_Z}},
+ * bias 仍放在 robot_def.h 的 CHASSIS_IMU_GYRO_BIAS_*，由 bmi088_calib.py 标定。
+ * 本次：2026-12-14 data/1/vofa+.csv，20~88s，15.13℃；温差 1.88℃，tempco 未拟合。 */
+static const LibImuCalib_s s_bmi088_calib_eskf = {
+    .gyro =
+        {
+            .bias = {CHASSIS_IMU_GYRO_BIAS_X, CHASSIS_IMU_GYRO_BIAS_Y, CHASSIS_IMU_GYRO_BIAS_Z},
+            .bias_tempco = {0.0f, 0.0f, 0.0f},
+        },
+    .temp_ref = 15.13f,
 };
-
-/* IMU 系 → 底盘系（安装矩阵来自 robot_def.h）。 */
-static LibImuTransform_Instance_s s_imu_itf;
 
 /* 底盘系 yaw 角速度 (rad/s，逆时针为正)：回传给云台 */
 static float g_chassis_imu_yaw_rate;
-/* 底盘系姿态（由安装矩阵后的 acc 估）：pitch 抬头为正，roll 左侧抬高为正 */
+/* 底盘系姿态（ESKF euler 映射；控制用）：pitch 抬头为正，roll 左侧抬高为正 */
 static float g_chassis_pitch;
 static float g_chassis_roll;
 static uint8_t g_chassis_imu_valid;
+
+/* IMU 诊断量（yaw 诊断 VOFA 用，直接取 ESKF 输出） */
+static float g_chassis_imu_euler_yaw;
+static float g_chassis_imu_euler_roll;
+static float g_chassis_imu_euler_pitch;
+static float g_chassis_imu_yaw_rate_world;
 
 /*============================================
  *              8 个电机（只通信、不控制）
@@ -465,35 +481,30 @@ static void ChassisConfigSteerCtrl(uint8_t i)
     BSP_ASSERT_APP_CALL(LibMotorConfig(s_steer_ctrl[i], &cfg));
 }
 
-/* ---- IMU：解算 + 安装矩阵变换 ---- */
+/* ---- IMU：ESKF，接入底盘控制；标定数据写到 VOFA 块，由 app 统一发 ---- */
 static void ChassisImuUpdate(void)
 {
-    BMI088KalmanUpdate(&bmi088);
-    const BMI088Kalman_Data_t imu = BMI088KalmanGetData(&bmi088);
+    BMI088KalmanEskfUpdate(&bmi088_eskf);
+    const BMI088KalmanEskf_Data_t eskf = BMI088KalmanEskfGetData(&bmi088_eskf);
 
-    const LibImuTransform_Input_s in = {
-        .gyro = {imu.gyro[0], imu.gyro[1], imu.gyro[2]},
-        .acc = {imu.acc[0], imu.acc[1], imu.acc[2]},
-        .dt = imu.dt,
-        .valid = imu.valid,
-    };
-    LibImuTransform_Output_s out;
-    if ((LibImuTransformUpdate(&s_imu_itf, &in, &out) == LIB_IMU_TRANSFORM_OK) && (out.valid != 0u))
+    /* 控制用：
+     *   - 底盘 w 反馈是基座 z 轴角速度：gyro.z - bg.z；
+     *   - ESKF euler.pitch 是标准 ZYX（正 = 低头），底盘 g_chassis_pitch 约定
+     *     抬头为正，故取反。注意旧 acc 公式 atan2(-acc.x, acc.z) 实际算出来是
+     *     低头为正，和原注释相反；这里按注释/坡度前馈的约定（抬头为正）接；
+     *   - roll 是标准 ZYX（左侧抬高为正），直接接；
+     *   - 加减速对 acc 的污染由 ESKF 内部 |acc|-g 门限/r_inflate 处理。 */
+    if (eskf.valid != 0u)
     {
-        /* 底盘系 z 轴角速度直接就是绕竖直轴的 w（IMU 已按安装矩阵转正）。 */
-        g_chassis_imu_yaw_rate = out.gyro.z;
-
-        /* 当前安装下 out.acc 是底盘系比力 a-g，静止时 z≈+g；
-         * BMI088 原始 z 朝下（roll≈π），安装矩阵 z=-1 后正好翻正。
-         * 定义：pitch 抬头为正（绕 +y 的右手正方向是低头，这里取反），
-         *       roll 左侧抬高为正。
-         * 因此下面两组符号是确定的，不再留 SIGN 开关；若改安装矩阵需重推。
-         * 用上一拍指令加速度扣掉比力里的线加速度，避免把加速误判成上坡。 */
-        const float ax_comp = g_chassis_ax_cmd;
-        const float ay_comp = g_chassis_ay_cmd;
-        g_chassis_pitch = Lib_Math_Atan2(-(out.acc.x - ax_comp), out.acc.z);
-        g_chassis_roll = Lib_Math_Atan2(out.acc.y - ay_comp, out.acc.z);
+        g_chassis_imu_yaw_rate = eskf.gyro[2] - eskf.bg[2];
+        g_chassis_pitch = -eskf.euler.pitch;
+        g_chassis_roll = eskf.euler.roll;
         g_chassis_imu_valid = 1u;
+        /* 诊断量：原始 euler/世界竖直轴 yaw_rate（控制用 g_chassis_imu_yaw_rate 是基座 z） */
+        g_chassis_imu_euler_yaw = eskf.euler.yaw;
+        g_chassis_imu_euler_roll = eskf.euler.roll;
+        g_chassis_imu_euler_pitch = eskf.euler.pitch;
+        g_chassis_imu_yaw_rate_world = eskf.yaw_rate;
     }
     else
     {
@@ -501,6 +512,10 @@ static void ChassisImuUpdate(void)
         g_chassis_pitch = 0.0f;
         g_chassis_roll = 0.0f;
         g_chassis_imu_valid = 0u;
+        g_chassis_imu_euler_yaw = 0.0f;
+        g_chassis_imu_euler_roll = 0.0f;
+        g_chassis_imu_euler_pitch = 0.0f;
+        g_chassis_imu_yaw_rate_world = 0.0f;
     }
 }
 
@@ -1097,50 +1112,94 @@ static void ChassisSendFeedback(void)
     (void)CommSend(&gimbal_comm, (const uint8_t *)&g_chassis2gimbal_data);
 }
 
-/* ---- VOFA 4 舵跟随曲线（JustFloat，500Hz）----
- *   CH1~4：目标舵角（舵轮侧 rad，已含 ±180° 反向解）
- *   CH5~8：实测舵角（舵轮侧 rad）
- * 顺序 LF / LB / RB / RF。 */
-/* ---- VOFA：vx/vy/角度/角速度 4 个 PID + 4 舵跟随曲线（JustFloat，500Hz）----
- *   CH1~4   vx PID：目标 / 反馈 / 误差 / 输出 Fx
- *   CH5~8   vy PID：目标 / 反馈 / 误差 / 输出 Fy
- *   CH9~12  yaw 角度 PID：目标(0) / θ / yaw_err / 输出(P+I+D，rad/s)
- *   CH13~16 yaw 速度 PID：目标 w_cmd(含前馈) / w_fb / 误差 / 输出 Mz
- *   CH17~20 舵向目标（舵轮侧 rad，含 ±180° 反向解）
- *   CH21~24 舵向实测（舵轮侧 rad）
- *   CH25    遥控器原始 w（前馈，rad/s；CH12 + CH25 ≈ CH13）
- * 顺序 LF / LB / RB / RF。调试阶段 vx/vy 目标直接取遥控器指令。 */
-static void ChassisVofaSend(void)
+/* ---- IMU 安装位置（杆臂）标定 VOFA（JustFloat，500Hz）----
+ * 当前 AppChassisRun 调用这个函数；yaw 诊断帧保留在 ChassisVofaYawDiagSend（static，未调用）。
+ *   CH1~3   IMU 机体系 acc x/y/z = R_mount·acc_sensor，**未做杆臂补偿** (m/s²)
+ *   CH4~6   IMU 机体系 gyro x/y/z (rad/s)
+ *   CH7~9   ESKF euler roll/pitch/yaw (rad)
+ *   CH10~12 轮速正解 vx/vy/w（车体系，m/s / rad/s）
+ *   CH13    IMU valid
+ *   CH14    force_block 位掩码
+ *   CH15    θ valid
+ *   CH16~25 置 0（帧长仍 25，留给保留的 yaw 诊断函数）
+ * 采集时 CHASSIS_IMU_POS_* 保持 0；本函数用 acc_sensor 乘安装矩阵，不依赖当前杆臂值。 */
+static void ChassisVofaImuMountCalibSend(void)
 {
-    VofaSetChannel(1, g_chassis_vx_cmd);
-    VofaSetChannel(2, g_chassis_vx_fb);
-    VofaSetChannel(3, g_chassis_vx_cmd - g_chassis_vx_fb);
-    VofaSetChannel(4, g_chassis_wrench_fx);
+    const BMI088KalmanEskf_Data_t eskf = BMI088KalmanEskfGetData(&bmi088_eskf);
+    const float ax = CHASSIS_IMU_X_AXIS_X * eskf.acc_sensor[0] + CHASSIS_IMU_Y_AXIS_X * eskf.acc_sensor[1] + CHASSIS_IMU_Z_AXIS_X * eskf.acc_sensor[2];
+    const float ay = CHASSIS_IMU_X_AXIS_Y * eskf.acc_sensor[0] + CHASSIS_IMU_Y_AXIS_Y * eskf.acc_sensor[1] + CHASSIS_IMU_Z_AXIS_Y * eskf.acc_sensor[2];
+    const float az = CHASSIS_IMU_X_AXIS_Z * eskf.acc_sensor[0] + CHASSIS_IMU_Y_AXIS_Z * eskf.acc_sensor[1] + CHASSIS_IMU_Z_AXIS_Z * eskf.acc_sensor[2];
 
-    VofaSetChannel(5, g_chassis_vy_cmd);
-    VofaSetChannel(6, g_chassis_vy_fb);
-    VofaSetChannel(7, g_chassis_vy_cmd - g_chassis_vy_fb);
-    VofaSetChannel(8, g_chassis_wrench_fy);
+    VofaSetChannel(1, ax);
+    VofaSetChannel(2, ay);
+    VofaSetChannel(3, az);
+    VofaSetChannel(4, eskf.gyro[0]);
+    VofaSetChannel(5, eskf.gyro[1]);
+    VofaSetChannel(6, eskf.gyro[2]);
+    VofaSetChannel(7, eskf.euler.roll);
+    VofaSetChannel(8, eskf.euler.pitch);
+    VofaSetChannel(9, eskf.euler.yaw);
+    VofaSetChannel(10, g_chassis_vx_fb);
+    VofaSetChannel(11, g_chassis_vy_fb);
+    VofaSetChannel(12, g_chassis_forward_w);
+    VofaSetChannel(13, (float)g_chassis_imu_valid);
+    VofaSetChannel(14, (float)g_chassis_force_block);
+    VofaSetChannel(15, (float)g_chassis_theta_valid);
+    for (uint8_t ch = 16u; ch < 26u; ch++)
+        VofaSetChannel(ch, 0.0f);
+    VofaSend();
+}
 
-    VofaSetChannel(9, 0.0f); // θ_ref = 0
-    VofaSetChannel(10, g_chassis_theta);
-    VofaSetChannel(11, g_chassis_yaw_err);
-    VofaSetChannel(12, g_chassis_yaw_corr);
+/* ---- 保留的 yaw 诊断 VOFA（当前不调用；复现 w 异常时把 AppChassisRun 的调用切到这里）----
+ *   CH1  ESKF euler yaw (rad，基座/世界 yaw)
+ *   CH2  ESKF euler roll (rad)
+ *   CH3  ESKF euler pitch (rad)
+ *   CH4  IMU 基座 z 角速度 = g_chassis_w_fb（控制 w 反馈，rad/s）
+ *   CH5  ESKF data.yaw_rate=(R·ω)_z (rad/s)
+ *   CH6  ESKF valid
+ *   CH7  云台 yaw 电机反馈 → θ (rad)
+ *   CH8  θ valid
+ *   CH9  yaw 角度误差 (rad)
+ *   CH10 w_cmd (rad/s)
+ *   CH11 w_cmd - w_fb (rad/s)
+ *   CH12 w_ff（云台 w 前馈，rad/s）
+ *   CH13 yaw 速度环输出 Mz (N·m)
+ *   CH14 轮速正解 w (rad/s，仅对照)
+ *   CH15 force_block 位掩码（bit0 comm 离线 / bit1 θ 无效 / bit2 STOP）
+ *   CH16~19 云台 yaw DM4310 反馈：position / speed / torque / error
+ *   CH20~22 w 速度环 PID P/I/D (N·m)
+ *   CH23~25 yaw 角度环 PID P/I/D (rad/s)
+ * ESKF 标定块当前关闭（APP_IMU_VOFA_ENABLE=0，VOFA_CHANNELS=25）；要开块需把
+ * VOFA_CHANNELS 改 44、APP_IMU_VOFA_ENABLE=1。 */
+static void __attribute__((unused)) ChassisVofaYawDiagSend(void)
+{
+    const DrvDMMotorData_s yaw_dm = DrvDMMotorGetData(&gimbal_yaw_motor);
 
-    VofaSetChannel(13, g_chassis_w_cmd);
-    VofaSetChannel(14, g_chassis_w_fb);
-    VofaSetChannel(15, g_chassis_w_cmd - g_chassis_w_fb);
-    VofaSetChannel(16, g_chassis_wrench_mz);
-
-    for (uint8_t i = 0u; i < (uint8_t)APP_STEER_NUM; i++)
-    {
-        /* 目标也折到 [-π,π] 再发，否则 2π 和实际 0 在图上会差一圈 */
-        const float tgt = Lib_Math_WrapAngleNegPIToPI(g_steer_target_motor[i] / APP_STEER_GEAR_RATIO);
-        VofaSetChannel((uint8_t)(17u + i), tgt);
-        VofaSetChannel((uint8_t)(21u + i), g_steer_joint_rad[i]);
-    }
-
-    VofaSetChannel(25, g_gimbal2chassis_data.w);
+    VofaSetChannel(1, g_chassis_imu_euler_yaw);
+    VofaSetChannel(2, g_chassis_imu_euler_roll);
+    VofaSetChannel(3, g_chassis_imu_euler_pitch);
+    VofaSetChannel(4, g_chassis_w_fb);
+    VofaSetChannel(5, g_chassis_imu_yaw_rate_world);
+    VofaSetChannel(6, (float)g_chassis_imu_valid);
+    VofaSetChannel(7, g_chassis_theta);
+    VofaSetChannel(8, (float)g_chassis_theta_valid);
+    VofaSetChannel(9, g_chassis_yaw_err);
+    VofaSetChannel(10, g_chassis_w_cmd);
+    VofaSetChannel(11, g_chassis_w_cmd - g_chassis_w_fb);
+    VofaSetChannel(12, g_chassis_w_ff);
+    VofaSetChannel(13, g_chassis_wrench_mz);
+    VofaSetChannel(14, g_chassis_forward_w);
+    VofaSetChannel(15, (float)g_chassis_force_block);
+    VofaSetChannel(16, yaw_dm.position);
+    VofaSetChannel(17, yaw_dm.speed);
+    VofaSetChannel(18, yaw_dm.torque);
+    VofaSetChannel(19, (float)yaw_dm.error);
+    VofaSetChannel(20, s_pid_w.p_out);
+    VofaSetChannel(21, s_pid_w.i_out);
+    VofaSetChannel(22, s_pid_w.d_out);
+    VofaSetChannel(23, s_pid_yaw_angle.p_out);
+    VofaSetChannel(24, s_pid_yaw_angle.i_out);
+    VofaSetChannel(25, s_pid_yaw_angle.d_out);
     VofaSend();
 }
 
@@ -1287,51 +1346,54 @@ void AppChassisInit(void)
         BSP_ASSERT_APP_CALL(comm_ret);
     }
 
-    /* ---- 2. IMU：BMI088 + 卡尔曼，再经安装矩阵换到底盘系 ---- */
-    /* IMU 系 → 底盘系：三轴方向来自 robot_def.h；杆臂 pos = 0（暂未实测）。 */
-    const LibImuTransform_Config_s itf_cfg = {
-        .pos = {.x = CHASSIS_IMU_POS_X, .y = CHASSIS_IMU_POS_Y, .z = CHASSIS_IMU_POS_Z},
-        .x_axis = {CHASSIS_IMU_X_AXIS_X, CHASSIS_IMU_X_AXIS_Y, CHASSIS_IMU_X_AXIS_Z},
-        .y_axis = {CHASSIS_IMU_Y_AXIS_X, CHASSIS_IMU_Y_AXIS_Y, CHASSIS_IMU_Y_AXIS_Z},
-        .z_axis = {CHASSIS_IMU_Z_AXIS_X, CHASSIS_IMU_Z_AXIS_Y, CHASSIS_IMU_Z_AXIS_Z},
-        .alpha_lpf_rc = CHASSIS_IMU_ALPHA_LPF_RC, // 底盘暂不用角加速度
-        .alpha_limit = CHASSIS_IMU_ALPHA_LIMIT,
+    /* ---- 2. IMU：BMI088 通信 + 预处理 + ESKF（控制用） ---- */
+    BSP_ASSERT_APP_CALL(BMI088Register(&bmi088_imu));
+    BMI088_Config_s bmi088_imu_cfg = {
+        .spi_e = CHASSIS_IMU_SPI,
+        .cs_acc_e = CHASSIS_IMU_CS_ACCEL,
+        .cs_gyro_e = CHASSIS_IMU_CS_GYRO,
+        .int_acc_e = CHASSIS_IMU_INT_ACCEL,
+        .int_gyro_e = CHASSIS_IMU_INT_GYRO,
+        .daemon_reload = APP_IMU_DAEMON_RELOAD_MS,
+        .daemon_fault = DAEMON_FAULT_NONE,
+        .acc_range = APP_IMU_ACC_RANGE, // 底盘加速度不会太大，3g 换分辨率
+        .acc_bwp = APP_IMU_ACC_BWP,
+        .acc_odr = APP_IMU_ACC_ODR, // 倾角只用低频校正
+        .gyro_range = APP_IMU_GYRO_RANGE,
+        .gyro_conf = APP_IMU_GYRO_CONF, // 1000Hz ODR 与 2ms 任务匹配
+        .work_mode = APP_IMU_WORK_MODE, // DRDY 中断驱动
+        .spi_mode = APP_IMU_SPI_MODE,   // INT 模式只能用 IT/DMA
+        .spi_timeout_ms = APP_IMU_SPI_TIMEOUT_MS,
     };
-    BSP_ASSERT_APP_CALL(LibImuTransformInit(&s_imu_itf, &itf_cfg));
+    BSP_ASSERT_APP_CALL(BMI088Config(&bmi088_imu, &bmi088_imu_cfg));
 
-    BSP_ASSERT_APP_CALL(BMI088KalmanRegister(&bmi088));
-    BMI088Kalman_Config_s bmi088_cfg = {
-        .imu =
+    /* IMU 系 → 底盘系：安装轴/杆臂来自 robot_def.h；标定/预处理/ESKF 一体。 */
+    BMI088KalmanEskf_Config_s eskf_cfg = {
+        .imu = &bmi088_imu,
+        .preproc =
             {
-                .spi_e = CHASSIS_IMU_SPI,
-                .cs_acc_e = CHASSIS_IMU_CS_ACCEL,
-                .cs_gyro_e = CHASSIS_IMU_CS_GYRO,
-                .int_acc_e = CHASSIS_IMU_INT_ACCEL,
-                .int_gyro_e = CHASSIS_IMU_INT_GYRO,
-                .daemon_reload = APP_IMU_DAEMON_RELOAD_MS,
-                .daemon_fault = DAEMON_FAULT_NONE,
-                .acc_range = APP_IMU_ACC_RANGE, // 底盘加速度不会太大，3g 换分辨率
-                .acc_bwp = APP_IMU_ACC_BWP,
-                .acc_odr = APP_IMU_ACC_ODR, // 倾角只用低频校正
-                .gyro_range = APP_IMU_GYRO_RANGE,
-                .gyro_conf = APP_IMU_GYRO_CONF, // 1000Hz ODR 与 2ms 任务匹配
-                .work_mode = APP_IMU_WORK_MODE, // DRDY 中断驱动
-                .spi_mode = APP_IMU_SPI_MODE,   // INT 模式只能用 IT/DMA
-                .spi_timeout_ms = APP_IMU_SPI_TIMEOUT_MS,
+                .calib = &s_bmi088_calib_eskf,
+                .mount =
+                    {
+                        .pos = {.x = CHASSIS_IMU_POS_X, .y = CHASSIS_IMU_POS_Y, .z = CHASSIS_IMU_POS_Z},
+                        .x_axis = {CHASSIS_IMU_X_AXIS_X, CHASSIS_IMU_X_AXIS_Y, CHASSIS_IMU_X_AXIS_Z},
+                        .y_axis = {CHASSIS_IMU_Y_AXIS_X, CHASSIS_IMU_Y_AXIS_Y, CHASSIS_IMU_Y_AXIS_Z},
+                        .z_axis = {CHASSIS_IMU_Z_AXIS_X, CHASSIS_IMU_Z_AXIS_Y, CHASSIS_IMU_Z_AXIS_Z},
+                    },
+                .temp_lpf_alpha = APP_IMU_TEMP_LPF_ALPHA,
+                .dt_max = APP_IMU_DT_MAX_S,
+                .gyro_gate = APP_IMU_GYRO_GATE,
             },
-        .calib = &s_bmi088_calib,
-        /* KF 噪声：q_tilt 大 → 跟陀螺；r_tilt 大 → acc 只做慢速绝对定姿。
-         * TODO 底盘加减速会污染 acc 倾角：下一阶段接 vx/vy 差分门控
-         *      （BMI088KalmanSetAccelGate）后再整定。 */
-        .q_tilt = APP_IMU_Q_TILT,
-        .q_bias = APP_IMU_Q_BIAS,
-        .r_tilt = APP_IMU_R_TILT,
+        .q_att = APP_IMU_Q_ATT,
+        .q_bg = APP_IMU_Q_BG,
+        .r_acc = APP_IMU_R_ACC,
+        .p0_att = APP_IMU_P0_ATT,
+        .p0_bg = APP_IMU_P0_BG,
         .bias_est_disable = APP_IMU_BIAS_EST_DISABLE,
-        .dt_max = APP_IMU_DT_MAX_S,
-        .temp_lpf_alpha = APP_IMU_TEMP_LPF_ALPHA,
         .vofa_enable = APP_IMU_VOFA_ENABLE,
+        .vofa_base_ch = APP_IMU_VOFA_BASE_CH,
     };
-    BSP_ASSERT_APP_CALL(BMI088KalmanConfig(&bmi088, &bmi088_cfg));
+    BSP_ASSERT_APP_CALL(BMI088KalmanEskfConfig(&bmi088_eskf, &eskf_cfg));
     // 3. 8 个电机驱动：注册 + 配置（驱动层只做协议收发；闭环在舵向 LibMotor / 力控）
     ChassisMotorsInit();
 
@@ -1385,11 +1447,11 @@ void AppChassisRun(float dt, uint64_t time_stamp)
     // 6. 正解 + 3 个速度/角速度 PID + 分配器 → 轮向力矩
     ChassisForceControl(dt_s);
 
-    // 7. 回传底盘反馈（vx/vy 正解，w 用 IMU）
+    // 7. 回传底盘反馈（vx/vy 正解；w 用 IMU）
     ChassisSendFeedback();
 
-    // 8. VOFA 4 舵跟随曲线
-    ChassisVofaSend();
+    // 8. VOFA：IMU 安装位置（杆臂）标定帧 CH1~CH15（CH16~25 置 0）；yaw 诊断 static 函数保留
+    ChassisVofaImuMountCalibSend();
 
     // 9. 超级电容：反馈快照 + 20ms 周期命令
     ChassisSuperCapUpdate(dt_s);

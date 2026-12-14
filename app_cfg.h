@@ -9,7 +9,7 @@
 #define __APP_CFG_H
 
 /* 锁定 BetaRobot 主仓库版本；未定义或版本不匹配时 BetaRobot_version.h 会 #error */
-#define APP_LOCKED_BETAROBOT_VERSION 20261201170303
+#define APP_LOCKED_BETAROBOT_VERSION 20261214225235
 #include "BetaRobot_version.h"
 
 #include "bsp_map.h"
@@ -28,7 +28,6 @@
 #define LIB_MATH_TRIG_LUT_USED    // 自研查表三角函数 Lib_Math_*LUT
 #define LIB_MATH_TRIG_LUT_SPEED 1 // 0=四分之一表 1=2π全周期表
 #define LIB_MATH_TRIG_LUT_PREC 3  // 0=低 1=中 2=高 3=满精度
-#define LIB_IMU_TRANSFORM_USED    // IMU 系→目标系变换 + 加速度计杆臂补偿
 #define LIB_FORMAT_USED           // 快速格式化（零除法整数转换，bsp_log 依赖）
 #define LIB_CRC_USED              // 软件 CRC 计算
 #define LIB_CRC_TABLES_USED       // 软件 CRC 常用算法 Flash 表
@@ -46,24 +45,24 @@
 #define LIB_MIT_USED                // MIT PD 控制器
 #define LIB_MUSIC_USED              // 音频脉冲数组（报警音效，drv_buzzer_simple 依赖）
 #define LIB_FSM_TABLE_USED          // 表驱动状态机（底盘顶层状态机）
-#define LIB_LKF_USED                // 通用卡尔曼滤波
 #define LIB_ESKF_USED               // 通用误差状态卡尔曼滤波
+#define LIB_IMU_PREPROC_USED        // IMU 预处理（标定→安装矩阵/杆臂→质量指标）
 #define LIB_MAHONY_USED             // Mahony 姿态解算
 #define LIB_RLS_USED                // 通用递推最小二乘（功率辨识）
 #define LIB_CHASSIS_ALL_RUDDER_USED // 全舵底盘运动学内核（4 组舵轮，矩形四角）
 
 /* ---- 驱动 ---- */
-#define DRV_BMI088_USED             // BMI088 IMU 驱动
-#define DRV_DBUS_USED               // DBUS 遥控器驱动
-#define DRV_SBUS_USED               // SBUS 遥控器驱动
-#define DRVLIB_BMI088_KALMAN_USED   // BMI088 零偏标定 + 线性卡尔曼姿态
-#define DRV_DJIMOTOR_BROADCAST_USED // DJI 电机一拖四广播（舵向 / 驱动）
-#define DRV_DMMOTOR_USED            // DM 电机（本板只读云台 yaw DM4310 反馈）
-#define DRV_LKMOTOR_BROADCAST_USED  // LK 电机一拖四广播（驱动）
-#define LIB_MOTOR_USED              // 三级级联 PID + 反馈后处理（lib/lib_motor）
-#define DRV_AXIS_MIT_LITE_USED      // 单轴 MIT 关节控制
-#define DRV_BUZZER_USED             // 蜂鸣器驱动（报警与音乐仲裁）
-#define DRV_SUPER_CAP_YQ2027_USED   // 超级电容（YQ2027）
+#define DRV_BMI088_USED                // BMI088 IMU 驱动
+#define DRV_DBUS_USED                  // DBUS 遥控器驱动
+#define DRV_SBUS_USED                  // SBUS 遥控器驱动
+#define DRVLIB_BMI088_KALMAN_ESKF_USED // BMI088 通信 + 预处理 + 四元数 ESKF（控制用）
+#define DRV_DJIMOTOR_BROADCAST_USED    // DJI 电机一拖四广播（舵向 / 驱动）
+#define DRV_DMMOTOR_USED               // DM 电机（本板只读云台 yaw DM4310 反馈）
+#define DRV_LKMOTOR_BROADCAST_USED     // LK 电机一拖四广播（驱动）
+#define LIB_MOTOR_USED                 // 三级级联 PID + 反馈后处理（lib/lib_motor）
+#define DRV_AXIS_MIT_LITE_USED         // 单轴 MIT 关节控制
+#define DRV_BUZZER_USED                // 蜂鸣器驱动（报警与音乐仲裁）
+#define DRV_SUPER_CAP_YQ2027_USED      // 超级电容（YQ2027）
 
 /* ---- 通信与系统服务 ---- */
 #define DAEMON_USED   // Daemon 看门狗
@@ -84,5 +83,6 @@
 #define HAL_CONFIG_NAME DM_MC02
 
 #define VOFA_UART UART_10
+#define VOFA_CHANNELS 25 // 当前杆臂标定帧 CH1~CH15（CH16~25 置0；yaw 诊断 static 保留）；开 ESKF 块改 44
 
 #endif // __APP_CFG_H
