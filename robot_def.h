@@ -1,7 +1,8 @@
 #ifndef __ROBOT_DEF_H
 #define __ROBOT_DEF_H
 
-#include "bsp_map.h" // SPI_BMI088 / GPIO_BMI088_* 等板级枚举
+#include "bsp_map.h"  // SPI_BMI088 / GPIO_BMI088_* 等板级枚举
+#include "lib_math.h" // M_PI / M_2PI（yaw 中点短弧折回）
 
 /*============================================
  *              坐标系 / 机械常数
@@ -49,13 +50,17 @@
 #define CHASSIS_IMU_POS_Z (+0.093f)
 
 /*============================================
- *              机械零位
+ *              机械零位（yaw 对正）
  *============================================*/
-/* 云台指向相对底盘前进方向的机械零位偏置 (rad)，逆时针为正：
+/* 底盘 yaw 零点与 gimbal 共用同一组标定（gimbal robot_def.h 的 yaw_hole_encoder_max/min）：
  *     θ = wrap(yaw 实测关节角 − chassis_gimbal_offset)
- * 实测：底盘 / 云台对正时 DM yaw 原始位置（yaw_motor.data[1].position）= 1.762 rad。
- * 摇杆向量的旋转与底盘跟随目标角都用这个 θ；换机构 / 重装 yaw 后必须重新标定。 */
-#define chassis_gimbal_offset -2.51888f // 舵向电机角度偏置（这个角度下，给轮向正力矩，力向前x+方向）
+ * 底盘只保留**两个最远点单圈读数**和由它们算出的中点；span/限位宏只在 gimbal/cmd 侧用。
+ * 两个读数跨 ±π 时按短弧折回，和 gimbal 的 YAW_HOLE_MID 同式。 */
+#define yaw_hole_encoder_max (-2.28993287f) // 过洞右（正）最远单圈读数
+#define yaw_hole_encoder_min (-2.72376823f) // 过洞左（负）最远单圈读数
+#define ROBOT_WRAP_PI(x) (((x) > M_PI) ? ((x) - M_2PI) : (((x) < -M_PI) ? ((x) + M_2PI) : (x)))
+#define YAW_HOLE_MID ROBOT_WRAP_PI(yaw_hole_encoder_min + 0.5f * ROBOT_WRAP_PI(yaw_hole_encoder_max - yaw_hole_encoder_min))
+#define chassis_gimbal_offset YAW_HOLE_MID // 约 -2.50685 rad；与 gimbal 的 YAW_HOLE_MID 同值
 //
 #define MOTOR_STEER_LF_OFFSET 2.63921404f  // 左前
 #define MOTOR_STEER_LB_OFFSET 0.685689449f // 左后
