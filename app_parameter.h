@@ -155,6 +155,27 @@
 #define APP_STEER_VOLT_MAX 18.0f        // 电流环输出电压限幅 (V)
 
 /*============================================
+ *              舵向角度预测
+ *============================================*/
+/* 力分配用的是上一帧舵角；轮向力矩真正生效前，舵向角度已经变了。
+ *   匀速：θ_cv = wrap(θ_now + ω_raw * τ)
+ *   变速：θ_ca = wrap(θ_now + ω_raw * τ + 0.5 * gain * α_raw * τ²)
+ *   τ 包含 GM6020 反馈帧年龄 + 本拍控制/计算 + 舵向 CAN + 轮向 CAN/电流环生效延迟。
+ *   ω_raw 用同一帧的原始反馈速度（不走控制用 20ms LPF），否则预测会多一段滞后。
+ * 变速模型只做观测；真正的 J/摩擦/负载模型等 RLS 辨识后再替换。 */
+#define APP_STEER_PREDICT_ENABLE 1u
+#define APP_STEER_PREDICT_DELAY_S 0.004f // TODO: 用新数据拟合；先按 2 个控制周期估
+#define APP_STEER_PREDICT_ACCEL_ENABLE 1u
+#define APP_STEER_PREDICT_ACCEL_LPF_TAU_S 0.02f
+#define APP_STEER_PREDICT_ACCEL_GAIN 1.0f
+
+/* 力分配是否使用预测舵角（只改力矩方向；正解/反馈/舵向三环仍用实测舵角）：
+ *   1 = 力分配用匀速预测 g_steer_pred_rad
+ *   0 = 完全退回实测 g_steer_joint_rad
+ * 变速模型 g_steer_pred_ca_rad 仍是观测，不接控制。 */
+#define APP_STEER_PREDICT_IN_CONTROL 1u
+
+/*============================================
  *              轮向 / 力控（正解 + 3 PID + 分配器）
  *============================================*/
 /*============================================

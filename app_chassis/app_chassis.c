@@ -54,6 +54,9 @@
 #if (APP_IMU_VOFA_ENABLE != 0u) && ((APP_IMU_VOFA_BASE_CH) + 18u) > VOFA_CHANNELS
 #error "APP_IMU_VOFA_BASE_CH + 18 exceeds VOFA_CHANNELS"
 #endif
+#if (APP_STEER_PREDICT_IN_CONTROL != 0u) && (APP_STEER_PREDICT_ENABLE == 0u)
+#error "APP_STEER_PREDICT_IN_CONTROL requires APP_STEER_PREDICT_ENABLE=1"
+#endif
 
 /* 日志实例：初始化失败只由 BSP_ASSERT_APP_CALL 计数，这里保留给后续阶段。
  * LOG_UART 未定义时 BSPLOG 是空实现，不占 Flash。 */
@@ -252,7 +255,11 @@ static float g_steer_target_rad[APP_STEER_NUM];
  * 顺序统一 LF / LB / RB / RF。
  *   g_steer_target_motor 本拍电机侧目标 (rad，含 ±180° 反向解)
  *   g_steer_joint_rad   实测关节角（舵轮侧 rad，已扣零点+方向）
- *   g_steer_speed       实测速度 (rad/s，电机侧)
+ *   g_steer_speed       实测速度 (rad/s，电机侧，控制用 LPF)
+ *   g_steer_speed_raw   同一帧实测关节速度（舵轮侧 rad/s，方向已修正、未 LPF），预测用
+ *   g_steer_pred_rad    匀速模型预测的舵角（t + APP_STEER_PREDICT_DELAY_S）
+ *   g_steer_pred_ca_rad 变速模型预测的舵角（θ+ωτ+0.5·gain·α·τ²，只观测）
+ *   g_steer_accel       变速模型用舵向角加速度（舵轮侧 rad/s²，因果 LPF 后差分）
  *   g_steer_current     实测电流 (A)
  *   g_steer_angle_out   位置环输出 = 速度给定 (rad/s)
  *   g_steer_speed_out   速度环输出 = 电流给定 (A)
@@ -265,6 +272,10 @@ static int8_t g_steer_reverse[APP_STEER_NUM];
 static float g_steer_target_motor[APP_STEER_NUM];
 static float g_steer_joint_rad[APP_STEER_NUM];
 static float g_steer_speed[APP_STEER_NUM];
+static float g_steer_speed_raw[APP_STEER_NUM];
+static float g_steer_pred_rad[APP_STEER_NUM];
+static float g_steer_pred_ca_rad[APP_STEER_NUM];
+static float g_steer_accel[APP_STEER_NUM];
 static float g_steer_current[APP_STEER_NUM];
 static float g_steer_angle_out[APP_STEER_NUM];
 static float g_steer_speed_out[APP_STEER_NUM];
@@ -275,6 +286,12 @@ static float g_steer_speed_err[APP_STEER_NUM];
 static float g_steer_current_err[APP_STEER_NUM];
 static uint8_t g_steer_enable[APP_STEER_NUM];
 static float g_steer_dt_s;
+
+/* 变速预测的角加速度估计：原始速度 → 一阶 LPF → 差分。
+ * 首拍用原始速度初始化，避免上电第一拍差分打出假尖峰。 */
+static float s_steer_speed_lpf[APP_STEER_NUM];
+static float s_steer_speed_lpf_prev[APP_STEER_NUM];
+static uint8_t s_steer_pred_primed[APP_STEER_NUM];
 
 /* ================= 正解 / 力控重要中间量（每拍更新，Live Watch 观察用）=================
  *   g_chassis_theta         云台相对底盘夹角 θ (rad，逆时针为正)
@@ -322,6 +339,8 @@ static uint8_t g_chassis_alloc_ok;
 static float g_chassis_force_dt_s;
 /* 底盘总使能：comm 在线 + θ 有效 + 非 STOP；失能时所有电机 0 力矩 */
 static uint8_t g_chassis_enabled;
+/* 上一次底盘模式；模式切换/链路从无效恢复时清 yaw 姿态环积分，避免上一模式残留 */
+static chassis_mode s_last_chassis_mode = CHASSIS_MODE_STOP;
 /* 前馈中间量（Live Watch 观察）：mass/gravity 进 Fx/Fy，inertia/friction 进 Mz */
 static float g_chassis_ff_fx;
 static float g_chassis_ff_fy;
@@ -582,6 +601,9 @@ static void ChassisSteerControlUpdate(float dt_s)
             .current = sd.current,
             .timestamp_us = sd.timestamp_us,
         };
+        /* 预测用同一帧的原始关节速度：feedback_direction 与 LibMotor 的 data.position
+         * 同一口径，但不经过控制用 20ms 速度 LPF。 */
+        g_steer_speed_raw[i] = sd.speed * (float)s_steer_dir[i] / APP_STEER_GEAR_RATIO;
 
         const float alpha = g_steer_target_rad[i] * APP_STEER_GEAR_RATIO;
         int8_t rev = (g_steer_reverse[i] != 0) ? 1 : 0;
@@ -642,6 +664,7 @@ static void ChassisSteerDisable(float dt_s)
         g_steer_enable[i] = 0u;
         g_steer_joint_rad[i] = (float)s_steer_ctrl[i]->data.position / APP_STEER_GEAR_RATIO;
         g_steer_speed[i] = s_steer_ctrl[i]->data.speed;
+        g_steer_speed_raw[i] = sd.speed * (float)s_steer_dir[i] / APP_STEER_GEAR_RATIO;
         g_steer_current[i] = s_steer_ctrl[i]->data.current;
     }
 }
@@ -665,6 +688,50 @@ static void ChassisSteerControl(float dt_s)
     }
 
     DrvDJIMotorBroadcastGroupSend(&steer_group);
+}
+
+/* ---- 舵向角度预测（CV 供分配使用，CA 只观测）----
+ *   匀速：θ_cv = wrap(θ_now + ω_raw * τ)
+ *   变速：θ_ca = wrap(θ_now + ω_raw * τ + 0.5 * gain * α_raw * τ²)
+ * ω_raw 来自同一反馈帧（g_steer_speed_raw，未走控制用 LPF）；α_raw 是它对 20ms
+ * 一阶 LPF 后的差分，只用于先测加速度项效果，不是 J/摩擦/负载的物理模型。 */
+static void ChassisSteerPredictionUpdate(void)
+{
+#if (APP_STEER_PREDICT_ENABLE != 0u)
+    const float dt = (g_steer_dt_s > 0.0f) ? g_steer_dt_s : 0.002f;
+    const float lpf_alpha = dt / (APP_STEER_PREDICT_ACCEL_LPF_TAU_S + dt);
+    const float tau = APP_STEER_PREDICT_DELAY_S;
+
+    for (uint8_t i = 0u; i < (uint8_t)APP_STEER_NUM; i++)
+    {
+        if (s_steer_pred_primed[i] == 0u)
+        {
+            s_steer_speed_lpf[i] = g_steer_speed_raw[i];
+            s_steer_speed_lpf_prev[i] = s_steer_speed_lpf[i];
+            s_steer_pred_primed[i] = 1u;
+        }
+        s_steer_speed_lpf[i] += (g_steer_speed_raw[i] - s_steer_speed_lpf[i]) * lpf_alpha;
+        g_steer_accel[i] = (s_steer_speed_lpf[i] - s_steer_speed_lpf_prev[i]) / dt;
+        s_steer_speed_lpf_prev[i] = s_steer_speed_lpf[i];
+
+        const float pred_cv = g_steer_joint_rad[i] + g_steer_speed_raw[i] * tau;
+        g_steer_pred_rad[i] = Lib_Math_WrapAngleNegPIToPI(pred_cv);
+
+#if (APP_STEER_PREDICT_ACCEL_ENABLE != 0u)
+        const float pred_ca = pred_cv + 0.5f * APP_STEER_PREDICT_ACCEL_GAIN * g_steer_accel[i] * tau * tau;
+        g_steer_pred_ca_rad[i] = Lib_Math_WrapAngleNegPIToPI(pred_ca);
+#else
+        g_steer_pred_ca_rad[i] = g_steer_pred_rad[i];
+#endif
+    }
+#else
+    for (uint8_t i = 0u; i < (uint8_t)APP_STEER_NUM; i++)
+    {
+        g_steer_pred_rad[i] = 0.0f;
+        g_steer_pred_ca_rad[i] = 0.0f;
+        g_steer_accel[i] = 0.0f;
+    }
+#endif
 }
 
 /*============================================
@@ -771,7 +838,20 @@ static void ChassisCommandUpdate(float dt_s)
     g_chassis_yaw_err = 0.0f;
     g_chassis_yaw_corr = 0.0f;
 
-    if ((g_chassis_comm_online == 0u) || (g_chassis_theta_valid == 0u) || (CHASSIS_COMM_GET_MODE(g_gimbal2chassis_data) == CHASSIS_MODE_STOP))
+    const chassis_mode mode = CHASSIS_COMM_GET_MODE(g_gimbal2chassis_data);
+    const uint8_t link_ok = (uint8_t)((g_chassis_comm_online != 0u) && (g_chassis_theta_valid != 0u));
+    const chassis_mode effective_mode = (link_ok != 0u) ? mode : CHASSIS_MODE_STOP;
+
+    /* 模式切换/链路异常恢复：清 yaw 姿态闭环（外环角度 + 内环 w）积分，
+     * 避免上一模式（尤其 GYRO）的积分残留到 HOLE/NORMAL。 */
+    if (effective_mode != s_last_chassis_mode)
+    {
+        LibPIDReset(&s_pid_yaw_angle);
+        LibPIDReset(&s_pid_w);
+        s_last_chassis_mode = effective_mode;
+    }
+
+    if ((link_ok == 0u) || (mode == CHASSIS_MODE_STOP))
     {
         LibPIDReset(&s_pid_yaw_angle);
         return;
@@ -782,7 +862,6 @@ static void ChassisCommandUpdate(float dt_s)
     g_chassis_vx_cmd = c * g_gimbal2chassis_data.vx - s * g_gimbal2chassis_data.vy;
     g_chassis_vy_cmd = s * g_gimbal2chassis_data.vx + c * g_gimbal2chassis_data.vy;
 
-    const chassis_mode mode = CHASSIS_COMM_GET_MODE(g_gimbal2chassis_data);
     g_chassis_w_ff = g_gimbal2chassis_data.w;
 
     if ((mode == CHASSIS_MODE_NORMAL) || (mode == CHASSIS_MODE_HOLE))
@@ -1028,7 +1107,16 @@ static void ChassisAllocateWrench(void)
     };
     LibChassisTorque_s out;
 
-    if (LibChassisAllocateTorque(&s_chassis_ik, &s_chassis_state, wrench, &out) == 0)
+    /* 只给力分配换舵角：正解/反馈仍用 s_chassis_state 的实测舵角。
+     * APP_STEER_PREDICT_IN_CONTROL=1 时，轮向力矩方向按匀速预测的
+     * “力矩真正生效时”的舵角算；=0 时退回实测舵角。 */
+    LibChassisState_s alloc_state = s_chassis_state;
+#if (APP_STEER_PREDICT_IN_CONTROL != 0u)
+    for (uint8_t i = 0u; i < (uint8_t)APP_STEER_NUM; i++)
+        alloc_state.steer_angle[i] = g_steer_pred_rad[i];
+#endif
+
+    if (LibChassisAllocateTorque(&s_chassis_ik, &alloc_state, wrench, &out) == 0)
     {
         g_chassis_alloc_ok = 1u;
         for (uint8_t i = 0u; i < (uint8_t)APP_WHEEL_NUM; i++)
@@ -1299,6 +1387,13 @@ void AppChassisInit(void)
         g_chassis_ik_steer_target[i] = 0.0f;
         g_chassis_ik_wheel_speed[i] = 0.0f;
         g_steer_target_rad[i] = 0.0f;
+        g_steer_speed_raw[i] = 0.0f;
+        g_steer_pred_rad[i] = 0.0f;
+        g_steer_pred_ca_rad[i] = 0.0f;
+        g_steer_accel[i] = 0.0f;
+        s_steer_speed_lpf[i] = 0.0f;
+        s_steer_speed_lpf_prev[i] = 0.0f;
+        s_steer_pred_primed[i] = 0u;
     }
     g_chassis_wrench_fx = 0.0f;
     g_chassis_wrench_fy = 0.0f;
@@ -1307,6 +1402,7 @@ void AppChassisInit(void)
     g_chassis_force_block = 0u;
     g_chassis_force_run = 0u;
     g_chassis_enabled = 0u;
+    s_last_chassis_mode = CHASSIS_MODE_STOP;
     g_chassis_ff_fx = 0.0f;
     g_chassis_ff_fy = 0.0f;
     g_chassis_ff_mz = 0.0f;
@@ -1461,6 +1557,8 @@ void AppChassisRun(float dt, uint64_t time_stamp)
 
     // 5. 舵向 3 级 PID（最短路径 ±180°），内部每拍发一次 steer 广播组
     ChassisSteerControl(dt_s);
+    // 5.5 舵向角度预测（CV 供力分配使用，CA 只观测）
+    ChassisSteerPredictionUpdate();
 
     // 6. 正解 + 3 个速度/角速度 PID + 分配器 → 轮向力矩
     ChassisForceControl(dt_s);
