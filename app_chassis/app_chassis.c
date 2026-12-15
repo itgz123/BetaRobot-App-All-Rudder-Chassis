@@ -63,10 +63,10 @@ LOG_INSTANCE_DEF(g_chassis_log, "chassis", APP_CHASSIS_LOG_BUF_SIZE);
  *              云台 ↔ 底盘 comm
  *============================================*/
 /* 一个实例双向：底盘 rx = gimbal2chassis（13B，云台 tx 0x100 段），
- *              tx = chassis2gimbal（12B，底盘 tx 0x110 段）。
+ *              tx = chassis2gimbal（13B，底盘 tx 0x110 段）。
  * 线上帧 = [0xA5][seq][EXT 编码区][CRC8][0x5A]；UNPACK_IN_ISR = 中断里直接解包，
  * 回调只做 memcpy + 计数，足够短。 */
-COMM_DEF(gimbal_comm, MEDIA_CAN_IDSEQ, EXT, EXT, gimbal2chassis_data_t, 13, chassis2gimbal_data_t, 12, UNPACK_IN_ISR);
+COMM_DEF(gimbal_comm, MEDIA_CAN_IDSEQ, EXT, EXT, gimbal2chassis_data_t, 13, chassis2gimbal_data_t, 13, UNPACK_IN_ISR);
 
 /* 业务数据：rx 由 ISR 写、任务读；tx 由任务填、CommSend 发包 */
 static gimbal2chassis_data_t g_gimbal2chassis_data;
@@ -111,6 +111,8 @@ static float g_chassis_imu_yaw_rate;
 static float g_chassis_pitch;
 static float g_chassis_roll;
 static uint8_t g_chassis_imu_valid;
+/* 底盘状态反馈：0 正常 / 1 大角度异常；后续悬空等状态在这里扩展 */
+static uint8_t g_chassis_state = CHASSIS_STATE_NORMAL;
 
 /* IMU 诊断量（yaw 诊断 VOFA 用，直接取 ESKF 输出） */
 static float g_chassis_imu_euler_yaw;
@@ -517,6 +519,20 @@ static void ChassisImuUpdate(void)
         g_chassis_imu_euler_pitch = 0.0f;
         g_chassis_imu_yaw_rate_world = 0.0f;
     }
+}
+
+/* 底盘状态：目前只有正常/大角度异常；IMU 无效也按异常处理，后续悬空等状态在这里扩展。
+ * 注意坐标系：ChassisImuUpdate 的 ESKF 已用 CHASSIS_IMU_* 安装矩阵把 IMU 转到底盘系，
+ * g_chassis_pitch/g_chassis_roll 就是底盘系角度（不是 sensor 原始轴），不能再乘一次安装矩阵。 */
+static void ChassisStateUpdate(void)
+{
+    if (g_chassis_imu_valid == 0u)
+    {
+        g_chassis_state = CHASSIS_STATE_LARGE_ANGLE_ABNORMAL;
+        return;
+    }
+    const float tilt = Lib_Math_Sqrt(g_chassis_pitch * g_chassis_pitch + g_chassis_roll * g_chassis_roll);
+    g_chassis_state = (tilt > IMU_TILT_ABNORMAL_RAD) ? CHASSIS_STATE_LARGE_ANGLE_ABNORMAL : CHASSIS_STATE_NORMAL;
 }
 
 /* ---- 8 路反馈快照 ---- */
@@ -1109,6 +1125,7 @@ static void ChassisSendFeedback(void)
     g_chassis2gimbal_data.vx = g_chassis_vx_fb;
     g_chassis2gimbal_data.vy = g_chassis_vy_fb;
     g_chassis2gimbal_data.w = g_chassis_w_fb;
+    g_chassis2gimbal_data.state = g_chassis_state;
     (void)CommSend(&gimbal_comm, (const uint8_t *)&g_chassis2gimbal_data);
 }
 
@@ -1424,6 +1441,7 @@ void AppChassisRun(float dt, uint64_t time_stamp)
 
     // 1. IMU
     ChassisImuUpdate();
+    ChassisStateUpdate();
 
     // 2. 云台链路在线状态（收帧在 ISR 里完成）
     g_chassis_comm_online = ChassisCommIsOnline();

@@ -51,6 +51,10 @@
 #define APP_IMU_TEMP_LPF_ALPHA 0.01f
 #define APP_IMU_GYRO_GATE 1.5f // 小陀螺模式 3 rad/s 时 acc 会被门掉；靠陀螺维持姿态，停转后恢复
 
+/* IMU 大角度异常：sqrt(pitch² + roll²) > 此角度 (deg)。与云台 app_parameter.h 同值。 */
+#define IMU_TILT_ABNORMAL_DEG 45.0f
+#define IMU_TILT_ABNORMAL_RAD DEG_TO_RAD(IMU_TILT_ABNORMAL_DEG)
+
 /*============================================
  *              ESKF VOFA 块（参考 axis 的 vofa_base_ch/vofa_enable）
  *============================================*/
@@ -99,8 +103,7 @@
  *============================================*/
 /* 与云台侧 app/all_rudder_gimbal/app_parameter.h 的 CHASSIS_COMM_* 一一对应：
  * 云台 tx=0x100 段 / rx=0x110 段，底盘侧对调。
- * 13B payload → 整帧 18B（3 个 CAN 包 0x110~0x112）；
- * 12B payload → 整帧 17B（3 个 CAN 包 0x100~0x102）。
+ * 两端 payload 均 13B → 整帧 18B（3 个 CAN 包，tx=0x110 / rx=0x100 段）。
  * CAN1 上还有经典帧电机，介质必须 CLASSIC，不能开 FD。 */
 #define APP_CHASSIS_COMM_TX_ID 0x110u
 #define APP_CHASSIS_COMM_RX_ID 0x100u
