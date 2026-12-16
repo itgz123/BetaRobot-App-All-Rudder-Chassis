@@ -107,6 +107,14 @@
 #define APP_CHASSIS_VOFA_CH_NUM 64u
 #define APP_CHASSIS_VOFA_SEND_DIV 2u
 
+/* VOFA 帧选择（同一个 64ch 串口流，一次只发一帧）：
+ *   OBSERVER = 现有 ESKF/观测器 64ch 帧
+ *   CONTROL  = §3 力控/QP 诊断 64ch 帧（通道表见 app_chassis.c 的 ChassisVofaControlSend）
+ * 当前第一阶段 QP 并行测试用 CONTROL；要回观测器帧改回 OBSERVER。 */
+#define APP_CHASSIS_VOFA_FRAME_OBSERVER 0
+#define APP_CHASSIS_VOFA_FRAME_CONTROL 1
+#define APP_CHASSIS_VOFA_FRAME_SELECT APP_CHASSIS_VOFA_FRAME_CONTROL
+
 /*============================================
  *              ESKF VOFA 块（参考 axis 的 vofa_base_ch/vofa_enable）
  *============================================*/
@@ -291,9 +299,25 @@
 #define APP_CHASSIS_MZ_MAX 54.5f              // N·m
 #define APP_CHASSIS_YAW_FB_TIMEOUT_US 100000u // yaw DM4310 反馈新鲜度窗口
 
-/* 分配器切换：先只做最小范数解；QP 分支留宏，未实现时编译期报错。 */
-#define CHASSIS_ALLOCATOR_MIN_NORM 0
-#define CHASSIS_ALLOCATOR_QP 1
-#define CHASSIS_ALLOCATOR_SELECT CHASSIS_ALLOCATOR_MIN_NORM
+/* 分配器能力/输出宏：
+ *   COMPUTE_MIN_NORM = 每拍计算最小范数分解（lib_chassis 的 (J⁺)ᵀ·W）
+ *   COMPUTE_QP       = 每拍计算 QP 分解（DAQP：摩擦圆 + 驱动电机力上限，无功率上限；
+ *                      需要 third_party/daqp 子模块 + LIB_MALLOC_USED 静态池）
+ *   OUTPUT_SELECT    = 送给电机使用哪一路结果：MIN_NORM / QP
+ * 当前第一步测试：两路都算、给电机最小范数，QP 只上 VOFA 判断有效性；
+ * OUTPUT_SELECT=QP 的送电机分支在模块内直接 #error，等回退方案确定后再打开。 */
+#define CHASSIS_ALLOCATOR_COMPUTE_MIN_NORM 1
+#define CHASSIS_ALLOCATOR_COMPUTE_QP 1
+#define CHASSIS_ALLOCATOR_OUTPUT_MIN_NORM 0
+#define CHASSIS_ALLOCATOR_OUTPUT_QP 1
+#define CHASSIS_ALLOCATOR_OUTPUT_SELECT CHASSIS_ALLOCATOR_OUTPUT_MIN_NORM
+
+/* ---- QP 力分配 ---- */
+/* 摩擦圆半径 μ·N；N 由静态质量分布 + 加速度载荷转移、再乘 ESKF 置信度得到。 */
+#define APP_CHASSIS_QP_MU 0.7f
+/* 单轮驱动行力上限：M3508 20A × Kt 0.02Nm/A × gear 15.7647 / R 0.05025m ≈ 125.5N */
+#define APP_CHASSIS_QP_WHEEL_FORCE_MAX_N 125.5f
+/* 1 = 用 ESKF 滤波后的车体系加速度做载荷转移；0 = 只用静态支持力 */
+#define APP_CHASSIS_QP_LOAD_TRANSFER 1u
 
 #endif // !__APP_PARAMETER_H
