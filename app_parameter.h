@@ -102,14 +102,16 @@
 /*============================================
  *              观测器 VOFA 帧
  *============================================*/
-/* 64 通道 JustFloat：500Hz 任务每 2 拍发一次 = 250Hz（64ch 在 921600 8N1 下
- * 500Hz 超带宽）。通道表见 app_chassis.c 的 ChassisVofaEstimateSend / appdrvlib README。 */
-#define APP_CHASSIS_VOFA_CH_NUM 64u
+/* 67 通道 JustFloat：500Hz 任务每 2 拍发一次 = 250Hz（67ch 在 921600 8N1 下
+ * 仍有余量；500Hz 超带宽）。通道表见 app_chassis.c 的 ChassisVofaControlSend /
+ * ChassisVofaEstimateSend。CH65~67 是 CPU 占用：控制任务上一拍耗时、Chassis 任务
+ * 最近窗口 CPU%、全系统忙%（100 - IDLE 任务）。 */
+#define APP_CHASSIS_VOFA_CH_NUM 67u
 #define APP_CHASSIS_VOFA_SEND_DIV 2u
 
-/* VOFA 帧选择（同一个 64ch 串口流，一次只发一帧）：
- *   OBSERVER = 现有 ESKF/观测器 64ch 帧
- *   CONTROL  = §3 力控/QP 诊断 64ch 帧（通道表见 app_chassis.c 的 ChassisVofaControlSend）
+/* VOFA 帧选择（同一个 67ch 串口流，一次只发一帧）：
+ *   OBSERVER = ESKF/观测器 67ch 帧
+ *   CONTROL  = §3 力控/QP 诊断 67ch 帧（通道表见 app_chassis.c 的 ChassisVofaControlSend）
  * 当前第一阶段 QP 并行测试用 CONTROL；要回观测器帧改回 OBSERVER。 */
 #define APP_CHASSIS_VOFA_FRAME_OBSERVER 0
 #define APP_CHASSIS_VOFA_FRAME_CONTROL 1
@@ -119,8 +121,8 @@
  *              ESKF VOFA 块（参考 axis 的 vofa_base_ch/vofa_enable）
  *============================================*/
 /* ESKF 只写通道，不自己发帧；app 的 active VOFA 函数统一发。
- * 当前 active 是 64 通道观测器帧（CH1~CH64，250Hz），标定块关闭；要开块需把
- * APP_IMU_VOFA_BASE_CH 移到 65 以后并把 VOFA_CHANNELS 加到 base+19，
+ * 当前 active 是 67 通道帧（CH1~CH64 原通道 + CH65~67 CPU 占用，250Hz），标定块关闭；
+ * 要开块需把 APP_IMU_VOFA_BASE_CH 移到 68 以后并把 VOFA_CHANNELS 加到 base+19，
  * 标定块占 base+0~base+18（传感器系 gyro/acc、温度、生效零偏、四元数）。 */
 #define APP_IMU_VOFA_BASE_CH 26u
 #define APP_IMU_VOFA_ENABLE 0u
@@ -294,9 +296,9 @@
  *   Mz 最大 = 4*Fw*r = 109.0N·m      → 一半 54.5N·m
  * 注意：这是电机/减速器上限的一半，实际还会被轮胎摩擦、转向电机和
  * 轮地附着限制；Kt/轮半径/减速比任一变化都要重算这三项。 */
-#define APP_CHASSIS_FX_MAX 251.0f             // N
-#define APP_CHASSIS_FY_MAX 251.0f             // N
-#define APP_CHASSIS_MZ_MAX 54.5f              // N·m
+#define APP_CHASSIS_FX_MAX 502.0f             // N
+#define APP_CHASSIS_FY_MAX 502.0f             // N
+#define APP_CHASSIS_MZ_MAX 109.0f             // N·m
 #define APP_CHASSIS_YAW_FB_TIMEOUT_US 100000u // yaw DM4310 反馈新鲜度窗口
 
 /* 分配器能力/输出宏：

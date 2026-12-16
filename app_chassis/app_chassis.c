@@ -10,7 +10,7 @@
  *      IMU+轮速独立观测和 6+n 融合观测之间选择；3 个速度/角速度 PID →
  *      广义力 W=(Fx,Fy,Mz)；分配器 → 各轮轮缘力矩 → M3508。
  *   5) appdrvlib_chassis_eskf：BMI088 + lib_imu_preproc + 6 状态 IMU ESKF +
- *      6+n 融合 ESKF；64 通道 VOFA，250Hz，同时输出 A(融合)/B(独立) 对照。
+ *      6+n 融合 ESKF；67 通道 VOFA（含 CPU 占用），250Hz，同时输出 A(融合)/B(独立) 对照。
  *
  * 舵向和轮向都没有独立总开关：
  *   舵向直接跟随运动学逆解目标；轮向力控直接跟随遥控器数据。
@@ -54,6 +54,7 @@
 #include "bsp_dwt.h"        // DWT_GetTimeUs（yaw 反馈新鲜度）
 #include "bsp_log.h"        // 日志（LOG_UART 未开时为空实现）
 #include "bsp_sys_status.h" // BSP_ASSERT_APP_CALL
+#include "bsp_freertos_status.h" // 任务 CPU 占用（Chassis / IDLE 最近窗口）
 // std
 #include <string.h>
 
@@ -337,6 +338,10 @@ static float g_chassis_wheel_torque[APP_WHEEL_NUM];
 static float g_chassis_wheel_motor_torque[APP_WHEEL_NUM];
 /* 底盘总使能：comm 在线 + θ 有效 + 非 STOP；失能时所有电机 0 力矩 */
 static uint8_t g_chassis_enabled;
+
+/* 控制任务上一拍执行耗时（DWT，µs，VOFA CH65）；包含本轮控制/观测/力控/VOFA 发送。
+ * 由 AppChassisRun 末尾更新，下一拍 VOFA 发出（一拍延迟）。 */
+static volatile uint32_t s_chassis_task_exec_us;
 
 /* 最新反馈快照：GetData 按值拷贝，不阻塞 ISR；下一阶段控制直接用这两个数组。 */
 static DrvDJIMotorBroadcastData_s g_chassis_wheel_data[APP_WHEEL_NUM];
@@ -913,7 +918,47 @@ static void ChassisSendFeedback(void)
     (void)CommSend(&gimbal_comm, (const uint8_t *)&g_chassis2gimbal_data);
 }
 
-/* ---- 10 维底盘 ESKF + 方案 B 对照 VOFA（JustFloat，64ch，250Hz）----
+/* ---- CPU 占用 VOFA 辅助：Chassis 任务 / 全系统 -------------------------
+ * CH65 = 控制任务上一拍执行时间（µs，DWT，含本轮全部控制+Vofa 发送）
+ * CH66 = Chassis 任务最近 1s 窗口 CPU 占用（%，FreeRTOS 运行时间统计）
+ * CH67 = 全系统忙%（100 - IDLE 任务最近 1s 窗口占用，含其它任务/中断）
+ * CH66/67 来自 bsp_freertos_status（空闲钩子每 1s 刷新）；未就绪时发 -1。 */
+#if defined(BSP_FREERTOS_STATUS_USED) && (configGENERATE_RUN_TIME_STATS == 1) && (configUSE_TRACE_FACILITY == 1)
+static float ChassisVofaTaskPct(const char *name)
+{
+    uint32_t i;
+
+    if ((bsp_freertos_status.task_count == 0u) || (bsp_freertos_status.run_time_window_us == 0u))
+    {
+        return -1.0f;
+    }
+    for (i = 0u; (i < bsp_freertos_status.task_count) && (i < (uint32_t)BSP_FREERTOS_STATUS_TASK_MAX); i++)
+    {
+        if (strncmp(bsp_freertos_status.tasks[i].name, name, (size_t)configMAX_TASK_NAME_LEN) == 0)
+        {
+            return (float)bsp_freertos_status.tasks[i].run_time_pct_recent;
+        }
+    }
+    return -1.0f;
+}
+#else
+static float ChassisVofaTaskPct(const char *name)
+{
+    (void)name;
+    return -1.0f;
+}
+#endif
+
+static void ChassisVofaSetCpuChannels(void)
+{
+    const float idle_pct = ChassisVofaTaskPct("IDLE");
+
+    VofaSetChannel(65, (float)s_chassis_task_exec_us);
+    VofaSetChannel(66, ChassisVofaTaskPct("chassis_task"));
+    VofaSetChannel(67, (idle_pct >= 0.0f) ? (100.0f - idle_pct) : -1.0f);
+}
+
+/* ---- 10 维底盘 ESKF + 方案 B 对照 VOFA（JustFloat，67ch，250Hz）----
  * 仅在 APP_CHASSIS_VOFA_FRAME_SELECT=OBSERVER 时发送；CONTROL 帧见 ChassisVofaControlSend。
  * 发送节拍：APP_TASK 500Hz / APP_CHASSIS_VOFA_SEND_DIV=2 → 250Hz。
  * 所有通道按 LF/LB/RB/RF 轮序（除注明外）：
@@ -944,6 +989,9 @@ static void ChassisSendFeedback(void)
  *   CH58~60  IMU 预处理后机体系 gyro x/y/z（rad/s）
  *   CH61~63  IMU 预处理后机体系 acc x/y/z（m/s²）
  *   CH64     预处理量测放大倍数 r_inflate
+ *   CH65     控制任务上一拍执行耗时（µs，DWT，含本轮控制+Vofa 发送）
+ *   CH66     Chassis 任务最近 1s 窗口 CPU 占用（%，FreeRTOS 运行时间统计）
+ *   CH67     全系统忙%（%，1s；100 - IDLE 任务占用，含其它任务/中断）
  * 方案 B 是 IMU 独立姿态 + B4 轮速正解；方案 A 是 6+n 融合观测。
  * 控制实际用哪套由 app_parameter.h 的 APP_CHASSIS_CONTROL_OBS_SOURCE 决定，
  * 采集时不要把 CH19 的 valid 当作控制使能。 */
@@ -1046,10 +1094,11 @@ static void __attribute__((unused)) ChassisVofaEstimateSend(void)
     VofaSetChannel(63, obs.imu_acc[2]);
     VofaSetChannel(64, obs.imu_r_inflate);
 
+    ChassisVofaSetCpuChannels();
     VofaSend();
 }
 
-/* 第一阶段 QP 并行测试：控制 VOFA 帧（64ch，250Hz；APP_CHASSIS_VOFA_FRAME_SELECT=CONTROL）
+/* 第一阶段 QP 并行测试：控制 VOFA 帧（67ch，250Hz；APP_CHASSIS_VOFA_FRAME_SELECT=CONTROL）
  *   CH1~3    W=(Fx,Fy,Mz)（N/N/N·m）
  *   CH4~6    车体系命令 vx_cmd / vy_cmd / w_cmd
  *   CH7~9    控制反馈 vx_fb / vy_fb / w_fb
@@ -1078,6 +1127,9 @@ static void __attribute__((unused)) ChassisVofaEstimateSend(void)
  *   CH56~57  ESKF 滤波加速度 ax/ay (m/s²)
  *   CH58~60  前馈 ff_fx / ff_fy / ff_mz
  *   CH61~64  w PID P/I、yaw 角度环 PID P/I
+ *   CH65     控制任务上一拍执行耗时（µs，DWT，含本轮控制+Vofa 发送）
+ *   CH66     Chassis 任务最近 1s 窗口 CPU 占用（%，FreeRTOS 运行时间统计）
+ *   CH67     全系统忙%（%，1s；100 - IDLE 任务占用，含其它任务/中断）
  * 当前 QP 不接入电机：给电机的是 min_norm；这两路只在 VOFA 里对比。 */
 static void __attribute__((unused)) ChassisVofaControlSend(void)
 {
@@ -1138,6 +1190,7 @@ static void __attribute__((unused)) ChassisVofaControlSend(void)
     VofaSetChannel(63, ctrl->pid_yaw_p);
     VofaSetChannel(64, ctrl->pid_yaw_i);
 
+    ChassisVofaSetCpuChannels();
     VofaSend();
 }
 
@@ -1147,7 +1200,7 @@ static uint8_t s_vofa_send_div_cnt;
 /* ---- 保留：IMU 安装位置（杆臂）标定 VOFA（JustFloat，25ch；当前不调用）----
  * 当前 AppChassisRun 按 APP_CHASSIS_VOFA_FRAME_SELECT 调 ChassisVofaEstimateSend
  * 或 ChassisVofaControlSend；yaw 诊断帧保留在 ChassisVofaYawDiagSend（static，未调用）。
- * 切回本帧时需把 APP_CHASSIS_VOFA_CH_NUM 改 25（或把第 26~64 通道清零）。
+ * 切回本帧时需把 APP_CHASSIS_VOFA_CH_NUM 改 25（或把第 26~67 通道清零）。
  *   CH1~3   IMU 机体系 acc x/y/z = R_mount·acc_sensor，**未做杆臂补偿** (m/s²)
  *   CH4~6   IMU 机体系 gyro x/y/z (rad/s)
  *   CH7~9   ESKF euler roll/pitch/yaw (rad)
@@ -1210,8 +1263,8 @@ static void __attribute__((unused)) ChassisVofaImuMountCalibSend(void)
  *   CH16~19 云台 yaw DM4310 反馈：position / speed / torque / error
  *   CH20~22 w 速度环 PID P/I/D (N·m)
  *   CH23~25 yaw 角度环 PID P/I/D (rad/s)
- * 当前 VOFA_CHANNELS=64 用的是观测器帧；要切回本帧需同时关闭
- * ChassisVofaEstimateSend 并处理 CH26~64。 */
+ * 当前 VOFA_CHANNELS=67 用的是控制/观测器帧；要切回本帧需同时关闭
+ * ChassisVofaEstimateSend/ControlSend 并处理 CH26~67。 */
 static void __attribute__((unused)) ChassisVofaYawDiagSend(void)
 {
     const DrvDMMotorData_s yaw_dm = DrvDMMotorGetData(&gimbal_yaw_motor);
@@ -1412,6 +1465,7 @@ void AppChassisRun(float dt, uint64_t time_stamp)
 {
     (void)time_stamp;
     const float dt_s = dt * APP_CHASSIS_MS_TO_S; // APP_TASK_DEF 的 dt 是 ms，控制核要秒
+    const uint64_t t_start_us = DWT_GetTimeUs(); // 控制任务耗时起点（VOFA CH65，下一拍发）
 
     // 1. 云台链路在线状态（收帧在 ISR 里完成）
     g_chassis_comm_online = ChassisCommIsOnline();
@@ -1457,7 +1511,7 @@ void AppChassisRun(float dt, uint64_t time_stamp)
     // 7. 回传底盘反馈（vx/vy/w 为控制选中源）
     ChassisSendFeedback();
 
-    // 8. VOFA：10 维 ESKF + 方案 B 对照 64ch 帧，250Hz（500Hz/2，921600 8N1 带宽限制）
+    // 8. VOFA：67ch 帧（原控制/观测通道 + CH65~67 CPU 占用），250Hz（500Hz/2，921600 8N1 带宽限制）
     s_vofa_send_div_cnt++;
     if (s_vofa_send_div_cnt >= APP_CHASSIS_VOFA_SEND_DIV)
     {
@@ -1471,4 +1525,8 @@ void AppChassisRun(float dt, uint64_t time_stamp)
 
     // 9. 超级电容：反馈快照 + 20ms 周期命令
     ChassisSuperCapUpdate(dt_s);
+
+    /* 记录本拍控制任务总耗时（含上面的 VOFA 发送/超级电容）；下一拍 CH65 发出。
+     * 与 APP_TASK_DEF 的超时监控互补：这里是每拍都在的观测值。 */
+    s_chassis_task_exec_us = (uint32_t)(DWT_GetTimeUs() - t_start_us);
 }

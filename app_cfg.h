@@ -85,6 +85,6 @@
 #define HAL_CONFIG_NAME DM_MC02
 
 #define VOFA_UART UART_10
-#define VOFA_CHANNELS 64 // 观测器 64ch 帧（CH1~CH64，250Hz）；开 ESKF 标定块需另加通道并移 base
+#define VOFA_CHANNELS 67 // 控制/观测器帧 67ch（CH1~CH64 原通道 + CH65~67 CPU 占用）；250Hz
 
 #endif // __APP_CFG_H
