@@ -56,12 +56,64 @@
 #define IMU_TILT_ABNORMAL_RAD DEG_TO_RAD(IMU_TILT_ABNORMAL_DEG)
 
 /*============================================
+ *              10 维底盘 ESKF（appdrvlib）
+ *============================================*/
+/* 接入控制的观测源选择：
+ *   0 = IMU 6 状态独立观测（BMI088 姿态/陀螺）+ 轮速独立正解 vx/vy；
+ *   1 = 6+n 维融合观测（lib_chassis_eskf，IMU + 舵轮约束 + 置信度）。
+ * 只切换控制反馈；VOFA 仍同时输出 A(融合) / B(独立) 两套对照。 */
+#define APP_CHASSIS_CONTROL_OBS_INDEPENDENT 0u
+#define APP_CHASSIS_CONTROL_OBS_FUSED 1u
+#define APP_CHASSIS_CONTROL_OBS_SOURCE APP_CHASSIS_CONTROL_OBS_FUSED
+/* 反馈新鲜度窗口：舵轮/轮向反馈超过此值，本拍该轮不参与观测器（正解也判无效）。 */
+#define APP_CHASSIS_OBS_FEEDBACK_TIMEOUT_US 100000u
+
+/* ESKF 噪声（单位见 appdrvlib_chassis_eskf.h）。q_* 越大越信 IMU/机动，
+ * r_* 越大越不信对应量测；初值先按现有 BMI088 ESKF 默认门限取。 */
+#define APP_CHASSIS_ESKF_Q_ATT 1.0e-5f           // rad²/s
+#define APP_CHASSIS_ESKF_Q_V 2.5e-3f             // (m/s)²/s
+#define APP_CHASSIS_ESKF_Q_W 1.0e-3f             // (rad/s)²/s
+#define APP_CHASSIS_ESKF_Q_C 2.0e-3f             // 1/s
+#define APP_CHASSIS_ESKF_R_ACC 4.0e-2f           // rad²
+#define APP_CHASSIS_ESKF_R_WHEEL_DRIVE 2.5e-3f   // m²（实际 /max(c,floor)）
+#define APP_CHASSIS_ESKF_R_WHEEL_LATERAL 6.4e-3f // m²
+#define APP_CHASSIS_ESKF_R_GYRO_W 4.0e-5f        // (rad/s)²
+#define APP_CHASSIS_ESKF_R_CONF 1.0e-3f          // 1
+#define APP_CHASSIS_ESKF_P0_ATT 1.0e-2f          // rad²
+#define APP_CHASSIS_ESKF_P0_V 1.0e-2f            // (m/s)²
+#define APP_CHASSIS_ESKF_P0_W 1.0e-2f            // (rad/s)²
+#define APP_CHASSIS_ESKF_P0_C 1.0e-2f            // 1
+
+/* 打滑置信度：残差在 lo~hi 之间线性映射，低速不判滑；与参考滑移门限同量级。
+ * conf_floor 是参与轮速加权时的 c 下限。 */
+#define APP_CHASSIS_ESKF_SLIP_RES_LO_MPS 0.10f
+#define APP_CHASSIS_ESKF_SLIP_RES_HI_MPS 0.30f
+#define APP_CHASSIS_ESKF_SLIP_MIN_SPEED_MPS 0.15f
+#define APP_CHASSIS_ESKF_CONF_FLOOR 0.05f
+#define APP_CHASSIS_ESKF_CONF_TAU_RECOVERY_S 0.5f
+
+/* 加速度输出/重力门控：acc_scale 在静态 |acc| 标定前先 1.0；
+ * 轮速正解差分加速度超过 on 冻结重力更新，回落到 off 以下恢复。 */
+#define APP_CHASSIS_ESKF_ACC_SCALE 1.0f
+#define APP_CHASSIS_ESKF_ACC_LPF_RC_S 0.05f
+#define APP_CHASSIS_ESKF_ACC_GATE_ON_MPS2 0.8f
+#define APP_CHASSIS_ESKF_ACC_GATE_OFF_MPS2 0.3f
+
+/*============================================
+ *              观测器 VOFA 帧
+ *============================================*/
+/* 64 通道 JustFloat：500Hz 任务每 2 拍发一次 = 250Hz（64ch 在 921600 8N1 下
+ * 500Hz 超带宽）。通道表见 app_chassis.c 的 ChassisVofaEstimateSend / appdrvlib README。 */
+#define APP_CHASSIS_VOFA_CH_NUM 64u
+#define APP_CHASSIS_VOFA_SEND_DIV 2u
+
+/*============================================
  *              ESKF VOFA 块（参考 axis 的 vofa_base_ch/vofa_enable）
  *============================================*/
 /* ESKF 只写通道，不自己发帧；app 的 active VOFA 函数统一发。
- * 当前是 IMU 安装位置（杆臂）标定帧，VOFA_CHANNELS=25，标定块关闭；开块时 base=26、
- * VOFA_CHANNELS=44：标定块 CH26~CH44（base+0~base+18），写传感器系 gyro/acc、
- * 温度、生效零偏、四元数。enable=1 才写块；0 不写。 */
+ * 当前 active 是 64 通道观测器帧（CH1~CH64，250Hz），标定块关闭；要开块需把
+ * APP_IMU_VOFA_BASE_CH 移到 65 以后并把 VOFA_CHANNELS 加到 base+19，
+ * 标定块占 base+0~base+18（传感器系 gyro/acc、温度、生效零偏、四元数）。 */
 #define APP_IMU_VOFA_BASE_CH 26u
 #define APP_IMU_VOFA_ENABLE 0u
 
@@ -197,16 +249,16 @@
 /* 加质量/坡度前馈后，闭环只负责修模型误差，速度环增益从 1000/80 降到
  * 200/10；yaw 内环也从 20/5 降到 10/2。积分限幅均压在力限幅以下。 */
 
-#define APP_CHASSIS_VX_KP 200.0f // N/(m/s)
-#define APP_CHASSIS_VX_KI 10.0f  // N/(m/s)/s
-#define APP_CHASSIS_VX_I_LIMIT 80.0f
-#define APP_CHASSIS_VY_KP 200.0f
-#define APP_CHASSIS_VY_KI 10.0f
-#define APP_CHASSIS_VY_I_LIMIT 80.0f
+#define APP_CHASSIS_VX_KP 1000.0f // N/(m/s)
+#define APP_CHASSIS_VX_KI 80.0f   // N/(m/s)/s
+#define APP_CHASSIS_VX_I_LIMIT 1500.0f
+#define APP_CHASSIS_VY_KP 1000.0f
+#define APP_CHASSIS_VY_KI 80.0f
+#define APP_CHASSIS_VY_I_LIMIT 1500.0f
 
-#define APP_CHASSIS_W_KP 10.0f           // N·m/(rad/s)
-#define APP_CHASSIS_W_KI 2.0f            // N·m/(rad/s)/s
-#define APP_CHASSIS_W_I_LIMIT 8.0f       // N·m
+#define APP_CHASSIS_W_KP 20.0f           // N·m/(rad/s)
+#define APP_CHASSIS_W_KI 5.0f            // N·m/(rad/s)/s
+#define APP_CHASSIS_W_I_LIMIT 15.0f      // N·m
 #define APP_CHASSIS_VXY_DEADBAND 0.02f   // m/s
 #define APP_CHASSIS_VXY_OUT_LPF_RC 0.02f // s
 #define APP_CHASSIS_W_OUT_LPF_RC 0.02f   // s
@@ -216,7 +268,7 @@
  *   Mz       = PID_rate(rate_cmd, w_imu)
  * θ = 云台相对底盘夹角，正 = 云台在底盘逆时针方向，底盘要正转去追。
  * 死区在 PID 外做（lib_pid 的死区会把前馈一起清零）。 */
-#define APP_CHASSIS_YAW_ANGLE_KP 1.5f // (rad/s)/rad
+#define APP_CHASSIS_YAW_ANGLE_KP 2.0f // (rad/s)/rad
 #define APP_CHASSIS_YAW_ANGLE_KI 0.0f // 内环有积分，外环先 P
 #define APP_CHASSIS_YAW_ANGLE_KD 0.0f
 #define APP_CHASSIS_YAW_ANGLE_I_LIMIT 3.0f          // rad/s

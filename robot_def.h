@@ -22,6 +22,13 @@
  * TODO 实测轮径后改这里（旧车按 0.05025）。 */
 #define CHASSIS_WHEEL_RADIUS 0.05025f
 
+/* 车辆物理参数（保留；10 维 ESKF 本身的传播/量测不使用）：
+ *   - 质心高度 h：以后独立载荷转移/摩擦圆/支持力模型用；当前 Fn_static 由 4 个称重
+ *     直接给，动态支持力只做 Fn_static × conf，所以 ESKF 不需要它；
+ *   - 前轴静载占比：4 个轮组质量相同 → 0.5。 */
+#define CHASSIS_CG_HEIGHT 0.10f        // TODO 实测质心高度
+#define CHASSIS_FRONT_WEIGHT_RATIO 0.5f// 前轴静载占比
+
 /*============================================
  *              IMU 安装
  *============================================*/
@@ -92,6 +99,11 @@
 #define CHASSIS_IMU_GYRO_BIAS_X (-0.000864f)
 #define CHASSIS_IMU_GYRO_BIAS_Y (+0.005120f)
 #define CHASSIS_IMU_GYRO_BIAS_Z (-0.001384f)
+/* 陀螺温漂标定参数（当前未拟合，填 0；换 IMU/重标后改这里）。 */
+#define CHASSIS_IMU_GYRO_BIAS_TEMPCO_X (0.0f)
+#define CHASSIS_IMU_GYRO_BIAS_TEMPCO_Y (0.0f)
+#define CHASSIS_IMU_GYRO_BIAS_TEMPCO_Z (0.0f)
+#define CHASSIS_IMU_TEMP_REF_C (15.13f)
 
 /*============================================
  *              IMU 板级连接

@@ -9,7 +9,7 @@
 #define __APP_CFG_H
 
 /* 锁定 BetaRobot 主仓库版本；未定义或版本不匹配时 BetaRobot_version.h 会 #error */
-#define APP_LOCKED_BETAROBOT_VERSION 20261214225235
+#define APP_LOCKED_BETAROBOT_VERSION 20261216143228
 #include "BetaRobot_version.h"
 
 #include "bsp_map.h"
@@ -83,6 +83,6 @@
 #define HAL_CONFIG_NAME DM_MC02
 
 #define VOFA_UART UART_10
-#define VOFA_CHANNELS 25 // 当前杆臂标定帧 CH1~CH15（CH16~25 置0；yaw 诊断 static 保留）；开 ESKF 块改 44
+#define VOFA_CHANNELS 64 // 观测器 64ch 帧（CH1~CH64，250Hz）；开 ESKF 标定块需另加通道并移 base
 
 #endif // __APP_CFG_H
