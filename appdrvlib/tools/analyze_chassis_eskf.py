@@ -581,6 +581,9 @@ def main() -> int:
         ["tilt_ok=1", f"{100 * np.mean(df['tilt_ok']):.1f}%"],
         ["support_valid=1", f"{100 * np.mean(df['support_valid']):.1f}%"],
         ["update_ok=1", f"{100 * np.mean(df['update_ok']):.1f}%"],
+        ["control_fused=1", f"{100 * np.mean(df['control_fused']):.1f}%"],
+        ["control_att_valid=1", f"{100 * np.mean(df['control_att_valid']):.1f}%"],
+        ["control_vel_valid=1", f"{100 * np.mean(df['control_vel_valid']):.1f}%"],
     ]
     for w in WHEELS:
         q_rows.append([f"wheel_valid_{w}", f"{100 * np.mean(df[f'wheel_valid_{w}']):.1f}%"])
