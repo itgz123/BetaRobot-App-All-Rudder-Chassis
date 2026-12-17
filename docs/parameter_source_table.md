@@ -11,6 +11,8 @@
 > 新增 `APP_CHASSIS_VOFA_FRAME_RLS=2`，`APP_CHASSIS_VOFA_FRAME_SELECT` 暂设为 `RLS`；RLS 帧只发拟合参数/静态标定/功率预测，不发整车/舵向预测。
 
 > 维护约定：以后每新增、删除或改名一个宏，必须同步更新本表（以及 `parameter_source_table.csv`）；新增宏默认进主表，来源及分区以“来源种类”表的“已单独开标题”标记为准。
+>
+> 调参/辨识的处理顺序、激励工况和对应脚本见 [tuning_guide.md](tuning_guide.md)。
 
 > `app_rls_parameter.h` 专门放 RLS 调度、更新/预测开关、静态标定阈值、归一化尺度和功率启动/限幅基准；避免继续膨胀 robot_def.h / app_parameter.h。
 
