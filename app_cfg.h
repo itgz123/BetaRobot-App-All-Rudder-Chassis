@@ -50,7 +50,7 @@
 #define LIB_ESKF_USED               // 通用误差状态卡尔曼滤波
 #define LIB_IMU_PREPROC_USED        // IMU 预处理（标定→安装矩阵/杆臂→质量指标）
 #define LIB_MAHONY_USED             // Mahony 姿态解算
-#define LIB_RLS_USED                // 通用递推最小二乘（功率辨识）
+#define LIB_RLS_USED                // 通用递推最小二乘（功率/整车/舵向 RLS）
 #define LIB_CHASSIS_ALL_RUDDER_USED // 全舵底盘运动学内核（4 组舵轮，矩形四角）
 
 /* ---- 驱动 ---- */

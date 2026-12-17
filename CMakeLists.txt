@@ -20,6 +20,10 @@ set(MODULE_SOURCES
     appdrvlib/appdrvlib_chassis_eskf.c
     # §3 闭环力控（含最小范数/QP 两路分配）；始终编译
     appdrvlib/appdrvlib_chassis_qp_alloc.c
+    # 3 个 RLS 简单封装（功率/整车/舵向）；暂由上层按需调用
+    lib/lib_rls_power.c
+    lib/lib_rls_chassis.c
+    lib/lib_rls_steer.c
 )
 
 set(MODULE_INCLUDE_DIRS
@@ -27,6 +31,7 @@ set(MODULE_INCLUDE_DIRS
     app
     app_chassis
     appdrvlib
+    lib
 )
 
 if(_chassis_alloc_qp STREQUAL "1")

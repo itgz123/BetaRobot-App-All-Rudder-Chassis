@@ -1,0 +1,221 @@
+﻿序号,文件,参数,当前值,代码注释/备注,来源,所在表格
+1,robot_def.h,CHASSIS_HALF_LEN,0.1535f,,SW,SW
+2,robot_def.h,CHASSIS_HALF_WIDTH,0.1535f,,SW,SW
+3,robot_def.h,CHASSIS_WHEEL_RADIUS,0.05025f,,SW,SW
+4,robot_def.h,CHASSIS_CG_HEIGHT,0.10f,TODO 实测质心高度,辨识,主表
+6,robot_def.h,CHASSIS_IMU_X_AXIS_X,(1.0f),,SW,SW
+7,robot_def.h,CHASSIS_IMU_X_AXIS_Y,(0.0f),,SW,SW
+8,robot_def.h,CHASSIS_IMU_X_AXIS_Z,(0.0f),,SW,SW
+9,robot_def.h,CHASSIS_IMU_Y_AXIS_X,(0.0f),,SW,SW
+10,robot_def.h,CHASSIS_IMU_Y_AXIS_Y,(-1.0f),,SW,SW
+11,robot_def.h,CHASSIS_IMU_Y_AXIS_Z,(0.0f),,SW,SW
+12,robot_def.h,CHASSIS_IMU_Z_AXIS_X,(0.0f),,SW,SW
+13,robot_def.h,CHASSIS_IMU_Z_AXIS_Y,(0.0f),,SW,SW
+14,robot_def.h,CHASSIS_IMU_Z_AXIS_Z,(-1.0f),,SW,SW
+15,robot_def.h,CHASSIS_IMU_POS_X,(-0.047f),,辨识,主表
+16,robot_def.h,CHASSIS_IMU_POS_Y,(+0.147f),,辨识,主表
+17,robot_def.h,CHASSIS_IMU_POS_Z,(+0.093f),,辨识,主表
+18,robot_def.h,yaw_hole_encoder_max,(-2.28993287f),过洞右（正）最远单圈读数,标定零点,标定零点
+19,robot_def.h,yaw_hole_encoder_min,(-2.72376823f),过洞左（负）最远单圈读数,标定零点,标定零点
+20,robot_def.h,ROBOT_WRAP_PI(x),(((x) > M_PI) ? ((x) - M_2PI) : (((x) < -M_PI) ? ((x) + M_2PI) : (x))),,常量计算量,常量计算量
+21,robot_def.h,YAW_HOLE_MID,ROBOT_WRAP_PI(yaw_hole_encoder_min + 0.5f * ROBOT_WRAP_PI(yaw_hole_encoder_max - yaw_hole_encoder_min)),,常量计算量,常量计算量
+22,robot_def.h,chassis_gimbal_offset,YAW_HOLE_MID,约 -2.50685 rad；与 gimbal 的 YAW_HOLE_MID 同值,常量计算量,常量计算量
+23,robot_def.h,MOTOR_STEER_LF_OFFSET,2.63921404f,左前,标定零点,标定零点
+24,robot_def.h,MOTOR_STEER_LB_OFFSET,0.685689449f,左后,标定零点,标定零点
+25,robot_def.h,MOTOR_STEER_RB_OFFSET,4.6947484f,右后,标定零点,标定零点
+26,robot_def.h,MOTOR_STEER_RF_OFFSET,1.55929148f,右前,标定零点,标定零点
+27,robot_def.h,MOTOR_STEER_LF_DIR,(-1),,标定零点,标定零点
+28,robot_def.h,MOTOR_STEER_LB_DIR,(-1),,标定零点,标定零点
+29,robot_def.h,MOTOR_STEER_RB_DIR,(-1),,标定零点,标定零点
+30,robot_def.h,MOTOR_STEER_RF_DIR,(-1),,标定零点,标定零点
+31,robot_def.h,MOTOR_WHEEL_LF_DIR,(1),,标定零点,标定零点
+32,robot_def.h,MOTOR_WHEEL_LB_DIR,(1),,标定零点,标定零点
+33,robot_def.h,MOTOR_WHEEL_RB_DIR,(1),,标定零点,标定零点
+34,robot_def.h,MOTOR_WHEEL_RF_DIR,(1),,标定零点,标定零点
+35,robot_def.h,CHASSIS_IMU_GYRO_BIAS_X,(-0.000864f),,辨识,主表
+36,robot_def.h,CHASSIS_IMU_GYRO_BIAS_Y,(+0.005120f),,辨识,主表
+37,robot_def.h,CHASSIS_IMU_GYRO_BIAS_Z,(-0.001384f),,辨识,主表
+38,robot_def.h,CHASSIS_IMU_GYRO_BIAS_TEMPCO_X,(0.0f),,辨识,主表
+39,robot_def.h,CHASSIS_IMU_GYRO_BIAS_TEMPCO_Y,(0.0f),,辨识,主表
+40,robot_def.h,CHASSIS_IMU_GYRO_BIAS_TEMPCO_Z,(0.0f),,辨识,主表
+41,robot_def.h,CHASSIS_IMU_TEMP_REF_C,(15.13f),,辨识,主表
+42,robot_def.h,CHASSIS_IMU_SPI,SPI_BMI088,,不重要,不重要
+43,robot_def.h,CHASSIS_IMU_CS_ACCEL,GPIO_BMI088_CS_ACCEL,,不重要,不重要
+44,robot_def.h,CHASSIS_IMU_CS_GYRO,GPIO_BMI088_CS_GYRO,,不重要,不重要
+45,robot_def.h,CHASSIS_IMU_INT_ACCEL,GPIO_BMI088_INT_ACCEL,,不重要,不重要
+46,robot_def.h,CHASSIS_IMU_INT_GYRO,GPIO_BMI088_INT_GYRO,,不重要,不重要
+47,robot_def.h,APP_CHASSIS_COMM_CAN,CAN_2,,不重要,不重要
+48,robot_def.h,APP_CHASSIS_YAW_CAN,CAN_2,,不重要,不重要
+49,robot_def.h,APP_CHASSIS_WHEEL_CAN,CAN_1,,不重要,不重要
+50,robot_def.h,APP_CHASSIS_STEER_CAN,CAN_3,,不重要,不重要
+51,robot_def.h,APP_WHEEL_ID_LF,1u,,不重要,不重要
+52,robot_def.h,APP_WHEEL_ID_LB,2u,,不重要,不重要
+53,robot_def.h,APP_WHEEL_ID_RB,3u,,不重要,不重要
+54,robot_def.h,APP_WHEEL_ID_RF,4u,,不重要,不重要
+55,robot_def.h,APP_STEER_ID_LF,1u,,不重要,不重要
+56,robot_def.h,APP_STEER_ID_LB,2u,,不重要,不重要
+57,robot_def.h,APP_STEER_ID_RB,3u,,不重要,不重要
+58,robot_def.h,APP_STEER_ID_RF,4u,,不重要,不重要
+59,robot_def.h,APP_WHEEL_TORQUE_CONSTANT,0.02f,,官方手册,主表
+60,robot_def.h,APP_STEER_TORQUE_CONSTANT,0.741f,,官方手册,主表
+61,robot_def.h,APP_WHEEL_GEAR_RATIO,(268.0f / 17.0f),自研减速箱,SW,SW
+62,robot_def.h,APP_STEER_GEAR_RATIO,1.0f,GM6020 直驱,SW,SW
+63,robot_def.h,APP_CHASSIS_MASS_LF,3.5f,,测量,测量
+64,robot_def.h,APP_CHASSIS_MASS_LB,3.5f,,测量,测量
+65,robot_def.h,APP_CHASSIS_MASS_RB,3.5f,,测量,测量
+66,robot_def.h,APP_CHASSIS_MASS_RF,3.5f,,测量,测量
+67,robot_def.h,APP_CHASSIS_MASS_ALL,(APP_CHASSIS_MASS_LF + APP_CHASSIS_MASS_LB + APP_CHASSIS_MASS_RB + APP_CHASSIS_MASS_RF),,常量计算量,常量计算量
+68,robot_def.h,APP_CHASSIS_YAW_INERTIA,0.0f,,rls,主表
+69,robot_def.h,APP_CHASSIS_FRIC_X_DRY_N,0.0f,,rls,主表
+70,robot_def.h,APP_CHASSIS_FRIC_Y_DRY_N,0.0f,,rls,主表
+71,robot_def.h,APP_CHASSIS_FRIC_MZ_DRY_NM,0.0f,,rls,主表
+72,robot_def.h,APP_CHASSIS_FRIC_X_VISCOUS,0.0f,,rls,主表
+73,robot_def.h,APP_CHASSIS_FRIC_Y_VISCOUS,0.0f,,rls,主表
+74,robot_def.h,APP_CHASSIS_FRIC_MZ_VISCOUS,0.0f,,rls,主表
+75,app_parameter.h,APP_CHASSIS_LOG_BUF_SIZE,20u,,不重要,不重要
+76,app_parameter.h,APP_CHASSIS_MS_TO_S,0.001f,任务 dt (ms) → 控制 dt (s),常量计算量,常量计算量
+77,app_parameter.h,APP_IMU_DAEMON_RELOAD_MS,20u,,不重要,不重要
+78,app_parameter.h,APP_IMU_ACC_RANGE,BMI088_ACC_RANGE_3G,,调参,调参
+79,app_parameter.h,APP_IMU_ACC_BWP,BMI088_ACC_BWP_NORMAL,,调参,调参
+80,app_parameter.h,APP_IMU_ACC_ODR,BMI088_ACC_ODR_400,,调参,调参
+81,app_parameter.h,APP_IMU_GYRO_RANGE,BMI088_GYRO_RANGE_2000,,调参,调参
+82,app_parameter.h,APP_IMU_GYRO_CONF,BMI088_GYRO_CONF_1000_116,,调参,调参
+83,app_parameter.h,APP_IMU_WORK_MODE,BMI088_MODE_INT,,调参,调参
+84,app_parameter.h,APP_IMU_SPI_MODE,BSP_DMA_MODE,,调参,调参
+85,app_parameter.h,APP_IMU_SPI_TIMEOUT_MS,10u,,不重要,不重要
+86,app_parameter.h,APP_IMU_Q_ATT,1e-5f,,调参,调参
+87,app_parameter.h,APP_IMU_Q_BG,0.0f,,调参,调参
+88,app_parameter.h,APP_IMU_R_ACC,4e-2f,,调参,调参
+89,app_parameter.h,APP_IMU_P0_ATT,0.0f,0 = 模块默认 1e-2,调参,调参
+90,app_parameter.h,APP_IMU_P0_BG,0.0f,0 = 模块默认 1e-4,调参,调参
+91,app_parameter.h,APP_IMU_BIAS_EST_DISABLE,1u,1 = 冻结零偏残差（用离线标定值，不估 b_g）；0 = 在线估零偏,调参,调参
+92,app_parameter.h,APP_IMU_DT_MAX_S,0.01f,,调参,调参
+93,app_parameter.h,APP_IMU_TEMP_LPF_ALPHA,0.01f,,调参,调参
+94,app_parameter.h,APP_IMU_GYRO_GATE,1.5f,小陀螺模式 3 rad/s 时 acc 会被门掉；靠陀螺维持姿态，停转后恢复,调参,调参
+95,app_parameter.h,IMU_TILT_ABNORMAL_DEG,45.0f,,不重要,不重要
+96,app_parameter.h,IMU_TILT_ABNORMAL_RAD,DEG_TO_RAD(IMU_TILT_ABNORMAL_DEG),,常量计算量,常量计算量
+97,app_parameter.h,APP_CHASSIS_CONTROL_OBS_INDEPENDENT,0u,,常量计算量,常量计算量
+98,app_parameter.h,APP_CHASSIS_CONTROL_OBS_FUSED,1u,,常量计算量,常量计算量
+99,app_parameter.h,APP_CHASSIS_CONTROL_OBS_SOURCE,APP_CHASSIS_CONTROL_OBS_FUSED,,优化算法设置,优化算法设置
+100,app_parameter.h,APP_CHASSIS_OBS_FEEDBACK_TIMEOUT_US,100000u,,不重要,不重要
+101,app_parameter.h,APP_CHASSIS_ESKF_Q_ATT,1.0e-5f,rad²/s,调参,调参
+102,app_parameter.h,APP_CHASSIS_ESKF_Q_V,2.5e-3f,(m/s)²/s,调参,调参
+103,app_parameter.h,APP_CHASSIS_ESKF_Q_W,1.0e-3f,(rad/s)²/s,调参,调参
+104,app_parameter.h,APP_CHASSIS_ESKF_Q_C,2.0e-3f,1/s,调参,调参
+105,app_parameter.h,APP_CHASSIS_ESKF_R_ACC,4.0e-2f,rad²,调参,调参
+106,app_parameter.h,APP_CHASSIS_ESKF_R_WHEEL_DRIVE,2.5e-3f,"m²（实际 /max(c,floor)）",调参,调参
+107,app_parameter.h,APP_CHASSIS_ESKF_R_WHEEL_LATERAL,6.4e-3f,m²,调参,调参
+108,app_parameter.h,APP_CHASSIS_ESKF_R_GYRO_W,4.0e-5f,(rad/s)²,调参,调参
+109,app_parameter.h,APP_CHASSIS_ESKF_R_CONF,1.0e-3f,1,调参,调参
+110,app_parameter.h,APP_CHASSIS_ESKF_P0_ATT,1.0e-2f,rad²,调参,调参
+111,app_parameter.h,APP_CHASSIS_ESKF_P0_V,1.0e-2f,(m/s)²,调参,调参
+112,app_parameter.h,APP_CHASSIS_ESKF_P0_W,1.0e-2f,(rad/s)²,调参,调参
+113,app_parameter.h,APP_CHASSIS_ESKF_P0_C,1.0e-2f,1,调参,调参
+114,app_parameter.h,APP_CHASSIS_ESKF_SLIP_RES_LO_MPS,0.10f,,调参,调参
+115,app_parameter.h,APP_CHASSIS_ESKF_SLIP_RES_HI_MPS,0.30f,,调参,调参
+116,app_parameter.h,APP_CHASSIS_ESKF_SLIP_MIN_SPEED_MPS,0.15f,,调参,调参
+117,app_parameter.h,APP_CHASSIS_ESKF_CONF_FLOOR,0.05f,,调参,调参
+118,app_parameter.h,APP_CHASSIS_ESKF_CONF_TAU_RECOVERY_S,0.5f,,调参,调参
+119,app_parameter.h,APP_CHASSIS_ESKF_ACC_SCALE,1.0f,,调参,调参
+120,app_parameter.h,APP_CHASSIS_ESKF_ACC_LPF_RC_S,0.05f,,调参,调参
+121,app_parameter.h,APP_CHASSIS_ESKF_ACC_GATE_ON_MPS2,0.8f,,调参,调参
+122,app_parameter.h,APP_CHASSIS_ESKF_ACC_GATE_OFF_MPS2,0.3f,,调参,调参
+123,app_parameter.h,APP_CHASSIS_VOFA_CH_NUM,67u,,不重要,不重要
+124,app_parameter.h,APP_CHASSIS_VOFA_SEND_DIV,2u,,不重要,不重要
+125,app_parameter.h,APP_CHASSIS_VOFA_FRAME_OBSERVER,0,,不重要,不重要
+126,app_parameter.h,APP_CHASSIS_VOFA_FRAME_CONTROL,1,,不重要,不重要
+127,app_parameter.h,APP_CHASSIS_VOFA_FRAME_SELECT,APP_CHASSIS_VOFA_FRAME_RLS,,不重要,不重要
+128,app_parameter.h,APP_IMU_VOFA_BASE_CH,26u,,不重要,不重要
+129,app_parameter.h,APP_IMU_VOFA_ENABLE,0u,,不重要,不重要
+130,app_parameter.h,APP_CHASSIS_YAW_DM_CAN_ID,0x001u,,不重要,不重要
+131,app_parameter.h,APP_CHASSIS_YAW_DM_MASTER_ID,0x011u,,不重要,不重要
+132,app_parameter.h,APP_CHASSIS_YAW_DM_POS_MAX,M_PI,,不重要,不重要
+133,app_parameter.h,APP_CHASSIS_YAW_DM_VEL_RANGE,30.0f,,不重要,不重要
+134,app_parameter.h,APP_CHASSIS_YAW_DM_T_RANGE,10.0f,,不重要,不重要
+135,app_parameter.h,APP_CHASSIS_YAW_DM_TIMEOUT_MS,1u,,不重要,不重要
+136,app_parameter.h,APP_CHASSIS_YAW_DM_RELOAD_COUNT,0u,,不重要,不重要
+137,app_parameter.h,APP_STEER_LPF_RC,0.02f,,调参,调参
+138,app_parameter.h,APP_STEER_CURRENT_LPF_RC,0.0f,电流环用原始电流,调参,调参
+139,app_parameter.h,APP_STEER_SPEED_MA_ENABLE,0u,,调参,调参
+140,app_parameter.h,APP_STEER_DT_MAX_S,0.01f,,不重要,不重要
+141,app_parameter.h,APP_STEER_STALE_GAP_S,0.05f,,调参,调参
+142,app_parameter.h,APP_STEER_VOFA_ENABLE,0u,,不重要,不重要
+143,app_parameter.h,APP_STEER_ANGLE_I_LIMIT,0.0f,位置环不加积分,调参,调参
+144,app_parameter.h,APP_STEER_SPEED_KD,0.0f,,调参,调参
+145,app_parameter.h,APP_STEER_CURRENT_KD,0.0f,,调参,调参
+146,app_parameter.h,APP_CHASSIS_VX_KD,0.0f,,调参,调参
+147,app_parameter.h,APP_CHASSIS_VY_KD,0.0f,,调参,调参
+148,app_parameter.h,APP_CHASSIS_W_KD,0.0f,,调参,调参
+149,app_parameter.h,APP_CHASSIS_W_PID_DEADBAND,0.0f,,调参,调参
+150,app_parameter.h,APP_CHASSIS_YAW_ANGLE_PID_DEADBAND,0.0f,,调参,调参
+151,app_parameter.h,APP_CHASSIS_COMM_TX_ID,0x110u,,不重要,不重要
+152,app_parameter.h,APP_CHASSIS_COMM_RX_ID,0x100u,,不重要,不重要
+153,app_parameter.h,APP_CHASSIS_COMM_CAN_TIMEOUT_MS,1u,,不重要,不重要
+154,app_parameter.h,APP_CHASSIS_COMM_DAEMON_RELOAD_MS,10u,,不重要,不重要
+155,app_parameter.h,APP_CHASSIS_MOTOR_DAEMON_RELOAD_MS,100u,,不重要,不重要
+156,app_parameter.h,APP_CHASSIS_MOTOR_CAN_TIMEOUT_MS,1u,,不重要,不重要
+157,app_parameter.h,APP_CHASSIS_SUPER_CAP_TX_ID,0x061u,,不重要,不重要
+158,app_parameter.h,APP_CHASSIS_SUPER_CAP_RX_ID,0x052u,,不重要,不重要
+159,app_parameter.h,APP_CHASSIS_SUPER_CAP_CAN_TIMEOUT_MS,1u,,不重要,不重要
+160,app_parameter.h,APP_CHASSIS_SUPER_CAP_DAEMON_RELOAD_MS,100u,,不重要,不重要
+161,app_parameter.h,APP_CHASSIS_SUPER_CAP_SEND_PERIOD_MS,20u,,不重要,不重要
+162,app_parameter.h,APP_CHASSIS_SUPER_CAP_REFEREE_POWER_LIMIT_W,70u,,不重要,不重要
+163,app_parameter.h,APP_STEER_REV_HYST_RAD,0.0873f,±180° 等价解回切迟滞 (5°),调参,调参
+164,app_parameter.h,APP_STEER_ANGLE_KP,8.0f,,调参,调参
+165,app_parameter.h,APP_STEER_ANGLE_KI,0.0f,,调参,调参
+166,app_parameter.h,APP_STEER_ANGLE_KD,0.20f,,调参,调参
+167,app_parameter.h,APP_STEER_ANGLE_D_LPF_RC,0.02f,,调参,调参
+168,app_parameter.h,APP_STEER_SPEED_MAX,8.0f,角环输出限幅 (rad/s),调参,调参
+169,app_parameter.h,APP_STEER_SPEED_KP,0.5f,,调参,调参
+170,app_parameter.h,APP_STEER_SPEED_KI,0.20f,,调参,调参
+171,app_parameter.h,APP_STEER_SPEED_I_LIMIT,1.0f,,调参,调参
+172,app_parameter.h,APP_STEER_CURRENT_MAX,2.0f,速环输出限幅 (A),调参,调参
+173,app_parameter.h,APP_STEER_CURRENT_KP,3.0f,V/A,调参,调参
+174,app_parameter.h,APP_STEER_CURRENT_KI,100.0f,V/(A·s),调参,调参
+175,app_parameter.h,APP_STEER_CURRENT_I_LIMIT,16.0f,V,调参,调参
+176,app_parameter.h,APP_STEER_VOLT_MAX,18.0f,电流环输出电压限幅 (V),调参,调参
+177,app_parameter.h,APP_STEER_PREDICT_ENABLE,1u,,舵向rls,主表
+178,app_parameter.h,APP_STEER_PREDICT_DELAY_S,0.004f,TODO: 用新数据拟合；先按 2 个控制周期估,舵向rls,主表
+179,app_parameter.h,APP_STEER_PREDICT_ACCEL_ENABLE,1u,,舵向rls,主表
+180,app_parameter.h,APP_STEER_PREDICT_ACCEL_LPF_TAU_S,0.02f,,舵向rls,主表
+181,app_parameter.h,APP_STEER_PREDICT_ACCEL_GAIN,1.0f,,舵向rls,主表
+182,app_parameter.h,APP_STEER_PREDICT_IN_CONTROL,1u,,舵向rls,主表
+183,app_parameter.h,APP_CHASSIS_GRAVITY,9.81f,m/s²,常量计算量,常量计算量
+184,app_parameter.h,APP_CHASSIS_FF_ACC_LPF_RC,0.05f,s,调参,调参
+185,app_parameter.h,APP_CHASSIS_FF_ACC_MAX,8.0f,m/s²,调参,调参
+186,app_parameter.h,APP_CHASSIS_FF_ALPHA_LPF_RC,0.05f,s,调参,调参
+187,app_parameter.h,APP_CHASSIS_FF_ALPHA_MAX,20.0f,rad/s²,调参,调参
+188,app_parameter.h,APP_CHASSIS_SLOPE_LPF_RC,1.0f,s,调参,调参
+189,app_parameter.h,APP_CHASSIS_SLOPE_ACC_GATE,1.0f,m/s²，超过此加速度时冻结坡度更新,调参,调参
+190,app_parameter.h,APP_CHASSIS_VX_KP,1000.0f,N/(m/s),调参,调参
+191,app_parameter.h,APP_CHASSIS_VX_KI,80.0f,N/(m/s)/s,调参,调参
+192,app_parameter.h,APP_CHASSIS_VX_I_LIMIT,1500.0f,,调参,调参
+193,app_parameter.h,APP_CHASSIS_VY_KP,1000.0f,,调参,调参
+194,app_parameter.h,APP_CHASSIS_VY_KI,80.0f,,调参,调参
+195,app_parameter.h,APP_CHASSIS_VY_I_LIMIT,1500.0f,,调参,调参
+196,app_parameter.h,APP_CHASSIS_W_KP,20.0f,N·m/(rad/s),调参,调参
+197,app_parameter.h,APP_CHASSIS_W_KI,5.0f,N·m/(rad/s)/s,调参,调参
+198,app_parameter.h,APP_CHASSIS_W_I_LIMIT,15.0f,N·m,调参,调参
+199,app_parameter.h,APP_CHASSIS_VXY_DEADBAND,0.02f,m/s,调参,调参
+200,app_parameter.h,APP_CHASSIS_VXY_OUT_LPF_RC,0.02f,s,调参,调参
+201,app_parameter.h,APP_CHASSIS_W_OUT_LPF_RC,0.02f,s,调参,调参
+202,app_parameter.h,APP_CHASSIS_YAW_ANGLE_KP,2.0f,(rad/s)/rad,调参,调参
+203,app_parameter.h,APP_CHASSIS_YAW_ANGLE_KI,0.0f,内环有积分，外环先 P,调参,调参
+204,app_parameter.h,APP_CHASSIS_YAW_ANGLE_KD,0.0f,,调参,调参
+205,app_parameter.h,APP_CHASSIS_YAW_ANGLE_I_LIMIT,3.0f,rad/s,调参,调参
+206,app_parameter.h,APP_CHASSIS_YAW_ANGLE_OUT_MAX,5.0f,rad/s，外环输出（含前馈）限幅,调参,调参
+207,app_parameter.h,APP_CHASSIS_YAW_ANGLE_DEADZONE,0.034906585f,2°,调参,调参
+208,app_parameter.h,APP_CHASSIS_GYRO_W,6.0f,,调参,调参
+209,app_parameter.h,APP_CHASSIS_FX_MAX,502.0f,N,调参,调参
+210,app_parameter.h,APP_CHASSIS_FY_MAX,502.0f,N,调参,调参
+211,app_parameter.h,APP_CHASSIS_MZ_MAX,109.0f,N·m,调参,调参
+212,app_parameter.h,APP_CHASSIS_YAW_FB_TIMEOUT_US,100000u,yaw DM4310 反馈新鲜度窗口,不重要,不重要
+213,app_parameter.h,CHASSIS_ALLOCATOR_COMPUTE_MIN_NORM,1,,常量计算量,常量计算量
+214,app_parameter.h,CHASSIS_ALLOCATOR_COMPUTE_QP,1,,常量计算量,常量计算量
+215,app_parameter.h,CHASSIS_ALLOCATOR_OUTPUT_MIN_NORM,0,,常量计算量,常量计算量
+216,app_parameter.h,CHASSIS_ALLOCATOR_OUTPUT_QP,1,,常量计算量,常量计算量
+217,app_parameter.h,CHASSIS_ALLOCATOR_OUTPUT_SELECT,CHASSIS_ALLOCATOR_OUTPUT_MIN_NORM,,优化算法设置,优化算法设置
+218,app_parameter.h,APP_CHASSIS_QP_MU,0.7f,,rls,主表
+219,app_parameter.h,APP_CHASSIS_QP_WHEEL_FORCE_MAX_N,125.5f,,参数计算量,常量计算量
+220,app_parameter.h,APP_CHASSIS_QP_LOAD_TRANSFER,1u,,优化算法设置,优化算法设置
+221,app_parameter.h,APP_CHASSIS_VOFA_FRAME_RLS,2,RLS 专用帧,不重要,不重要

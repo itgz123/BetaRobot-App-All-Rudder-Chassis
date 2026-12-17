@@ -21,6 +21,19 @@
 #include "lib_math_const.h" // M_PI
 
 /*============================================
+ *              参数维护约定
+ *============================================*/
+/* 本文件每新增、删除或改名一个参数宏，必须同步更新 docs/ 下的
+ * parameter_source_table.md / parameter_source_table.csv：
+ *   - 新增宏在表格对应位置增加一行，并在“来源”列标注；
+ *   - 删除/改名时同步删除或修改表格对应行；
+ *   - 来源及分区以表格“来源种类”表为准：已单独开标题的来源放入对应标题区，
+ *     其余放主表；
+ *   - 常量/计算项归入“常量计算量”区；其中
+ *     APP_CHASSIS_QP_WHEEL_FORCE_MAX_N 标记为“参数计算量”，仍放在该区；
+ *   - 不重要项归入“不重要”区。 */
+
+/*============================================
  *              通用 / 日志
  *============================================*/
 #define APP_CHASSIS_LOG_BUF_SIZE 20u
@@ -104,18 +117,20 @@
  *============================================*/
 /* 67 通道 JustFloat：500Hz 任务每 2 拍发一次 = 250Hz（67ch 在 921600 8N1 下
  * 仍有余量；500Hz 超带宽）。通道表见 app_chassis.c 的 ChassisVofaControlSend /
- * ChassisVofaEstimateSend。CH65~67 是 CPU 占用：控制任务上一拍耗时、Chassis 任务
- * 最近窗口 CPU%、全系统忙%（100 - IDLE 任务）。 */
+ * ChassisVofaEstimateSend / ChassisVofaRlsSend。CH65~67 是 CPU 占用：控制任务上一拍耗时、
+ * Chassis 任务最近窗口 CPU%、全系统忙%（100 - IDLE 任务）。 */
 #define APP_CHASSIS_VOFA_CH_NUM 67u
 #define APP_CHASSIS_VOFA_SEND_DIV 2u
 
 /* VOFA 帧选择（同一个 67ch 串口流，一次只发一帧）：
  *   OBSERVER = ESKF/观测器 67ch 帧
- *   CONTROL  = §3 力控/QP 诊断 67ch 帧（通道表见 app_chassis.c 的 ChassisVofaControlSend）
- * 当前第一阶段 QP 并行测试用 CONTROL；要回观测器帧改回 OBSERVER。 */
+ *   CONTROL  = §3 力控/QP 诊断 67ch 帧
+ *   RLS      = 3 个 RLS 的拟合参数/更新计数/标志帧（不发预测）
+ * 当前 RLS 测试用 RLS；要回控制或观测器帧改回 CONTROL/OBSERVER。 */
 #define APP_CHASSIS_VOFA_FRAME_OBSERVER 0
 #define APP_CHASSIS_VOFA_FRAME_CONTROL 1
-#define APP_CHASSIS_VOFA_FRAME_SELECT APP_CHASSIS_VOFA_FRAME_CONTROL
+#define APP_CHASSIS_VOFA_FRAME_RLS 2
+#define APP_CHASSIS_VOFA_FRAME_SELECT APP_CHASSIS_VOFA_FRAME_RLS
 
 /*============================================
  *              ESKF VOFA 块（参考 axis 的 vofa_base_ch/vofa_enable）
