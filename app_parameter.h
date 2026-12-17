@@ -129,11 +129,14 @@
  *   OBSERVER = ESKF/观测器 67ch 帧
  *   CONTROL  = §3 力控/QP 诊断 67ch 帧
  *   RLS      = 3 个 RLS 的拟合参数/更新计数/标志帧（不发预测）
- * 当前 RLS 测试用 RLS；要回控制或观测器帧改回 CONTROL/OBSERVER。 */
+ *   STEER    = 舵向三级 PID 调试帧（4 舵 × 12 通道 + 公共状态）
+ * 舵向调参用 STEER；当前舵向调完切到 OBSERVER（下一阶段 IMU/观测器）；
+ * 调车体 3 PID 时再切 CONTROL。 */
 #define APP_CHASSIS_VOFA_FRAME_OBSERVER 0
 #define APP_CHASSIS_VOFA_FRAME_CONTROL 1
 #define APP_CHASSIS_VOFA_FRAME_RLS 2
-#define APP_CHASSIS_VOFA_FRAME_SELECT APP_CHASSIS_VOFA_FRAME_RLS
+#define APP_CHASSIS_VOFA_FRAME_STEER 3
+#define APP_CHASSIS_VOFA_FRAME_SELECT APP_CHASSIS_VOFA_FRAME_OBSERVER
 
 /*============================================
  *              ESKF VOFA 块（参考 axis 的 vofa_base_ch/vofa_enable）
@@ -217,19 +220,25 @@
  *   CURRENT 输出 = 电压给定 (V)（GM6020_V 的 SetRef 单位就是 V） */
 #define APP_STEER_REV_HYST_RAD 0.0873f // ±180° 等价解回切迟滞 (5°)
 
-#define APP_STEER_ANGLE_KP 8.0f
+/* 2026-12-17 data/5 地面 60° 方波阶跃后调整：
+ * 第一轮（舵向pid.csv）：位置环提高 P/D、速度环小幅提高 P、电流环提高带宽。
+ * 第二轮（舵向pid1.csv）：位置环 KP 再加、放开速度/电流限幅，追求地面更快；
+ * 离地验证若出现持续振荡，优先把本轮限幅和 KP 退回第一轮：
+ *   SPEED_MAX 10→8、CURRENT_MAX 2.5→2、ANGLE_KP 14→12；
+ * 再降 APP_STEER_SPEED_KP 0.6→0.5。 */
+#define APP_STEER_ANGLE_KP 14.0f
 #define APP_STEER_ANGLE_KI 0.0f
-#define APP_STEER_ANGLE_KD 0.20f
+#define APP_STEER_ANGLE_KD 0.40f
 #define APP_STEER_ANGLE_D_LPF_RC 0.02f
-#define APP_STEER_SPEED_MAX 8.0f // 角环输出限幅 (rad/s)
+#define APP_STEER_SPEED_MAX 10.0f // 角环输出限幅 (rad/s)
 
-#define APP_STEER_SPEED_KP 0.5f
+#define APP_STEER_SPEED_KP 0.6f
 #define APP_STEER_SPEED_KI 0.20f
 #define APP_STEER_SPEED_I_LIMIT 1.0f
-#define APP_STEER_CURRENT_MAX 2.0f // 速环输出限幅 (A)
+#define APP_STEER_CURRENT_MAX 2.5f // 速环输出限幅 (A)
 
-#define APP_STEER_CURRENT_KP 3.0f       // V/A
-#define APP_STEER_CURRENT_KI 100.0f     // V/(A·s)
+#define APP_STEER_CURRENT_KP 6.0f       // V/A
+#define APP_STEER_CURRENT_KI 200.0f     // V/(A·s)
 #define APP_STEER_CURRENT_I_LIMIT 16.0f // V
 #define APP_STEER_VOLT_MAX 18.0f        // 电流环输出电压限幅 (V)
 
@@ -253,6 +262,20 @@
  *   0 = 完全退回实测 g_steer_joint_rad
  * 变速模型 g_steer_pred_ca_rad 仍是观测，不接控制。 */
 #define APP_STEER_PREDICT_IN_CONTROL 1u
+
+/*---- 舵向 PID 调试激励（仅调试舵向环时打开）----
+ * 打开后，底盘使能（comm 在线 + θ 有效 + 非 STOP）时用下面的测试角度覆盖
+ * 运动学逆解的 4 个舵角目标；失能时仍然走正常的舵向 disable/0V。
+ *   SQUARE = 0：正弦，target = A·sin(2π f t)
+ *   SQUARE = 1：方波，target = ±A（按 sin 的符号切换，适合做阶跃响应）
+ * 4 个舵给同一个目标；测试目标会被限制在 ±90° 内，避免进入 ±180° 反向分支。
+ * 调 PID 时建议抬轮；ZERO_WHEEL_TORQUE=1 时测试期间轮向强制 0 力矩，避免
+ * 力控同时驱动轮子。调完把 ENABLE 置 0。 */
+#define APP_STEER_TEST_ENABLE 0u
+#define APP_STEER_TEST_SQUARE 1u
+#define APP_STEER_TEST_AMP_RAD DEG_TO_RAD(60.0f)
+#define APP_STEER_TEST_FREQ_HZ 0.25f
+#define APP_STEER_TEST_ZERO_WHEEL_TORQUE 1u
 
 /*============================================
  *              轮向 / 力控（正解 + 3 PID + 分配器）

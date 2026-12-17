@@ -4,9 +4,9 @@
 >
 > 本文只做参数台账和 RLS 依赖说明，不改控制代码。来源判断以代码注释、原有标定/辨识记录为依据；没有明确证据的项标记为 `CONFIRM`（需要机械/整车侧确认），不做猜测。
 >
-> 覆盖核对：`robot_def.h` 的 74 个 `#define`、`app_parameter.h` 的 143 个 `#define`、`app_rls_parameter.h` 的 29 个 `#define`（均含 include guard）已逐项核对；参数表不含 3 个 include guard，共 243 项。
+> 覆盖核对：`robot_def.h` 的 74 个 `#define`、`app_parameter.h` 的 149 个 `#define`、`app_rls_parameter.h` 的 29 个 `#define`（均含 include guard）已逐项核对；参数表不含 3 个 include guard，共 249 项。
 >
-> 需要逐项填写“来源”的扁平表见 [parameter_source_table.md](parameter_source_table.md)（243 项，来源已填并按来源分区），同内容 CSV 见 [parameter_source_table.csv](parameter_source_table.csv)；当前硬件下的数据/RLS 可用性见 [rls_plan_and_data_analysis.md](rls_plan_and_data_analysis.md)；调参顺序、激励工况和脚本见 [tuning_guide.md](tuning_guide.md)。
+> 需要逐项填写“来源”的扁平表见 [parameter_source_table.md](parameter_source_table.md)（249 项，来源已填并按来源分区），同内容 CSV 见 [parameter_source_table.csv](parameter_source_table.csv)；当前硬件下的数据/RLS 可用性见 [rls_plan_and_data_analysis.md](rls_plan_and_data_analysis.md)；调参顺序、激励工况和脚本见 [tuning_guide.md](tuning_guide.md)。
 
 ## 0. 分类标签
 
@@ -188,17 +188,18 @@
 | `APP_CHASSIS_ESKF_ACC_SCALE` | 1.0 | `TUNE`/`CAL?` | 加速度输出尺度；注释“静态 abs(acc) 标定前先 1.0”；`data/1` 实测 abs(acc)约 9.60~9.63 | **待标定**；影响载荷/质量/力 RLS |
 | `APP_CHASSIS_ESKF_ACC_LPF_RC_S`、`APP_CHASSIS_ESKF_ACC_GATE_ON_MPS2`、`APP_CHASSIS_ESKF_ACC_GATE_OFF_MPS2` | 0.05 / 0.8 / 0.3 | `TUNE` | 加速度 LPF、重力门控阈值 | 手动 |
 | `APP_CHASSIS_VOFA_CH_NUM`、`APP_CHASSIS_VOFA_SEND_DIV` | 67 / 2 | `CFG` | 67 通道（含 CH65~67 CPU）；500Hz/2=250Hz | 遥测配置；非 RLS |
-| `APP_CHASSIS_VOFA_FRAME_OBSERVER`、`APP_CHASSIS_VOFA_FRAME_CONTROL`、`APP_CHASSIS_VOFA_FRAME_RLS`、`APP_CHASSIS_VOFA_FRAME_SELECT` | 0 / 1 / 2 / RLS | `CFG` | 同一个 67ch 串口流选择观测器/控制/RLS 帧；RLS 帧发 3 个 RLS 的拟合参数/计数/标志，不发预测 | 当前测试用 RLS；可切回 CONTROL/OBSERVER |
+| `APP_CHASSIS_VOFA_FRAME_OBSERVER`、`APP_CHASSIS_VOFA_FRAME_CONTROL`、`APP_CHASSIS_VOFA_FRAME_RLS`、`APP_CHASSIS_VOFA_FRAME_STEER`、`APP_CHASSIS_VOFA_FRAME_SELECT` | 0 / 1 / 2 / 3 / OBSERVER | `CFG` | 同一个 67ch 串口流选择观测器/控制/RLS/舵向调试帧；RLS 帧发 3 个 RLS 的拟合参数/计数/标志，不发预测 | 当前切到 OBSERVER（下一阶段 IMU/观测器）；调 3 PID 切 CONTROL |
 | `APP_IMU_VOFA_BASE_CH`、`APP_IMU_VOFA_ENABLE` | 26 / 0 | `CFG` | ESKF 标定块通道/开关；当前关闭 | 遥测配置 |
 | `APP_CHASSIS_YAW_DM_CAN_ID`、`APP_CHASSIS_YAW_DM_MASTER_ID`、`APP_CHASSIS_YAW_DM_POS_MAX`、`APP_CHASSIS_YAW_DM_VEL_RANGE`、`APP_CHASSIS_YAW_DM_T_RANGE`、`APP_CHASSIS_YAW_DM_TIMEOUT_MS`、`APP_CHASSIS_YAW_DM_RELOAD_COUNT` | 0x001 / 0x011 / π / 30 / 10 / 1 / 0 | `HW`/`CFG` | DM4310 反馈协议/量程/ID/超时；量程为驱动缩放 | 电机/协议配置；非 RLS |
 | `APP_STEER_LPF_RC`、`APP_STEER_CURRENT_LPF_RC`、`APP_STEER_SPEED_MA_ENABLE`、`APP_STEER_DT_MAX_S`、`APP_STEER_STALE_GAP_S`、`APP_STEER_VOFA_ENABLE`、`APP_STEER_ANGLE_I_LIMIT`、`APP_STEER_SPEED_KD`、`APP_STEER_CURRENT_KD` | 0.02 / 0 / 0 / 0.01 / 0.05 / 0 / 0 / 0 / 0 | `TUNE`/`CFG` | 舵向 LPF、电流环原始电流、速度 MA、dt/陈旧门限、VOFA 开关、位置环不加 I、D 项为 0 | 手动/开关 |
+| `APP_STEER_TEST_ENABLE`、`APP_STEER_TEST_SQUARE`、`APP_STEER_TEST_AMP_RAD`、`APP_STEER_TEST_FREQ_HZ`、`APP_STEER_TEST_ZERO_WHEEL_TORQUE` | 0 / 1 / DEG_TO_RAD(60) / 0.25 / 1 | `TUNE` | 舵向 PID 调试自动激励开关/波形/幅值/频率/测试时轮向 0 力矩；当前调完关闭 | 当前手动调试；非 RLS；抬轮/地面按需 |
 | `APP_CHASSIS_VXY_KD`、`APP_CHASSIS_W_KD`、`APP_CHASSIS_W_PID_DEADBAND`、`APP_CHASSIS_YAW_ANGLE_PID_DEADBAND` | 0 | `TUNE` | 速度/角速度 PID 微分项和死区；当前全 0 | 手动；非 RLS |
 | `APP_CHASSIS_COMM_TX_ID`、`APP_CHASSIS_COMM_RX_ID`、`APP_CHASSIS_COMM_CAN_TIMEOUT_MS`、`APP_CHASSIS_COMM_DAEMON_RELOAD_MS`、`APP_CHASSIS_MOTOR_DAEMON_RELOAD_MS`、`APP_CHASSIS_MOTOR_CAN_TIMEOUT_MS` | 0x110 / 0x100 / 1 / 10 / 100 / 1 | `HW`/`CFG` | 云台 comm CAN ID/超时；电机反馈看门狗 | 通信/看门狗配置 |
 | `APP_CHASSIS_SUPER_CAP_TX_ID`、`APP_CHASSIS_SUPER_CAP_RX_ID`、`APP_CHASSIS_SUPER_CAP_CAN_TIMEOUT_MS`、`APP_CHASSIS_SUPER_CAP_DAEMON_RELOAD_MS`、`APP_CHASSIS_SUPER_CAP_SEND_PERIOD_MS`、`APP_CHASSIS_SUPER_CAP_REFEREE_POWER_LIMIT_W` | 0x061 / 0x052 / 1 / 100 / 20 / 70 | `HW`/`CFG` | 超容 YQ2027 协议/周期；70W 为裁判/上游功率上限设置（当前只发使能+反馈接入，未做 QP 功率约束） | 超容/规则配置；功率 RLS 需另加测量日志 |
 | `APP_STEER_REV_HYST_RAD` | 0.0873 | `TUNE` | ±180° 等价解回切迟滞（5°） | 手动；非 RLS |
-| `APP_STEER_ANGLE_KP`、`APP_STEER_ANGLE_KI`、`APP_STEER_ANGLE_KD`、`APP_STEER_ANGLE_D_LPF_RC`、`APP_STEER_SPEED_MAX` | 8 / 0 / 0.20 / 0.02 / 8.0 | `TUNE` | 舵向位置环 PID/限幅；注释参数照抄旧全舵车，实车需重调 | 手动/旧车；非 RLS |
-| `APP_STEER_SPEED_KP`、`APP_STEER_SPEED_KI`、`APP_STEER_SPEED_I_LIMIT`、`APP_STEER_CURRENT_MAX` | 0.5 / 0.20 / 1.0 / 2.0 | `TUNE` | 舵向速度环 PID/输出限幅 | 手动/旧车；非 RLS |
-| `APP_STEER_CURRENT_KP`、`APP_STEER_CURRENT_KI`、`APP_STEER_CURRENT_I_LIMIT`、`APP_STEER_VOLT_MAX` | 3.0 / 100.0 / 16.0 / 18.0 | `TUNE`/`HW` | 舵向电流环（输出实际为 V）/电压限幅；18V 为母线/驱动上限相关 | 手动/硬件；非 RLS |
+| `APP_STEER_ANGLE_KP`、`APP_STEER_ANGLE_KI`、`APP_STEER_ANGLE_KD`、`APP_STEER_ANGLE_D_LPF_RC`、`APP_STEER_SPEED_MAX` | 14 / 0 / 0.40 / 0.02 / 10.0 | `TUNE` | 舵向位置环 PID/限幅；data/5 第一轮 KP 8→12、KD 0.2→0.4；第二轮 KP 12→14、SPEED_MAX 8→10 | 手动；非 RLS |
+| `APP_STEER_SPEED_KP`、`APP_STEER_SPEED_KI`、`APP_STEER_SPEED_I_LIMIT`、`APP_STEER_CURRENT_MAX` | 0.6 / 0.20 / 1.0 / 2.5 | `TUNE` | 舵向速度环 PID/输出限幅；data/5 第一轮 KP 0.5→0.6；第二轮 CURRENT_MAX 2→2.5 | 手动；非 RLS |
+| `APP_STEER_CURRENT_KP`、`APP_STEER_CURRENT_KI`、`APP_STEER_CURRENT_I_LIMIT`、`APP_STEER_VOLT_MAX` | 6.0 / 200.0 / 16.0 / 18.0 | `TUNE`/`HW` | 舵向电流环（输出实际为 V）/电压限幅；data/5 后 KP 3→6、KI 100→200 | 手动/硬件；非 RLS |
 | `APP_STEER_PREDICT_ENABLE`、`APP_STEER_PREDICT_DELAY_S`、`APP_STEER_PREDICT_ACCEL_ENABLE`、`APP_STEER_PREDICT_ACCEL_LPF_TAU_S`、`APP_STEER_PREDICT_ACCEL_GAIN`、`APP_STEER_PREDICT_IN_CONTROL` | 1 / 0.004 / 1 / 0.02 / 1.0 / 1 | `CFG`/`舵向rls`/`ID?` | 舵角预测开关/延迟/加速度模型；注释 DELAY TODO 用新数据拟合；6 项来源已改为 `舵向rls` | DELAY/GAIN 可做系统辨识；J/B/Fc 由 `lib_rls_steer` 在线 RLS |
 | `APP_CHASSIS_GRAVITY` | 9.81 | `CONST` | 物理常数 | 非 RLS |
 | `APP_CHASSIS_FF_ACC_LPF_RC`、`APP_CHASSIS_FF_ACC_MAX`、`APP_CHASSIS_FF_ALPHA_LPF_RC`、`APP_CHASSIS_FF_ALPHA_MAX`、`APP_CHASSIS_SLOPE_LPF_RC`、`APP_CHASSIS_SLOPE_ACC_GATE` | 0.05 / 8.0 / 0.05 / 20.0 / 1.0 / 1.0 | `TUNE` | 指令加速度/角加速度 LPF/限幅；坡度 LPF/门控 | 手动；非 RLS |

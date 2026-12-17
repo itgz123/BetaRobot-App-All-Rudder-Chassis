@@ -63,9 +63,10 @@
 
 | 开关 | 当前值 | 含义 |
 |---|---|---|
-| `APP_CHASSIS_VOFA_FRAME_SELECT` | `RLS` | 当前串口发 RLS 帧；调观测器/控制前必须切换 |
+| `APP_CHASSIS_VOFA_FRAME_SELECT` | `OBSERVER` | 当前切到观测器帧；调舵向用 STEER、调 3 PID 用 CONTROL |
+| `APP_STEER_TEST_ENABLE` | `0` | 舵向调试自动激励；当前调完关闭 |
 | `APP_IMU_VOFA_ENABLE` | `0` | IMU 标定块关闭；做零偏/安装角标定时临时打开 |
-| `APP_CHASSIS_VOFA_CH_NUM` | `67` | 当前控制/观测器/RLS 帧通道数 |
+| `APP_CHASSIS_VOFA_CH_NUM` | `67` | 控制/观测器/RLS/STEER 帧通道数 |
 | `APP_RLS_POWER_UPDATE_ENABLE` | `1` | 功率 RLS 在跑 |
 | `APP_RLS_CHASSIS_UPDATE_ENABLE` | `0` | 整车 RLS 暂停 |
 | `APP_RLS_STEER_UPDATE_ENABLE` | `0` | 舵向 RLS 暂停 |
@@ -83,12 +84,13 @@
 | 观测器/ESKF 调参 | `OBSERVER` | ESKF A/B 对照、置信度、加速度、轮速正解、舵角 |
 | 力控 PID/前馈 | `CONTROL` | W、命令/反馈、yaw 环、N、舵角、最小范数/ QP 输出、前馈、w/yaw PID |
 | 三个 RLS | `RLS` | 参数、更新计数、valid/frozen、功率静态标定、功率预测 |
+| 舵向三级 PID | `STEER` | 4 舵的 target/actual/三级 PID 输出/误差/电流/电压 + 测试激励状态 |
 
 > 注意：`ChassisVofaRlsSend` 会把 `1..VOFA_CHANNELS` 全部清零后再填参数；如果临时把 IMU 标定块放在 68 通道以后，**必须选 CONTROL 或 OBSERVER 帧**，否则 IMU 块会被 RLS 帧清零。
 
 ### 1.3 调参参数分组（和参数表对应）
 
-参数表里有 115 个 `调参` 项；按本文阶段分组如下。表中 `rls` 组是整车 RLS，`舵向rls` 是 6 个预测宏；功率 RLS 的宏目前归在 `调参`（`APP_RLS_POWER_*`），后续如按来源管理可单独改标 `功率rls`。
+参数表里有 120 个 `调参` 项；按本文阶段分组如下。表中 `rls` 组是整车 RLS，`舵向rls` 是 6 个预测宏；功率 RLS 的宏目前归在 `调参`（`APP_RLS_POWER_*`），后续如按来源管理可单独改标 `功率rls`。
 
 | 分组 | 代表宏 | 主要进入 | 本文阶段 |
 |---|---|---|---|
@@ -96,6 +98,7 @@
 | IMU ESKF | `APP_IMU_Q_ATT/Q_BG/R_ACC/P0_*`、`APP_IMU_BIAS_EST_DISABLE`、`APP_IMU_DT_MAX_S`、`APP_IMU_TEMP_LPF_ALPHA`、`APP_IMU_GYRO_GATE` | 独立 IMU 姿态 | 2 |
 | 底盘 ESKF | `APP_CHASSIS_ESKF_Q_*`、`R_*`、`P0_*`、`SLIP_*`、`CONF_*`、`ACC_*`、`APP_CHASSIS_CONTROL_OBS_SOURCE` | 控制反馈 | 2 |
 | 舵向驱动/三级环 | `APP_STEER_LPF_RC`、`CURRENT_LPF_RC`、`SPEED_MA_ENABLE`、`DT_MAX_S`、`STALE_GAP_S`、`VOFA_ENABLE`、`ANGLE_*`、`SPEED_*`、`CURRENT_*`、`VOLT_MAX`、`REV_HYST_RAD` | 舵向执行 | 4 |
+| 舵向调试激励 | `APP_STEER_TEST_ENABLE/SQUARE/AMP_RAD/FREQ_HZ/ZERO_WHEEL_TORQUE` | 舵向测试目标/轮向 0 力矩 | 4.1/4.2 |
 | 舵向预测（`舵向rls`） | `APP_STEER_PREDICT_ENABLE/DELAY_S/ACCEL_*/IN_CONTROL` | 力分配预测舵角 | 4.4 |
 | 力控前馈 | `APP_CHASSIS_FF_ACC_LPF_RC/ACC_MAX`、`FF_ALPHA_*`、`SLOPE_LPF_RC`、`SLOPE_ACC_GATE` | 质量/坡度/惯量前馈 | 5.2 |
 | 力控闭环 | `APP_CHASSIS_VXY_KP/KI/I_LIMIT/KD`、`W_KP/KI/I_LIMIT/KD`、`VXY_DEADBAND`、`VXY_OUT_LPF_RC`、`W_OUT_LPF_RC`、`W_PID_DEADBAND`、`YAW_ANGLE_*`、`GYRO_W`、`FVXY_MAX`、`MZ_MAX`、`YAW_FB_TIMEOUT_US` | W=(Fx,Fy,Mz) | 5.3~5.6 |
@@ -118,14 +121,14 @@
 | 功率 RLS | RLS 帧 | `data/4/analyze_power_rls.py` | 当前脚本默认读同目录 `vofa+.csv` |
 | 三路 RLS 综合分析 | RLS 帧 | `data/4/analyze_rls.py` | 假设三路计数/valid 一致；单路测试需改脚本 |
 | 力控/yaw 诊断 | CONTROL 帧 | 暂无通用脚本 | 可参考 `data/3/analysis_after_force_limit/analyze_yaw.py`（旧 64ch 布局） |
-| 舵向三环 | 当前帧没有三级环通道 | 暂无 | 先用 Live Watch，或临时加 VOFA 通道 |
+| 舵向三级 PID | STEER 帧 | `appdrvlib/tools/analyze_chassis_steer.py` | 4 舵三级环统计 + 图；支持 `--only-test` |
 | 运动学/分配主机自检 | 无需日志 | `lib/lib_chassis/tools/verify_kinematics.py`、`appdrvlib/tools/test_chassis_qp_alloc.sh`、`test_chassis_eskf.sh` | 换车后先跑 |
 
 **脚本缺口（后续新车建议优先补）**
 
-1. 舵向三级环的临时 VOFA 帧（目标是/实际/三级输出/误差/电流/电压）。
-2. 当前 CONTROL 帧的通用分析脚本（vx/vy 矢量误差、修正力方向、w/yaw 环、饱和率、分配结果）。
-3. 单路 RLS（只开功率或只开舵向）的清洗/分析脚本；现有 `analyze_rls.py` 的三路计数一致性条件不适用。
+1. 当前 CONTROL 帧的通用分析脚本（vx/vy 矢量误差、修正力方向、w/yaw 环、饱和率、分配结果）。
+2. 单路 RLS（只开功率或只开舵向）的清洗/分析脚本；现有 `analyze_rls.py` 的三路计数一致性条件不适用。
+3. `analyze_chassis_steer.py` 目前只做统计/时域图；自动阶跃指标（上升时间/超调）可后续补。
 
 ### 1.5 数据保存规范
 
@@ -329,19 +332,47 @@ python3 lib/lib_chassis/tools/verify_kinematics.py \
 
 ## 5. 阶段 4：舵向三级 PID（调参）
 
-### 5.1 当前工具限制
+### 5.1 舵向调试帧与宏开关
 
-当前 67ch CONTROL/OBSERVER 帧**没有**舵向三级环的中间量（角度环输出、速度环输出、电流环输出/误差）。调舵向时：
+当前已经增加舵向专用 VOFA 帧：
 
-- 首选 Live Watch（上面 4.2 列出的变量）；
-- 或者临时加一个 4 舵调试 VOFA 帧（每舵：target/actual/angle_out/speed/speed_out/current/current_out/volt/err 等）；
-- 旧的 `lib/lib_chassis/tools/analyze_vofa_rudder.py`、`analyze_force_alloc.py` 是半舵/旧 27~29ch 布局，**不能直接用于当前全舵 67ch 帧**。
+- `app_parameter.h`：调舵向时把 `APP_CHASSIS_VOFA_FRAME_SELECT` 设为 `APP_CHASSIS_VOFA_FRAME_STEER`（当前已切回 OBSERVER）；
+- 67 通道帧，4 舵各 12 通道，外加公共状态；完整映射见 `app_chassis.c` 的 `ChassisVofaSteerSend` 头注释；
+- 分析脚本：`appdrvlib/tools/analyze_chassis_steer.py`，可输出每舵误差 RMS/最大值、输出最大值和图。
 
-### 5.2 隔离舵向
+舵向激励由宏控制：
 
-- **抬轮**，轮胎不接地，避免地面负载污染舵向模型。
-- 当前没有“只转舵不驱动轮”的模式。可临时把 `APP_CHASSIS_FVXY_MAX`、`APP_CHASSIS_MZ_MAX` 置 0（力控输出 0，但逆解仍按指令给舵角目标），或断开轮向动力；调完恢复。
-- 给低幅 `vx/vy` 方向切换或 `w` 命令，使舵角目标产生阶跃/正弦；避免 `±180°` 连续翻转（翻转本身会引入大加速度和迟滞）。
+```c
+#define APP_STEER_TEST_ENABLE 0u          // 调试时置 1；当前调完关闭
+#define APP_STEER_TEST_SQUARE 1u          // 0 = 正弦，1 = 方波（阶跃响应用）
+#define APP_STEER_TEST_AMP_RAD DEG_TO_RAD(60.0f) // 舵轮侧幅值；当前 data/5 用 60°
+#define APP_STEER_TEST_FREQ_HZ 0.25f      // 频率
+#define APP_STEER_TEST_ZERO_WHEEL_TORQUE 1u // 测试期间轮向 0 力矩
+```
+
+- `ENABLE=1` 且底盘使能（comm 在线 + θ 有效 + 非 STOP）后，4 个舵的目标被统一测试目标覆盖；失能/关闭时恢复逆解目标。
+- `SQUARE=1` 做 ±A 方波，适合看阶跃超调/振荡；`SQUARE=0` 做正弦，适合看相位/带宽。
+- 测试目标限制在 ±90°，不会主动进入 ±180° 反向分支；`CH56` 是反向掩码，出现翻转要检查。
+- `ZERO_WHEEL_TORQUE=1` 时测试期间力控轮向输出强制 0，避免轮子同时驱动；调完把 `ENABLE` 置 0。
+- 如果 `ENABLE=0`，仍可用 STEER 帧观察正常逆解/手动 `vx/vy` 激励下的舵向响应。
+
+> 旧的 `lib/lib_chassis/tools/analyze_vofa_rudder.py`、`analyze_force_alloc.py` 是半舵/旧 27~29ch 布局，**不能直接用于当前全舵 67ch 帧**。
+
+### 5.2 测试流程
+
+1. 抬轮，确认 4 个舵能自由转动，周围无障碍物。
+2. 设 `APP_CHASSIS_VOFA_FRAME_SELECT=STEER`、`APP_STEER_TEST_ENABLE=1`；按需选择 `SQUARE`、幅值、频率；只调舵向时建议 `ZERO_WHEEL_TORQUE=1`，地面带载测试按需要设为 0。
+3. 底盘使能后录制 10~30 s；用 VOFA+ 直接看曲线，或运行：
+
+```bash
+python3 betarobot_all_rudder_chassis/app/all_rudder_chassis/appdrvlib/tools/analyze_chassis_steer.py \
+  data/<批次>/steer.csv --out data/<批次>/steer_analysis --only-test
+```
+
+4. 先看 4 个舵的 `target_rad/actual_joint` 跟踪，再看 `angle_err → angle_out → speed → speed_out → current → current_out/volt_cmd` 哪一级先饱和/振荡。
+5. **不要**在测试期间同时调力控；`ZERO_WHEEL_TORQUE=1` 时轮向已经不输出，正好隔离。
+6. 如果不用自动激励，也可以保持 `ENABLE=0`，用很小的 `vx/vy` 方向切换产生舵角目标阶跃；但无法保证 4 舵同目标、也无法控制阶跃幅值，PID 对比不如自动激励干净。
+7. 调完：`APP_STEER_TEST_ENABLE=0`，恢复 `APP_CHASSIS_VOFA_FRAME_SELECT` 到需要的帧。
 
 ### 5.3 调参顺序：电流 → 速度 → 角度
 
@@ -360,6 +391,8 @@ python3 lib/lib_chassis/tools/verify_kinematics.py \
 - 先加 P，不加 I；有稳态误差再加 I，但积分限幅要低于实际限幅。出现持续振荡先降 P/加滤波/查反馈延迟，不要继续加 I。
 - 速度环 `APP_STEER_SPEED_MAX` 是角环输出限幅；`APP_STEER_CURRENT_MAX` 是速度环输出限幅；`APP_STEER_VOLT_MAX` 是电流环输出限幅。三层限幅要逐级匹配，避免内环先饱和。
 - 4 个舵共用一套参数；如果某个舵明显慢/响，先查机械/电流/零位，而不是给四路不同 PID（当前代码也是共用）。
+
+> **当前 data/5 地面 60° 方波测试后的结果**：第一轮位置环 KP 12、KD 0.4；速度环 KP 0.6；电流环 KP 6 / KI 200；第二轮将位置环 KP 提到 14、速度限幅 8→10、电流限幅 2→2.5。第二轮地面/离地验证见 [data/5/steering_pid_analysis_round3.md](../../../../data/5/steering_pid_analysis_round3.md)：离地尾段无持续振荡，但电压/速度已接近 18 V / 10 rad/s 限幅。测试数据与模型见 [data/5/steering_pid_analysis.md](../../../../data/5/steering_pid_analysis.md) 与 [data/5/steering_pid_analysis_round2.md](../../../../data/5/steering_pid_analysis_round2.md)。
 
 ### 5.4 舵向预测参数（`舵向rls` 组）
 
@@ -631,9 +664,8 @@ python3 analyze_rls.py
 
 ### 11.5 力控/yaw/舵向
 
-- 当前没有可直接服用的通用脚本。
-- CONTROL 帧的 yaw/w/分配分析可复制 `data/3/analysis_after_force_limit/analyze_yaw.py` 到新批次目录，按当前 67ch 帧核对通道；脚本中的 PID 身份检查（yaw P=2、w P=20）要随增益修改。
-- 舵向三级环：当前帧无三级环通道，用 Live Watch 或临时调试帧；旧的半舵脚本不适用。
+- 力控/yaw：当前没有可直接服用的通用脚本；CONTROL 帧的 yaw/w/分配分析可复制 `data/3/analysis_after_force_limit/analyze_yaw.py` 到新批次目录，按当前 67ch 帧核对通道；脚本中的 PID 身份检查（yaw P=2、w P=20）要随增益修改。
+- 舵向三级 PID：用 STEER 帧 + `appdrvlib/tools/analyze_chassis_steer.py`；自动激励宏见 5.1。旧的半舵脚本不适用。
 
 ---
 
@@ -665,6 +697,7 @@ python3 analyze_rls.py
 - [ ] `verify_kinematics.py`、`test_chassis_qp_alloc.sh`、`test_chassis_eskf.sh` 通过
 - [ ] 架空核对舵零位/方向/theta/vx vy w 符号
 - [ ] 抬轮调舵向：电流 → 速度 → 角度；4 舵一致
+- [ ] 使用 STEER 帧 + `APP_STEER_TEST_ENABLE`，检查 4 舵目标/实际/三级输出/误差
 - [ ] 舵角预测 `APP_STEER_PREDICT_DELAY_S` 用阶跃数据复核
 
 ### E. 力控
@@ -692,7 +725,7 @@ python3 analyze_rls.py
 
 ## 13. 已知坑和注意事项
 
-1. **帧选错**：当前默认 `RLS`，看不到控制/观测器；每次测试前确认 `APP_CHASSIS_VOFA_FRAME_SELECT`。
+1. **帧选错**：当前默认 `OBSERVER`（下一步 IMU/观测器），看不到控制/RLS/舵向调试；每次测试前确认 `APP_CHASSIS_VOFA_FRAME_SELECT`。
 2. **IMU 标定块与 67ch 帧重叠**：启用时把 `APP_IMU_VOFA_BASE_CH` 移到 68，`VOFA_CHANNELS` 加到 86，并选 CONTROL/OBSERVER；不要用 RLS 帧（会清零 68~86）。
 3. **杆臂脚本是旧 25ch 布局**：当前代码保留的 `ChassisVofaImuMountCalibSend` 是 25ch；不要直接对 67ch 帧用旧通道索引。
 4. **RLS `valid` 不是质量认证**：当前没有激励/条件数门控；历史数据出现过质量不一致、B 贴上限、四路舵向 B 相差 22 倍。
@@ -701,7 +734,7 @@ python3 analyze_rls.py
 7. **功率 RLS 的 Kt/k1/k2 可能共线**：当前代码三参数同时拟合；没有“固定 Kt”开关。先看残差和限幅，不要用大激励硬压。
 8. **QP 不送电机**：`APP_CHASSIS_QP_MU`、CG 高度、`QP_LOAD_TRANSFER` 现在只影响 QP 诊断；不要用它们解释当前最小范数控制的变化。
 9. **最小范数没有 QP 摩擦圆/驱动上限**：`APP_CHASSIS_FVXY_MAX`/`MZ_MAX` 是当前控制实际约束；QP 的 `QP_WHEEL_FORCE_MAX_N` 只在 QP 中使用。
-10. **控制帧没有舵向三级环和 vx/vy 模长 PID 通道**：不要误以为没有通道就是没在控制；用 Live Watch 或临时帧。当前 CONTROL 帧的 yaw/w PID 通道只覆盖 w 和 yaw 外环。
+10. **舵向三级环在 STEER 帧，vx/vy 模长 PID 没有 VOFA 通道**：舵向调参用 STEER 帧；vx/vy 模长 PID 仍用 Live Watch（`s_chassis_force_ctrl.data`）或 CONTROL 帧的输入/前馈推算。当前 CONTROL 帧的 yaw/w PID 通道只覆盖 w 和 yaw 外环。
 11. **当前 `vx/vy` 是模长单 PID**：不要按旧经验分别调 x/y；方向一致性/多方向幅值对称性比单轴阶跃更重要。
 12. **改变 RLS 初值会同时改变归一化尺度**：功率 RLS 的 `APP_RLS_POWER_*_INIT` 与 `*_SCALE` 当前是别名；改一个必须同步检查另一个和 `PARAM_MIN/MAX`。
 13. **上电静态标定**：功率 RLS 的 `k3` 标定要求上电/静止满足 `STATIC_CAL_*` 条件；车一动就重新计数，标定未完成时功率 RLS 不更新。
@@ -714,7 +747,7 @@ python3 analyze_rls.py
 
 1. **IMU 零偏/温漂 + 安装角**：按 3.1/3.2 的临时配置，静止 5~60 min。
 2. **观测器动态**：OBSERVER 帧，直线/转向/原地旋转/加减速；先解决 7% 尺度问题。
-3. **舵向三级环**：抬起车，小角度阶跃/方向扫描；先解决工具可见性（Live Watch 或临时帧）。
+3. **舵向三级环**：抬起车，`STEER` 帧 + `APP_STEER_TEST_ENABLE=1`，小角度方波/正弦；建议轮向 0 力矩（地面带载测试可设 0）。
 4. **力控**：CONTROL 帧，FREE 模式 vx/vy 多方向阶跃、w 阶跃、yaw theta 阶跃；逐步降低限幅做回归。
 5. **功率 RLS**：RLS 帧，静止 + 直线/转向/旋转多工况；先固定 `k3`，再看 `Kt/k1/k2`。
 6. **舵向 RLS**：抬轮、平滑激励；四路一致性通过后再考虑接入预测。

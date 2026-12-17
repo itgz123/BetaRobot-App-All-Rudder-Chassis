@@ -1,14 +1,14 @@
 # 参数来源填写表（robot_def.h + app_parameter.h + app_rls_parameter.h）
 
-> 范围：三个头文件中的全部参数（不含 include guard），按源文件序号排列，共 243 项。
+> 范围：三个头文件中的全部参数（不含 include guard），按源文件序号排列，共 249 项。
 
-> 主表保留 27 项；单独标题：`调参` 115、`优化算法设置` 3、`SW` 14、`标定零点` 14、`测量` 4、`常量计算量` 14、`不重要` 52。
+> 主表保留 27 项；单独标题：`调参` 120、`优化算法设置` 3、`SW` 14、`标定零点` 14、`测量` 4、`常量计算量` 14、`不重要` 53。
 
-> 序号沿用原表，各分区内按原序号排序；主表序号不连续是因为其他来源已移到对应标题。新增的 RLS 帧宏编号 221，RLS 专用参数头编号 222~249。
+> 序号沿用原表，各分区内按原序号排序；主表序号不连续是因为其他来源已移到对应标题。新增的 RLS 帧宏编号 221，RLS 专用参数头编号 222~249；舵向调试帧/激励宏编号 250~255。
 
 > 已把 6 个 `APP_STEER_PREDICT_*` 的来源改为 `舵向rls`（其中 3 项原先在 `优化算法设置`）；当前 `舵向rls` 未单开标题，仍在主表。
 
-> 新增 `APP_CHASSIS_VOFA_FRAME_RLS=2`，`APP_CHASSIS_VOFA_FRAME_SELECT` 暂设为 `RLS`；RLS 帧只发拟合参数/静态标定/功率预测，不发整车/舵向预测。
+> 新增 `APP_CHASSIS_VOFA_FRAME_RLS=2`、`APP_CHASSIS_VOFA_FRAME_STEER=3`；当前 `APP_CHASSIS_VOFA_FRAME_SELECT` 设为 `OBSERVER`（下一阶段 IMU/观测器），RLS 帧只发拟合参数/静态标定/功率预测。
 
 > 维护约定：以后每新增、删除或改名一个宏，必须同步更新本表（以及 `parameter_source_table.csv`）；新增宏默认进主表，来源及分区以“来源种类”表的“已单独开标题”标记为准。
 >
@@ -21,8 +21,8 @@
 
 | 来源 | 数量 | 已单独开标题 | 所在位置 |
 |---|---:|---:|---|
-| `调参` | 115 | 是 | ## 调参 |
-| `不重要` | 52 | 是 | ## 不重要 |
+| `调参` | 120 | 是 | ## 调参 |
+| `不重要` | 53 | 是 | ## 不重要 |
 | `SW` | 14 | 是 | ## SW |
 | `标定零点` | 14 | 是 | ## 标定零点 |
 | `常量计算量` | 13 | 是 | ## 常量计算量 |
@@ -122,17 +122,17 @@
 | 149 | app_parameter.h | `APP_CHASSIS_W_PID_DEADBAND` | `0.0f` |  | 调参 |
 | 150 | app_parameter.h | `APP_CHASSIS_YAW_ANGLE_PID_DEADBAND` | `0.0f` |  | 调参 |
 | 163 | app_parameter.h | `APP_STEER_REV_HYST_RAD` | `0.0873f` | ±180° 等价解回切迟滞 (5°) | 调参 |
-| 164 | app_parameter.h | `APP_STEER_ANGLE_KP` | `8.0f` |  | 调参 |
+| 164 | app_parameter.h | `APP_STEER_ANGLE_KP` | `14.0f` | data/5 第一轮 8→12、第二轮 12→14 | 调参 |
 | 165 | app_parameter.h | `APP_STEER_ANGLE_KI` | `0.0f` |  | 调参 |
-| 166 | app_parameter.h | `APP_STEER_ANGLE_KD` | `0.20f` |  | 调参 |
+| 166 | app_parameter.h | `APP_STEER_ANGLE_KD` | `0.40f` | data/5 地面阶跃后 0.2→0.4 | 调参 |
 | 167 | app_parameter.h | `APP_STEER_ANGLE_D_LPF_RC` | `0.02f` |  | 调参 |
-| 168 | app_parameter.h | `APP_STEER_SPEED_MAX` | `8.0f` | 角环输出限幅 (rad/s) | 调参 |
-| 169 | app_parameter.h | `APP_STEER_SPEED_KP` | `0.5f` |  | 调参 |
+| 168 | app_parameter.h | `APP_STEER_SPEED_MAX` | `10.0f` | 角环输出限幅 (rad/s)；data/5 第二轮 8→10 | 调参 |
+| 169 | app_parameter.h | `APP_STEER_SPEED_KP` | `0.6f` | data/5 地面阶跃后 0.5→0.6 | 调参 |
 | 170 | app_parameter.h | `APP_STEER_SPEED_KI` | `0.20f` |  | 调参 |
 | 171 | app_parameter.h | `APP_STEER_SPEED_I_LIMIT` | `1.0f` |  | 调参 |
-| 172 | app_parameter.h | `APP_STEER_CURRENT_MAX` | `2.0f` | 速环输出限幅 (A) | 调参 |
-| 173 | app_parameter.h | `APP_STEER_CURRENT_KP` | `3.0f` | V/A | 调参 |
-| 174 | app_parameter.h | `APP_STEER_CURRENT_KI` | `100.0f` | V/(A·s) | 调参 |
+| 172 | app_parameter.h | `APP_STEER_CURRENT_MAX` | `2.5f` | 速环输出限幅 (A)；data/5 第二轮 2→2.5 | 调参 |
+| 173 | app_parameter.h | `APP_STEER_CURRENT_KP` | `6.0f` | V/A；data/5 后 3→6 | 调参 |
+| 174 | app_parameter.h | `APP_STEER_CURRENT_KI` | `200.0f` | V/(A·s)；data/5 后 100→200 | 调参 |
 | 175 | app_parameter.h | `APP_STEER_CURRENT_I_LIMIT` | `16.0f` | V | 调参 |
 | 176 | app_parameter.h | `APP_STEER_VOLT_MAX` | `18.0f` | 电流环输出电压限幅 (V) | 调参 |
 | 184 | app_parameter.h | `APP_CHASSIS_FF_ACC_LPF_RC` | `0.05f` | s | 调参 |
@@ -187,6 +187,11 @@
 | 247 | app_rls_parameter.h | `APP_RLS_POWER_K3_INIT_W` | `4.237813f` | 静态 k3 初值 | 调参 |
 | 248 | app_rls_parameter.h | `APP_RLS_POWER_PARAM_MIN` | `0.8f` | 功率 RLS 归一化下限 | 调参 |
 | 249 | app_rls_parameter.h | `APP_RLS_POWER_PARAM_MAX` | `1.2f` | 功率 RLS 归一化上限 | 调参 |
+| 251 | app_parameter.h | `APP_STEER_TEST_ENABLE` | `0u` | 1 = 使能后自动给舵向激励；当前调完关闭 | 调参 |
+| 252 | app_parameter.h | `APP_STEER_TEST_SQUARE` | `1u` | 0 = 正弦，1 = 方波阶跃 | 调参 |
+| 253 | app_parameter.h | `APP_STEER_TEST_AMP_RAD` | `DEG_TO_RAD(60.0f)` | 舵向测试目标幅值 (rad，舵轮侧) | 调参 |
+| 254 | app_parameter.h | `APP_STEER_TEST_FREQ_HZ` | `0.25f` | 舵向激励频率 (Hz) | 调参 |
+| 255 | app_parameter.h | `APP_STEER_TEST_ZERO_WHEEL_TORQUE` | `1u` | 测试期间轮向 0 力矩；推荐/当前为 1 | 调参 |
 
 ## 优化算法设置
 
@@ -296,7 +301,7 @@
 | 124 | app_parameter.h | `APP_CHASSIS_VOFA_SEND_DIV` | `2u` |  | 不重要 |
 | 125 | app_parameter.h | `APP_CHASSIS_VOFA_FRAME_OBSERVER` | `0` |  | 不重要 |
 | 126 | app_parameter.h | `APP_CHASSIS_VOFA_FRAME_CONTROL` | `1` |  | 不重要 |
-| 127 | app_parameter.h | `APP_CHASSIS_VOFA_FRAME_SELECT` | `APP_CHASSIS_VOFA_FRAME_RLS` |  | 不重要 |
+| 127 | app_parameter.h | `APP_CHASSIS_VOFA_FRAME_SELECT` | `APP_CHASSIS_VOFA_FRAME_OBSERVER` | 当前观测器帧；调 3 PID 切 CONTROL | 不重要 |
 | 128 | app_parameter.h | `APP_IMU_VOFA_BASE_CH` | `26u` |  | 不重要 |
 | 129 | app_parameter.h | `APP_IMU_VOFA_ENABLE` | `0u` |  | 不重要 |
 | 130 | app_parameter.h | `APP_CHASSIS_YAW_DM_CAN_ID` | `0x001u` |  | 不重要 |
@@ -322,3 +327,4 @@
 | 162 | app_parameter.h | `APP_CHASSIS_SUPER_CAP_REFEREE_POWER_LIMIT_W` | `70u` |  | 不重要 |
 | 212 | app_parameter.h | `APP_CHASSIS_YAW_FB_TIMEOUT_US` | `100000u` | yaw DM4310 反馈新鲜度窗口 | 不重要 |
 | 221 | app_parameter.h | `APP_CHASSIS_VOFA_FRAME_RLS` | `2` | RLS 专用帧 | 不重要 |
+| 250 | app_parameter.h | `APP_CHASSIS_VOFA_FRAME_STEER` | `3` | 舵向三级 PID 调试帧 | 不重要 |

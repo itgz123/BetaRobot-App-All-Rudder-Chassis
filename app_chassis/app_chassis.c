@@ -305,6 +305,11 @@ static float g_steer_current_err[APP_STEER_NUM];
 static uint8_t g_steer_enable[APP_STEER_NUM];
 static float g_steer_dt_s;
 
+/* 舵向 PID 调试激励（APP_STEER_TEST_*）：使能后覆盖 4 个舵角目标；失能/reset 清零。 */
+static float s_steer_test_time_s;
+static float s_steer_test_target_rad;
+static uint8_t s_steer_test_active;
+
 /* 变速预测的角加速度估计：原始速度 → 一阶 LPF → 差分。
  * 首拍用原始速度初始化，避免上电第一拍差分打出假尖峰。 */
 static float s_steer_speed_lpf[APP_STEER_NUM];
@@ -683,6 +688,39 @@ static void ChassisSteerPredictionUpdate(void)
 #endif
 }
 
+/* 舵向 PID 调试激励：APP_STEER_TEST_ENABLE=1 且底盘使能时，用统一测试目标覆盖
+ * 运动学逆解得到的 4 个舵角；失能/关闭测试时清掉状态，恢复正常逆解目标。
+ * 波形/幅值/频率由 APP_STEER_TEST_* 宏给定；目标限制在 ±90°，不进入 ±180° 分支。 */
+static void ChassisSteerTestUpdate(float dt_s)
+{
+    if ((APP_STEER_TEST_ENABLE == 0u) || (g_chassis_enabled == 0u))
+    {
+        s_steer_test_active = 0u;
+        s_steer_test_time_s = 0.0f;
+        s_steer_test_target_rad = 0.0f;
+        return;
+    }
+
+    s_steer_test_active = 1u;
+    s_steer_test_time_s += (dt_s > 0.0f) ? dt_s : 0.0f;
+
+    const float freq = (APP_STEER_TEST_FREQ_HZ > 0.0f) ? APP_STEER_TEST_FREQ_HZ : 0.25f;
+    const float phase = M_2PI * freq * s_steer_test_time_s;
+    float target;
+#if (APP_STEER_TEST_SQUARE != 0u)
+    target = (Lib_Math_Sin(phase) >= 0.0f) ? APP_STEER_TEST_AMP_RAD : -APP_STEER_TEST_AMP_RAD;
+#else
+    target = APP_STEER_TEST_AMP_RAD * Lib_Math_Sin(phase);
+#endif
+    target = Lib_Math_Clamp(target, -M_PI_2, M_PI_2);
+    s_steer_test_target_rad = target;
+
+    for (uint8_t i = 0u; i < (uint8_t)APP_STEER_NUM; i++)
+    {
+        g_steer_target_rad[i] = target;
+    }
+}
+
 /*============================================
  *        正解 / 速度误差模长 PID / 广义力分配
  *============================================*/
@@ -927,6 +965,16 @@ static void ChassisForceControl(float dt_s, const AppDrvLibChassisForceCtrlInput
         ChassisWheelOutput(0u);
         return;
     }
+
+#if (APP_STEER_TEST_ZERO_WHEEL_TORQUE != 0u)
+    /* 舵向 PID 调试：只转舵，不让力控同时驱动轮子（抬轮或落地都更安全）。 */
+    if (s_steer_test_active != 0u)
+    {
+        AppDrvLibChassisAllocatorClear(&s_chassis_allocator);
+        ChassisWheelOutput(0u);
+        return;
+    }
+#endif
 
     LibChassisState_s st = s_chassis_state;
     for (uint8_t i = 0u; i < (uint8_t)APP_STEER_NUM; i++)
@@ -1240,12 +1288,93 @@ static void __attribute__((unused)) ChassisVofaControlSend(void)
     VofaSend();
 }
 
+/* 舵向三级 PID 调试 VOFA 帧（67ch，250Hz；APP_CHASSIS_VOFA_FRAME_SELECT=STEER）
+ * 4 个舵顺序 LF/LB/RB/RF，每舵 12 通道（基址 base = 1 + i*12）：
+ *   base+0  target_motor (rad，含 ±180° 反向解，位置环实际给定)
+ *   base+1  target_rad   (rad，舵轮侧逆解/测试目标)
+ *   base+2  actual_joint (rad，舵轮侧实测，已扣零点/方向)
+ *   base+3  angle_err    (rad，位置环误差)
+ *   base+4  angle_out    (rad/s，位置环输出=速度给定，已限幅)
+ *   base+5  speed        (rad/s，控制用速度)
+ *   base+6  speed_err    (rad/s，速度环误差)
+ *   base+7  speed_out    (A，速度环输出=电流给定，已限幅)
+ *   base+8  current      (A，实测电流)
+ *   base+9  current_err  (A，电流环误差)
+ *   base+10 current_out  (V，电流环输出=电压给定)
+ *   base+11 volt_cmd     (V，本拍实际下发)
+ * 公共通道：
+ *   CH49 comm_online   CH50 theta   CH51 theta_valid   CH52 force_block
+ *   CH53 force_run     CH54 chassis_enabled   CH55 mode
+ *   CH56 reverse_mask  CH57 steer_enable_mask
+ *   CH58~60 gimbal vx / vy / w
+ *   CH61 steer_test_active  CH62 test_target_rad  CH63 test_time_s
+ *   CH64 steer_dt_s
+ *   CH65~67 CPU 占用（同其他帧） */
+static void __attribute__((unused)) ChassisVofaSteerSend(void)
+{
+    const AppDrvLibChassisForceCtrlData_s *force = AppDrvLibChassisForceCtrlGetData(&s_chassis_force_ctrl);
+    const float force_block = (force != NULL) ? (float)force->force_block : 0.0f;
+    const float force_run = (force != NULL) ? (float)force->force_run : 0.0f;
+
+    for (uint8_t i = 0u; i < (uint8_t)APP_STEER_NUM; i++)
+    {
+        const uint8_t b = (uint8_t)(1u + i * 12u);
+        VofaSetChannel((uint8_t)(b + 0u), g_steer_target_motor[i]);
+        VofaSetChannel((uint8_t)(b + 1u), g_steer_target_rad[i]);
+        VofaSetChannel((uint8_t)(b + 2u), g_steer_joint_rad[i]);
+        VofaSetChannel((uint8_t)(b + 3u), g_steer_angle_err[i]);
+        VofaSetChannel((uint8_t)(b + 4u), g_steer_angle_out[i]);
+        VofaSetChannel((uint8_t)(b + 5u), g_steer_speed[i]);
+        VofaSetChannel((uint8_t)(b + 6u), g_steer_speed_err[i]);
+        VofaSetChannel((uint8_t)(b + 7u), g_steer_speed_out[i]);
+        VofaSetChannel((uint8_t)(b + 8u), g_steer_current[i]);
+        VofaSetChannel((uint8_t)(b + 9u), g_steer_current_err[i]);
+        VofaSetChannel((uint8_t)(b + 10u), g_steer_current_out[i]);
+        VofaSetChannel((uint8_t)(b + 11u), g_steer_volt_cmd[i]);
+    }
+
+    uint32_t reverse_mask = 0u;
+    uint32_t enable_mask = 0u;
+    for (uint8_t i = 0u; i < (uint8_t)APP_STEER_NUM; i++)
+    {
+        if (g_steer_reverse[i] != 0)
+        {
+            reverse_mask |= (1u << i);
+        }
+        if (g_steer_enable[i] != 0u)
+        {
+            enable_mask |= (1u << i);
+        }
+    }
+
+    VofaSetChannel(49, (float)g_chassis_comm_online);
+    VofaSetChannel(50, g_chassis_theta);
+    VofaSetChannel(51, (float)g_chassis_theta_valid);
+    VofaSetChannel(52, force_block);
+    VofaSetChannel(53, force_run);
+    VofaSetChannel(54, (float)g_chassis_enabled);
+    VofaSetChannel(55, (float)CHASSIS_COMM_GET_MODE(g_gimbal2chassis_data));
+    VofaSetChannel(56, (float)reverse_mask);
+    VofaSetChannel(57, (float)enable_mask);
+    VofaSetChannel(58, g_gimbal2chassis_data.vx);
+    VofaSetChannel(59, g_gimbal2chassis_data.vy);
+    VofaSetChannel(60, g_gimbal2chassis_data.w);
+    VofaSetChannel(61, (float)s_steer_test_active);
+    VofaSetChannel(62, s_steer_test_target_rad);
+    VofaSetChannel(63, s_steer_test_time_s);
+    VofaSetChannel(64, g_steer_dt_s);
+
+    ChassisVofaSetCpuChannels();
+    VofaSend();
+}
+
 /* 250Hz 分频计数（500Hz 任务每 2 拍发一次） */
 static uint8_t s_vofa_send_div_cnt;
 
 /* ---- 保留：IMU 安装位置（杆臂）标定 VOFA（JustFloat，25ch；当前不调用）----
- * 当前 AppChassisRun 按 APP_CHASSIS_VOFA_FRAME_SELECT 调 ChassisVofaEstimateSend
- * 或 ChassisVofaControlSend；yaw 诊断帧保留在 ChassisVofaYawDiagSend（static，未调用）。
+ * 当前 AppChassisRun 按 APP_CHASSIS_VOFA_FRAME_SELECT 调 ChassisVofaEstimateSend /
+ * ChassisVofaControlSend / ChassisVofaSteerSend / ChassisVofaRlsSend；yaw 诊断帧
+ * 保留在 ChassisVofaYawDiagSend（static，未调用）。
  * 切回本帧时需把 APP_CHASSIS_VOFA_CH_NUM 改 25（或把第 26~67 通道清零）。
  *   CH1~3   IMU 机体系 acc x/y/z = R_mount·acc_sensor，**未做杆臂补偿** (m/s²)
  *   CH4~6   IMU 机体系 gyro x/y/z (rad/s)
@@ -1749,6 +1878,9 @@ void AppChassisInit(void)
         s_steer_pred_primed[i] = 0u;
     }
     g_chassis_enabled = 0u;
+    s_steer_test_active = 0u;
+    s_steer_test_time_s = 0.0f;
+    s_steer_test_target_rad = 0.0f;
     for (uint8_t i = 0u; i < (uint8_t)APP_WHEEL_NUM; i++)
     {
         g_chassis_wheel_torque[i] = 0.0f;
@@ -1860,6 +1992,9 @@ void AppChassisRun(float dt, uint64_t time_stamp)
     g_chassis_enabled =
         (uint8_t)((g_chassis_comm_online != 0u) && (g_chassis_theta_valid != 0u) && (CHASSIS_COMM_GET_MODE(g_gimbal2chassis_data) != CHASSIS_MODE_STOP));
 
+    // 4.5 舵向 PID 调试激励（宏开关；使能后才覆盖逆解目标）
+    ChassisSteerTestUpdate(dt_s);
+
     // 5. 舵向 3 级 PID（最短路径 ±180°），内部每拍发一次 steer 广播组
     ChassisSteerControl(dt_s);
     // 5.5 舵向角度预测（CV 供力分配使用，CA 只观测）
@@ -1894,6 +2029,8 @@ void AppChassisRun(float dt, uint64_t time_stamp)
         ChassisVofaControlSend();
 #elif (APP_CHASSIS_VOFA_FRAME_SELECT == APP_CHASSIS_VOFA_FRAME_OBSERVER)
         ChassisVofaEstimateSend();
+#elif (APP_CHASSIS_VOFA_FRAME_SELECT == APP_CHASSIS_VOFA_FRAME_STEER)
+        ChassisVofaSteerSend();
 #else
         ChassisVofaRlsSend();
 #endif
