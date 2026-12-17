@@ -1,23 +1,25 @@
-# 参数来源填写表（robot_def.h + app_parameter.h）
+# 参数来源填写表（robot_def.h + app_parameter.h + app_rls_parameter.h）
 
-> 范围：两个头文件中的全部参数（不含 `__ROBOT_DEF_H` / `__APP_PARAMETER_H` include guard），按源文件顺序排列，共 220 项。
+> 范围：三个头文件中的全部参数（不含 include guard），按源文件序号排列，共 248 项。
 
-> 主表保留 27 项；单独标题：`调参` 92、`优化算法设置` 3、`SW` 14、`标定零点` 14、`测量` 4、`常量计算量` 14、`不重要` 52。
+> 主表保留 27 项；单独标题：`调参` 120、`优化算法设置` 3、`SW` 14、`标定零点` 14、`测量` 4、`常量计算量` 14、`不重要` 52。
 
-> 序号沿用原表，各分区内按原序号排序；主表序号不连续是因为其他来源已移到对应标题。新增的 RLS 帧宏编号 221。
+> 序号沿用原表，各分区内按原序号排序；主表序号不连续是因为其他来源已移到对应标题。新增的 RLS 帧宏编号 221，RLS 专用参数头编号 222~249。
 
 > 已把 6 个 `APP_STEER_PREDICT_*` 的来源改为 `舵向rls`（其中 3 项原先在 `优化算法设置`）；当前 `舵向rls` 未单开标题，仍在主表。
 
-> 新增 `APP_CHASSIS_VOFA_FRAME_RLS=2`，`APP_CHASSIS_VOFA_FRAME_SELECT` 暂设为 `RLS`；RLS 帧只发拟合参数/计数/标志，不发预测。
+> 新增 `APP_CHASSIS_VOFA_FRAME_RLS=2`，`APP_CHASSIS_VOFA_FRAME_SELECT` 暂设为 `RLS`；RLS 帧只发拟合参数/静态标定/功率预测，不发整车/舵向预测。
 
 > 维护约定：以后每新增、删除或改名一个宏，必须同步更新本表（以及 `parameter_source_table.csv`）；新增宏默认进主表，来源及分区以“来源种类”表的“已单独开标题”标记为准。
+
+> `app_rls_parameter.h` 专门放 RLS 调度、更新/预测开关、静态标定阈值、归一化尺度和功率启动/限幅基准；避免继续膨胀 robot_def.h / app_parameter.h。
 
 
 ## 来源种类（按当前表格统计）
 
 | 来源 | 数量 | 已单独开标题 | 所在位置 |
 |---|---:|---:|---|
-| `调参` | 92 | 是 | ## 调参 |
+| `调参` | 120 | 是 | ## 调参 |
 | `不重要` | 52 | 是 | ## 不重要 |
 | `SW` | 14 | 是 | ## SW |
 | `标定零点` | 14 | 是 | ## 标定零点 |
@@ -160,6 +162,34 @@
 | 209 | app_parameter.h | `APP_CHASSIS_FX_MAX` | `502.0f` | N | 调参 |
 | 210 | app_parameter.h | `APP_CHASSIS_FY_MAX` | `502.0f` | N | 调参 |
 | 211 | app_parameter.h | `APP_CHASSIS_MZ_MAX` | `109.0f` | N·m | 调参 |
+| 222 | app_rls_parameter.h | `APP_RLS_UPDATE_PERIOD_S` | `0.02f` | 20 ms 更新周期 | 调参 |
+| 223 | app_rls_parameter.h | `APP_RLS_POWER_UPDATE_ENABLE` | `1u` | 功率 RLS 更新使能 | 调参 |
+| 224 | app_rls_parameter.h | `APP_RLS_CHASSIS_UPDATE_ENABLE` | `0u` | 整车 RLS 暂搁置 | 调参 |
+| 225 | app_rls_parameter.h | `APP_RLS_STEER_UPDATE_ENABLE` | `0u` | 舵向 RLS 暂搁置 | 调参 |
+| 226 | app_rls_parameter.h | `APP_RLS_POWER_PREDICT_ENABLE` | `1u` | 功率预测输出使能 | 调参 |
+| 227 | app_rls_parameter.h | `APP_RLS_POWER_STATIC_CAL_ENABLE` | `1u` | 静态功率自动标定使能 | 调参 |
+| 228 | app_rls_parameter.h | `APP_RLS_POWER_STATIC_CAL_CURRENT_MAX_A` | `0.3f` | 静态标定电流上限 | 调参 |
+| 229 | app_rls_parameter.h | `APP_RLS_POWER_STATIC_CAL_SPEED_MAX_RADPS` | `0.5f` | 静态标定速度上限 | 调参 |
+| 230 | app_rls_parameter.h | `APP_RLS_POWER_STATIC_CAL_SAMPLES` | `50u` | 连续 1 s 标定样本数 | 调参 |
+| 231 | app_rls_parameter.h | `APP_RLS_POWER_STATIC_K3_MIN_W` | `0.0f` | 静态功率下限 | 调参 |
+| 232 | app_rls_parameter.h | `APP_RLS_POWER_KT_SCALE_NM_PER_A` | `0.018212f` | 功率 Kt 归一化尺度 | 调参 |
+| 233 | app_rls_parameter.h | `APP_RLS_POWER_K1_SCALE_W_PER_RADPS` | `0.009214f` | 功率 k1 归一化尺度 | 调参 |
+| 234 | app_rls_parameter.h | `APP_RLS_POWER_K2_SCALE_W_PER_A2` | `0.134873f` | 功率 k2 归一化尺度 | 调参 |
+| 235 | app_rls_parameter.h | `APP_RLS_CHASSIS_MASS_SCALE_KG` | `10.0f` | 整车质量归一化尺度 | 调参 |
+| 236 | app_rls_parameter.h | `APP_RLS_CHASSIS_FC_SCALE_N` | `10.0f` | 整车 Fc 归一化尺度 | 调参 |
+| 237 | app_rls_parameter.h | `APP_RLS_CHASSIS_B_SCALE_NS_PER_M` | `1.0f` | 整车 B 归一化尺度 | 调参 |
+| 238 | app_rls_parameter.h | `APP_RLS_CHASSIS_J_SCALE_KGM2` | `1.0f` | 整车 Jz 归一化尺度 | 调参 |
+| 239 | app_rls_parameter.h | `APP_RLS_CHASSIS_FC_Z_SCALE_NM` | `1.0f` | 整车 Fc_z 归一化尺度 | 调参 |
+| 240 | app_rls_parameter.h | `APP_RLS_CHASSIS_B_Z_SCALE_NMS_PER_RAD` | `0.1f` | 整车 B_z 归一化尺度 | 调参 |
+| 241 | app_rls_parameter.h | `APP_RLS_STEER_J_SCALE_KGM2` | `0.01f` | 舵向 J 归一化尺度 | 调参 |
+| 242 | app_rls_parameter.h | `APP_RLS_STEER_B_SCALE_NMS_PER_RAD` | `0.1f` | 舵向 B 归一化尺度 | 调参 |
+| 243 | app_rls_parameter.h | `APP_RLS_STEER_FC_SCALE_NM` | `0.1f` | 舵向 Fc 归一化尺度 | 调参 |
+| 244 | app_rls_parameter.h | `APP_RLS_POWER_KT_INIT_NM_PER_A` | `0.018212f` | 功率 Kt 启动/限幅基准 | 调参 |
+| 245 | app_rls_parameter.h | `APP_RLS_POWER_K1_INIT_W_PER_RADPS` | `0.009214f` | 功率 k1 启动/限幅基准 | 调参 |
+| 246 | app_rls_parameter.h | `APP_RLS_POWER_K2_INIT_W_PER_A2` | `0.134873f` | 功率 k2 启动/限幅基准 | 调参 |
+| 247 | app_rls_parameter.h | `APP_RLS_POWER_K3_INIT_W` | `4.237813f` | 静态 k3 初值 | 调参 |
+| 248 | app_rls_parameter.h | `APP_RLS_POWER_PARAM_MIN` | `0.8f` | 功率 RLS 归一化下限 | 调参 |
+| 249 | app_rls_parameter.h | `APP_RLS_POWER_PARAM_MAX` | `1.2f` | 功率 RLS 归一化上限 | 调参 |
 
 ## 优化算法设置
 
@@ -239,7 +269,7 @@
 
 ## 不重要
 
-> 含 `IMU_TILT_ABNORMAL_DEG`（已改标不重要）以及新增的 RLS VOFA 帧配置；当前无待删除项。
+> 含 `IMU_TILT_ABNORMAL_DEG`（已改标不重要）以及 RLS VOFA 帧配置；当前无待删除项。
 
 | # | 文件 | 参数 | 当前值 | 代码注释/备注 | 来源 |
 |---:|---|---|---|---|---|

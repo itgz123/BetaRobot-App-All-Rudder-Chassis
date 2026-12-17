@@ -12,7 +12,7 @@
 
 ```
 app/all_rudder_chassis/appdrvlib/
-  appdrvlib_chassis_eskf.c/.h   BMI088+preproc+IMU ESKF+6+n ESKF 封装 + 实测 Fn 透传
+  appdrvlib_chassis_eskf.c/.h   BMI088+preproc+IMU ESKF+6+n ESKF 封装 + Fn 透传
   tools/
     test_chassis_eskf.c/.sh     主机端仿真 + 自检（4 舵轮、轮速尺度变体）
     test_chassis_eskf_attitude.c 静置倾角收敛（验证重力 H/注入符号）
@@ -27,7 +27,7 @@ app/all_rudder_chassis/appdrvlib/
 - 初始化/每拍更新 BMI088 驱动、`lib_imu_preproc`、6 状态 IMU 姿态 ESKF 和 6+n 融合
   ESKF（所有配置从 `app_parameter.h` / `robot_def.h` 宏取）；
 - 把 app 的 4 舵轮几何（LF/LB/RB/RF，矩形四角）装成 `LibChassisConfig_s`；
-- app 只传 4 轮反馈、独立 B4 正解、4 个实测 Fn_static；IMU 由本层内部提供；
+- app 只传 4 轮反馈、独立 B4 正解、4 个 Fn_static（当前 = 标称质量 × g）；IMU 由本层内部提供；
 - 输出两套观测量：A 融合 (`quat/euler/vx/vy/w/conf/...`) 与 B 独立
   (`imu_euler/imu_yaw_rate*`、`fwd_vx/vy/w`)；
 - 按 `APP_CHASSIS_CONTROL_OBS_SOURCE` 选出控制反馈：
@@ -38,7 +38,7 @@ app/all_rudder_chassis/appdrvlib/
 不做：
 
 - 不含通用 6+n 观测器算法细节（见 `lib_chassis_eskf` README）；
-- 不含法向力/支持力计算模型（不做 WFC/载荷转移）；Fn_static 由 4 个称重直接给；
+- 不含法向力/支持力计算模型（不做 WFC/载荷转移）；Fn_static 由 app 传入（当前为标称质量 × g，未来可用实测称重）；
 - 不驱动电机、不读云台 CAN、不改控制；IMU 的 BMI088 SPI 由内部 `drv_bmi088` 完成；
 - 独立观测目前仍复用 `drvlib_bmi088_kalman_eskf`（内部 6 状态姿态 ESKF），未来换成
   通用 6 轴 IMU 姿态 lib 时只需替换本层内部实现，app_chassis 接口不变。
@@ -61,12 +61,10 @@ app/all_rudder_chassis/appdrvlib/
 `LibChassisEskfConfig_s` 并调用 `LibChassisEskfInit`。app_chassis 传 `NULL`，全部使用
 `app_parameter.h` / `robot_def.h` 的参数。
 
-支持力链路：`Fn_static` 不再是模型计算值，而是 4 个称重传感器的实测输入
-（`AppDrvLibChassisEskfInput_s.fn_static[4]` + `fn_static_valid`）。适配层把它透传给
-`lib_chassis_eskf`，由 lib 直接算
-`Fn_dynamic = Fn_static × conf`。当前仓库还没有称重驱动，app_chassis 里先放了一个
-0/无效的占位；称重驱动接入后调用
-`AppChassisObserverSetFnStatic(fn_lf, fn_lb, fn_rb, fn_rf, valid)` 即可，
+支持力链路：`Fn_static` 由 app 传入（`AppDrvLibChassisEskfInput_s.fn_static[4]` +
+`fn_static_valid`），适配层透传给 `lib_chassis_eskf`，由 lib 直接算
+`Fn_dynamic = Fn_static × conf`。当前仓库没有称重传感器，app_chassis 用 4 轮标称质量 × g
+计算 Fn_static 并置 `valid=1`；以后接入称重时，替换 app_chassis 里这 4 个值即可，
 WFC/法向力模型不再参与。
 
 ## 控制源选择
@@ -131,14 +129,14 @@ IMU 输入的低层适配路径；固件路径由整体编译验证。
 - 修复后全四轮 `w_imu on w_fwd` turn 斜率约 1.020（旧 data/2 的 1.066 是 LF 缺失/
   三舵轮重建偏差）；A 的 roll/pitch 高频在门控启用后优于 drvlib B。
 - 本适配层对无效轮输出 `conf=0`，所以 `Fn_dynamic=Fn_static×conf` 自动为 0；
-  `Fn_static` 现在是称重输入，不再是 WFC 模型。`data/2` 里的支持力是旧 WFC 模型的
-  历史结果；新采集数据将显示称重输入及其动态值。
+  `Fn_static` 当前是“轮上标称质量 × g”的支持力输入，不再是 WFC 模型；未来可替换为
+  实测称重。`data/2` 里的支持力是旧 WFC 模型的历史结果；新采集数据将显示当前输入及其动态值。
 
 ## 下一步 / 已知限制
 
 1. 独立 IMU 观测内部仍使用 `drvlib_bmi088_kalman_eskf`；未来通用 6 轴姿态 lib 完成后
    只替换本层内部实现，app_chassis 仍只调用本层；
-2. `Fn_static` 由 4 个称重直接给；app_chassis 目前只是 0/无效占位，需接入称重驱动；
+2. `Fn_static` 当前由 app_chassis 用 4 轮标称质量 × g 计算；要实测/标定 CG、载荷转移时再接入 4 路称重；
 3. 无效轮的内部 c 仍按过程恢复，输出 conf=0；恢复有效后内部 c 连续；
 4. 通用 lib 的 `n_rudder/n` 由 `LibChassisConfig_s` 决定；本适配层固定 4 舵轮；
 5. 陀螺零偏仍用 `lib_imu_preproc` 离线标定，不在观测器状态里；

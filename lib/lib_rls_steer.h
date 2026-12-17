@@ -27,6 +27,7 @@
 #include <stdint.h>
 
 #include "lib_rls.h"
+#include "app_rls_parameter.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -35,9 +36,9 @@ extern "C" {
 #define LIB_RLS_STEER_MOTOR_NUM 4u
 
 /* 归一化尺度：RLS 的归一化参数 θ_i 乘以下列尺度得到物理量。 */
-#define LIB_RLS_STEER_J_SCALE_KGM2 0.01f
-#define LIB_RLS_STEER_B_SCALE_NMS_PER_RAD 0.1f
-#define LIB_RLS_STEER_FC_SCALE_NM 0.1f
+#define LIB_RLS_STEER_J_SCALE_KGM2 APP_RLS_STEER_J_SCALE_KGM2
+#define LIB_RLS_STEER_B_SCALE_NMS_PER_RAD APP_RLS_STEER_B_SCALE_NMS_PER_RAD
+#define LIB_RLS_STEER_FC_SCALE_NM APP_RLS_STEER_FC_SCALE_NM
 
 typedef struct
 {

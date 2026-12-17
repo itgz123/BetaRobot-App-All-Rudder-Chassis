@@ -219,3 +219,31 @@
 219,app_parameter.h,APP_CHASSIS_QP_WHEEL_FORCE_MAX_N,125.5f,,参数计算量,常量计算量
 220,app_parameter.h,APP_CHASSIS_QP_LOAD_TRANSFER,1u,,优化算法设置,优化算法设置
 221,app_parameter.h,APP_CHASSIS_VOFA_FRAME_RLS,2,RLS 专用帧,不重要,不重要
+222,app_rls_parameter.h,APP_RLS_UPDATE_PERIOD_S,0.02f,20 ms 更新周期,调参,调参
+223,app_rls_parameter.h,APP_RLS_POWER_UPDATE_ENABLE,1u,功率 RLS 更新使能,调参,调参
+224,app_rls_parameter.h,APP_RLS_CHASSIS_UPDATE_ENABLE,0u,整车 RLS 暂搁置,调参,调参
+225,app_rls_parameter.h,APP_RLS_STEER_UPDATE_ENABLE,0u,舵向 RLS 暂搁置,调参,调参
+226,app_rls_parameter.h,APP_RLS_POWER_PREDICT_ENABLE,1u,功率预测输出使能,调参,调参
+227,app_rls_parameter.h,APP_RLS_POWER_STATIC_CAL_ENABLE,1u,静态功率自动标定使能,调参,调参
+228,app_rls_parameter.h,APP_RLS_POWER_STATIC_CAL_CURRENT_MAX_A,0.3f,静态标定电流上限,调参,调参
+229,app_rls_parameter.h,APP_RLS_POWER_STATIC_CAL_SPEED_MAX_RADPS,0.5f,静态标定速度上限,调参,调参
+230,app_rls_parameter.h,APP_RLS_POWER_STATIC_CAL_SAMPLES,50u,连续 1 s 标定样本数,调参,调参
+231,app_rls_parameter.h,APP_RLS_POWER_STATIC_K3_MIN_W,0.0f,静态功率下限,调参,调参
+232,app_rls_parameter.h,APP_RLS_POWER_KT_SCALE_NM_PER_A,0.018212f,功率 Kt 归一化尺度,调参,调参
+233,app_rls_parameter.h,APP_RLS_POWER_K1_SCALE_W_PER_RADPS,0.009214f,功率 k1 归一化尺度,调参,调参
+234,app_rls_parameter.h,APP_RLS_POWER_K2_SCALE_W_PER_A2,0.134873f,功率 k2 归一化尺度,调参,调参
+235,app_rls_parameter.h,APP_RLS_CHASSIS_MASS_SCALE_KG,10.0f,整车质量归一化尺度,调参,调参
+236,app_rls_parameter.h,APP_RLS_CHASSIS_FC_SCALE_N,10.0f,整车 Fc 归一化尺度,调参,调参
+237,app_rls_parameter.h,APP_RLS_CHASSIS_B_SCALE_NS_PER_M,1.0f,整车 B 归一化尺度,调参,调参
+238,app_rls_parameter.h,APP_RLS_CHASSIS_J_SCALE_KGM2,1.0f,整车 Jz 归一化尺度,调参,调参
+239,app_rls_parameter.h,APP_RLS_CHASSIS_FC_Z_SCALE_NM,1.0f,整车 Fc_z 归一化尺度,调参,调参
+240,app_rls_parameter.h,APP_RLS_CHASSIS_B_Z_SCALE_NMS_PER_RAD,0.1f,整车 B_z 归一化尺度,调参,调参
+241,app_rls_parameter.h,APP_RLS_STEER_J_SCALE_KGM2,0.01f,舵向 J 归一化尺度,调参,调参
+242,app_rls_parameter.h,APP_RLS_STEER_B_SCALE_NMS_PER_RAD,0.1f,舵向 B 归一化尺度,调参,调参
+243,app_rls_parameter.h,APP_RLS_STEER_FC_SCALE_NM,0.1f,舵向 Fc 归一化尺度,调参,调参
+244,app_rls_parameter.h,APP_RLS_POWER_KT_INIT_NM_PER_A,0.018212f,功率 Kt 启动/限幅基准,调参,调参
+245,app_rls_parameter.h,APP_RLS_POWER_K1_INIT_W_PER_RADPS,0.009214f,功率 k1 启动/限幅基准,调参,调参
+246,app_rls_parameter.h,APP_RLS_POWER_K2_INIT_W_PER_A2,0.134873f,功率 k2 启动/限幅基准,调参,调参
+247,app_rls_parameter.h,APP_RLS_POWER_K3_INIT_W,4.237813f,静态 k3 初值,调参,调参
+248,app_rls_parameter.h,APP_RLS_POWER_PARAM_MIN,0.8f,功率 RLS 归一化下限,调参,调参
+249,app_rls_parameter.h,APP_RLS_POWER_PARAM_MAX,1.2f,功率 RLS 归一化上限,调参,调参

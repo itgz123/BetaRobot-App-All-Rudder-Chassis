@@ -49,7 +49,7 @@
 | 超容负载功率 `chassis_power_w` | `g_super_cap_data` | 固件有，**当前 VOFA 未记录** |
 | 超容上游功率 `referee_power_w` | 同上 | 固件有，未记录 |
 | `chassis_power_limit_w`、`cap_energy_percent` | 同上 | 固件有，未记录 |
-| 4 轮称重静载 `fn_static` | `obs.fn_static` | **无称重驱动**，当前为 0/无效；控制帧 N 是模型值 |
+| 4 轮称重静载 `fn_static` | `obs.fn_static` | 无称重驱动；当前 app 用 4 轮标称质量 × g 算出，`fn_static_valid=1`；控制帧 N 仍是模型值 |
 
 > 当前控制帧的 `W=(Fx,Fy,Mz)` 是请求/分配量，不是实测广义力；CH25~40 是分配器输出。做 RLS 时不能把它当作实际力。
 
@@ -58,13 +58,13 @@
 - 控制帧（67ch）：有请求/分配 W、车体速度、模型 N、舵角、分配力矩、`acc_filt`、FF、PID、CPU；没有 8 个电机的电流/转速、超容功率、IMU 温度。
 - 观测器帧：有 IMU 姿态/gyro/acc、轮速正解、舵角、静/动态支持力；没有电机电流、超容功率。
 - 实际广义力需要由“4 轮电机实测扭矩/电流 + 实际舵角 + 轮半径/减速比”计算，当前没有计算/记录。
-- 超容功率当前框架下是“总负载功率”，包含轮向+舵向电机和电子损耗；轮向/舵向单独功率需要由 8 个电机的 τ/ω 拆分。
+- 超容 `chassis_power_w` 只测 4 个轮向电机；规则只限制这 4 个轮向电机功率。舵向功率不在该信号里，功率 RLS 只用 4 轮电流/速度。
 
 ## 2. 各 RLS / 辨识的可行性
 
 | 任务 | 当前硬件是否够 | 方便程度 | 依赖数据 | 主要限制 |
 |---|---|---|---|---|
-| 功率 RLS | 够，只缺日志 | **高** | 超容功率 + 8 电机 speed/current + Kt + 损耗模型 | Kt 轮/舵需分阶段拟合；超容是总功率；需激励 |
+| 功率 RLS | 够，只缺日志 | **高** | 超容功率（4 轮向）+ 4 轮 speed/current + Kt_w + 损耗模型 | 只针对轮向；Kt_w 与损耗系数同时自由拟合可能共线；需激励 |
 | 轮组 RLS | 够，只缺日志 | **高** | 4 舵机角度/速度/电流 | Kt_steer；负载转矩不可直接测；需舵向激励 |
 | 整车 RLS | 基本够，需补实际力计算 | **中高** | 4 轮实测扭矩/电流 + 舵角算 3 个广义力；IMU 姿态/角速度/加速度；车体响应；质量/几何 | 没有称重/轮力/滑移传感器；CG 高度、QP μ 不易单独辨识 |
 | 离线辨识 | 够（部分项不够） | **中高** | VOFA 数据 + PC 脚本；IMU、轮速、舵机、超容 | `CHASSIS_CG_HEIGHT` 在无称重时不可辨识；温漂需长时温度激励 |
@@ -72,24 +72,23 @@
 
 ### 2.1 功率 RLS
 
-**最方便，应优先做。** 现有设备已经齐了：超容给功率，8 个电机给速度/电流。
+**最方便，应优先做。** 现有设备已经齐了：超容 `chassis_power_w` 只测 4 个轮向电机，4 轮反馈给 speed/current。
 
-建议模型：
+建议模型（只对 4 个轮向电机）：
 
 ```text
-P_meas ≈ Σ_wheel Kt_w·I_w·ω_w + Σ_steer Kt_s·I_s·ω_s
-       + k1·Σ|ω| + k2·ΣI² + k3
+P_meas ≈ Kt_w·Σ_wheel I_w·ω_w + k1·Σ_wheel|ω| + k2·Σ_wheel I² + k3
 ```
 
-- 输入：`chassis_power_w`（总负载功率）；8 个电机的 `speed/current`；可选 IMU/温度。
-- 未知量：Kt_w/Kt_s（或固定手册值）、损耗 k1/k2/k3。
+- 输入：`chassis_power_w`（4 轮向负载功率）；4 个轮向的 `speed/current`；可选 IMU/温度。
+- 未知量：Kt_w（或固定手册值）、损耗 k1/k2/k3。
 - 拟合顺序建议：
-  1. 先固定手册 Kt（轮向 0.02、舵向 0.741），拟合 k1/k2/k3 并验证功率预测；
-  2. 再做独立激励（舵向静止、轮向转动；轮向静止、舵向转动等），逐步放开 Kt；
-  3. 轮向 Kt 可先于舵向 RLS；舵向 Kt 可与轮组 RLS 的电流-扭矩关系一起做，或者继续用手册值。
-- 便利点：不需要额外传感器，只需把 `g_super_cap_data` 和 8 电机电流/转速加入日志；超容的 `referee_power_w` 可用来对照/分离上游转换损耗。
-- 注意：`chassis_power_w` 是总功率，不是轮向专属；如果只做轮向功率模型，需要先确认总功率中舵向和电子损耗占比。电流/速度的符号、方向、减速比、电机侧/轮侧必须统一。
-- 当前 `APP_WHEEL_TORQUE_CONSTANT` / `APP_STEER_TORQUE_CONSTANT` 是手册初始值，后续可由功率 RLS 拟合；但 Kt、损耗系数同时自由拟合时可能共线，建议先用固定 Kt 跑通。
+  1. 先固定手册 Kt_w=0.02，拟合 k1/k2/k3 并验证功率预测；
+  2. 再做独立激励（直线加减速、不同转速段），逐步放开 Kt_w。
+- 便利点：不需要额外传感器，只需把 `g_super_cap_data` 和 4 轮电流/转速加入日志；超容的 `referee_power_w` 可用来对照/分离上游转换损耗。
+- 注意：只使用 4 个轮向；舵向电流/速度不能进这个模型（否则会把不存在的舵向功率压进 Kt_w/k2）。电流/速度的符号、方向、电机侧/轮侧必须统一。
+- 当前 `APP_WHEEL_TORQUE_CONSTANT` 是手册初始值，后续可由功率 RLS 拟合；但 Kt_w、损耗系数同时自由拟合时可能共线，建议先用固定 Kt_w 跑通。
+- 当前 app 在上电/静止时自动平均 1 s 的 `chassis_power_w` 作为 `k3_idle_w`；标定完成前功率 RLS 不更新。功率 RLS 启动值取 data/4 最终收敛值（Kt≈0.0182、k1≈0.0092、k2≈0.135、k3≈4.238），归一化尺度等于最终值，`APP_RLS_POWER_PARAM_MIN/MAX=0.8/1.2` 把参数限在最终值 ±20%。功率 RLS 当前只发 VOFA/预测，不接入控制。
 
 ### 2.2 整车 RLS
 
@@ -170,33 +169,35 @@ J_s·alpha + B_s·omega + Fc_s·sign(omega) + T_load ≈ Kt_s·I_s
 
 | 文件 | 模型/拟合参数（RLS） | 手动填写 |
 |---|---|---|
-| [lib_rls_power.h](../lib/lib_rls_power.h) | `Kt_w`、`Kt_s`、`k1`、`k2` | `k3_idle`、初始物理值、update 门控；超容总功率需确认包含 8 个电机 |
+| [lib_rls_power.h](../lib/lib_rls_power.h) | `Kt_w`、`k1`、`k2` | `k3_idle` 自动静态标定、初始物理值、update 门控；超容功率只含 4 轮向 |
 | [lib_rls_chassis.h](../lib/lib_rls_chassis.h) | 质量（x/y 各估一次）、`Jz`、6 个广义摩擦 dry/viscous | `gravity`、初始值；`CHASSIS_CG_HEIGHT`、`APP_CHASSIS_QP_MU` 仍在 app/QP 手填 |
 | [lib_rls_steer.h](../lib/lib_rls_steer.h) | 4 路舵向各自 `J、B、Fc` | `Kt_steer`、`bias`、初始值；alpha 由调用方差分/滤波提供 |
 
-- 三个模块都用现有 `lib/lib_rls` 求解器，静态分配、无 malloc；库默认 `update_enable=0`，当前 app 置 1 做在线参数拟合。
+- 三个模块都用现有 `lib/lib_rls` 求解器，静态分配、无 malloc；库默认 `update_enable=0`。当前由 `app_rls_parameter.h` 配置：功率 RLS 更新=1，整车/舵向 RLS 更新=0（暂搁置）。
 - 输入 `valid`/`valid_mask` 由调用方做新鲜度、反馈、激励、打滑/饱和/换向门控；模块不做输入低通和物理判据。
-- 已接入 500 Hz 控制任务：每 20ms 调用一次 Update，**只拟合参数**；不写回控制参数，不使用预测值，不改电机输出。
-- 已用合成数据做收敛测试：功率 4 参数、整车 x/y/yaw、舵向 4 路 J/B/Fc 均能收敛到真值（测试未写入固件）。
+- 已接入 500 Hz 控制任务：每 20ms 调用一次 Update；功率 RLS 更新参数并输出预测，整车/舵向更新暂关；三者都不写回控制参数、不改电机输出。
+- 已用合成数据做收敛测试：功率 3 参数、整车 x/y/yaw、舵向 4 路 J/B/Fc 均能收敛到真值（测试未写入固件）。
 
 ## 3. 当前 RLS VOFA 帧（已加）
 
 `APP_CHASSIS_VOFA_FRAME_RLS=2`，当前 `APP_CHASSIS_VOFA_FRAME_SELECT` 暂设为 `RLS`；同一个 67ch/250Hz 串口流，一次只发一帧。
 
-- CH1~4：功率 RLS `Kt_w, Kt_s, k1, k2`
+- CH1~4：功率 RLS `Kt_w, k1, k2, k3`（k3 为手动静态项）
 - CH5~13：整车 RLS `mass_x, mass_y, Jz, Fc_x, B_x, Fc_y, B_y, Fc_z, B_z`
 - CH14~25：舵向 4 路 `J, B, Fc`（LF/LB/RB/RF）
 - CH26~33：更新计数（power、chassis x/y/yaw、steer LF/LB/RB/RF）
 - CH34~39：valid/frozen 标志（power valid、chassis valid、steer valid_mask、power frozen、chassis frozen mask、steer frozen mask）
+- CH40~43：功率静态标定诊断（`chassis_power_w`、`cal_done`、`cal_count`、`cal_avg_w`）
+- CH44~48：功率预测（`predicted_power_w`、`mechanical_wheel_w`、`speed_loss_w`、`copper_loss_w`、`innovation_w`）
 - CH65~67：CPU 占用。
 
-只发拟合参数/计数/标志，不发功率/整车/舵向预测值。RLS 实际输入仍包括 8 电机电流/速度、超容功率、实际 W、IMU 响应与姿态、舵电机电流/速度/alpha；这些输入目前不全部上 VOFA，后续要核对拟合输入时需要另加日志。
+功率 RLS 当前发拟合参数、静态标定和预测功率；整车/舵向 RLS 仍只发参数/计数/标志，不发预测值。RLS 实际输入包括 4 轮电流/速度、超容功率、整车实际 W、IMU 响应与姿态、舵电机电流/速度/alpha；这些输入目前不全部上 VOFA，后续要核对拟合输入时需要另加日志。
 
 采样与同步：RLS 每 20ms 更新一次；电机、IMU、超容时间戳不同，需确认同步；当前控制任务峰值 CPU 约 70%，RLS 不宜塞进 500Hz 每个周期。
 
 ## 4. 建议优先级
 
-1. **功率 RLS**：硬件已齐，最容易先落地；先固定手册 Kt 拟合损耗，再逐步放开 Kt。
+1. **功率 RLS**：超容仅测 4 个轮向电机；先固定手册 Kt_w 拟合损耗，再逐步放开 Kt_w。
 2. **轮组 RLS**：硬件已齐，先加舵机电流/速度日志和舵向激励，拟合 J/B/Fc，用于舵角预测。
 3. **离线辨识**：IMU 零偏/温漂/杆臂、加速度计尺度、舵向时延/增益可先做；用于给 RLS 初值。
 4. **整车 RLS**：需要先加实际广义力计算；做加减速/转向激励；后续再加质量/惯量/摩擦；CG 高度/QP μ 暂不作为当前 RLS 目标。
@@ -205,10 +206,10 @@ J_s·alpha + B_s·omega + Fc_s·sign(omega) + T_load ≈ Kt_s·I_s
 ## 5. 需要你确认
 
 1. 当前 `舵向rls` 已有 6 项（APP_STEER_PREDICT_*），8 个整车参数仍标 `rls`；是否把 `rls` 改名为 `整车rls`，并新增 `功率rls` 来源标签？`功率rls` 目前没有宏参数行。
-2. 轮向 Kt 是否按“先手册、后功率 RLS”执行；舵向 Kt 是长期用手册，还是一起做功率/轮组 RLS？
+2. 轮向 Kt 是否按“先手册、后功率 RLS”执行；舵向 Kt 继续用手册值，还是由舵向/台架单独辨识？
 3. `CHASSIS_CG_HEIGHT` 是否接受“当前无称重无法可靠辨识”，先机械实测/称重；或者后续加称重传感器？
 4. `APP_CHASSIS_QP_MU` 是否先保持手动，不和整车广义摩擦 RLS 混在一起？
-5. RLS VOFA 帧当前只发拟合参数/计数/标志；是否需要把输入量（8 电机电流/速度、超容功率、实际 W）也加入帧，便于核对拟合？
+5. RLS VOFA 帧当前只发拟合参数/计数/标志；是否需要把输入量（4 轮电流/速度、超容功率、实际 W、IMU/舵向输入）也加入帧，便于核对拟合？
 
 ## 6. 参考
 

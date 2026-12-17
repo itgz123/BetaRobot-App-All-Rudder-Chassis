@@ -30,6 +30,7 @@
 #include "app_cfg.h"
 #include "app.h"           // gimbal2chassis_data_t / chassis2gimbal_data_t / chassis_mode
 #include "app_parameter.h" // CAN 分配 / 电机 ID / 链路超时
+#include "app_rls_parameter.h" // RLS 调度 / 标定 / 更新与预测开关
 #include "robot_def.h"     // IMU 安装方向与位置
 // drv / drvlib
 #include "drv_comm.h"                  // CommInstance / CommRegister / CommSend
@@ -223,6 +224,15 @@ static const LibMotorDirection_e s_wheel_dir[APP_WHEEL_NUM] = {
     [APP_WHEEL_RF] = MOTOR_WHEEL_RF_DIR,
 };
 
+/* 轮上标称质量 (kg)，LF/LB/RB/RF；用于 Fn_static = m_i * g。
+ * 没有称重传感器，先用 SW 质量分布；后续有实测称重时在这里替换。 */
+static const float s_chassis_wheel_mass_kg[APP_WHEEL_NUM] = {
+    [APP_WHEEL_LF] = APP_CHASSIS_MASS_LF,
+    [APP_WHEEL_LB] = APP_CHASSIS_MASS_LB,
+    [APP_WHEEL_RB] = APP_CHASSIS_MASS_RB,
+    [APP_WHEEL_RF] = APP_CHASSIS_MASS_RF,
+};
+
 /* 舵向 3 级级联控制核（位置 → 速度 → 电流/电压） */
 LIB_MOTOR_INSTANCE_DEF(steer_ctrl_lf);
 LIB_MOTOR_INSTANCE_DEF(steer_ctrl_lb);
@@ -320,21 +330,8 @@ static float g_chassis_vx_fb;
 static float g_chassis_vy_fb;
 static float g_chassis_forward_w;
 static uint8_t g_chassis_forward_valid; // 1 = 本拍 LibChassisForward 成功（观测器门控/独立控制）
-/* 4 个称重传感器的静态支持力 (N)，按 LF/LB/RB/RF；由称重驱动填入。
- * 当前仓库还没有称重采集驱动，先置 0/无效；接入后把实测值写入这里并置 valid=1。
- * lib_chassis_eskf 只做 Fn_dynamic = Fn_static * conf。 */
-static float g_chassis_fn_static[APP_WHEEL_NUM];
-static uint8_t g_chassis_fn_static_valid;
 static float g_chassis_w_fb;
 
-void AppChassisObserverSetFnStatic(float fn_lf, float fn_lb, float fn_rb, float fn_rf, uint8_t valid)
-{
-    g_chassis_fn_static[0] = fn_lf;
-    g_chassis_fn_static[1] = fn_lb;
-    g_chassis_fn_static[2] = fn_rb;
-    g_chassis_fn_static[3] = fn_rf;
-    g_chassis_fn_static_valid = (uint8_t)(valid != 0u ? 1u : 0u);
-}
 static float g_chassis_ik_steer_target[APP_STEER_NUM];
 static float g_chassis_ik_wheel_speed[APP_STEER_NUM];
 static float g_chassis_wheel_torque[APP_WHEEL_NUM];
@@ -360,6 +357,12 @@ static uint64_t s_rls_last_sc_ts_us;
 static float s_rls_w_prev;
 static float s_rls_alpha_lpf;
 static uint8_t s_rls_alpha_primed;
+
+/* 功率 RLS 的静态项 k3：启动/静止时自动平均 4 轮向功率，1s 后写入 k3。
+ * 未完成前功率 RLS 不拟合，避免把静态功耗折进 Kt/k1/k2。 */
+static uint8_t s_power_cal_done;
+static uint16_t s_power_cal_count;
+static float s_power_cal_sum_w;
 
 /*============================================
  *              回调 / 内部函数
@@ -799,7 +802,7 @@ static inline uint8_t ChassisFeedbackFresh(uint64_t timestamp_us, uint64_t now_u
                      ((now_us - timestamp_us) <= (uint64_t)APP_CHASSIS_OBS_FEEDBACK_TIMEOUT_US));
 }
 
-/* 把 4 组舵轮反馈、独立轮速正解、Fn_static 传给 appdrvlib。
+/* 把 4 组舵轮反馈、独立轮速正解、4 轮标称质量重力 Fn_static 传给 appdrvlib。
  * appdrvlib 内部更新 BMI088→preproc→IMU ESKF，再更新 6+n 融合 ESKF，并按宏选出
  * 控制反馈（独立 IMU+轮速 / 融合）。app_chassis 不再直接触碰 IMU/预处理/姿态 ESKF。 */
 static void ChassisObserverUpdate(float dt_s)
@@ -830,12 +833,14 @@ static void ChassisObserverUpdate(float dt_s)
     in.fwd_valid = (uint8_t)((g_chassis_forward_valid != 0u) && (all_wheels_valid != 0u));
     in.fwd_ctrl_valid = g_chassis_forward_valid;
 
-    /* 4 个称重传感器的实测静态支持力（待称重驱动接入；当前先 0/无效） */
-    in.fn_static_valid = g_chassis_fn_static_valid;
+    /* Fn_static 由 4 个轮上标称质量乘重力算出；当前无称重传感器。 */
+    in.fn_static_valid = 1u;
     for (uint8_t i = 0u; i < (uint8_t)APP_WHEEL_NUM; i++)
-        in.fn_static[i] = g_chassis_fn_static[i];
+    {
+        in.fn_static[i] = s_chassis_wheel_mass_kg[i] * APP_CHASSIS_GRAVITY;
+    }
 
-    /* IMU/预处理/6 状态姿态 ESKF 都在 appdrvlib 内部更新；这里只传轮子/正解/Fn。 */
+    /* IMU/预处理/6 状态姿态 ESKF 都在 appdrvlib 内部更新；这里只传轮子/正解。 */
     AppDrvLibChassisEskfUpdateWithImu(&g_chassis_eskf, &in, dt_s);
     const AppDrvLibChassisEskfData_s obs = AppDrvLibChassisEskfGetData(&g_chassis_eskf);
 
@@ -995,7 +1000,7 @@ static void ChassisVofaSetCpuChannels(void)
  *   CH28~31  每轮侧向残差（带符号，m/s）
  *   CH32~35  每轮实测轮缘线速度（带符号，m/s）
  *   CH36~39  每轮实测舵角（底盘系 rad）
- *   CH40~43  4 轮静态支持力 Fn_static（N，LF/LB/RB/RF，来自 4 个称重输入）
+ *   CH40~43  4 轮静态支持力 Fn_static（N，LF/LB/RB/RF；当前 = 轮上质量 × g）
  *   CH44~47  4 轮动态支持力 Fn_dynamic = Fn_static * c（N）
  *   CH48~51  误差态 P 对角：c[LF/LB/RB/RF]
  *   CH52~54  误差态 P 对角：δθx/δθy/δθz
@@ -1080,7 +1085,7 @@ static void __attribute__((unused)) ChassisVofaEstimateSend(void)
         VofaSetChannel((uint8_t)(36u + i), g_steer_joint_rad[i]);
     }
 
-    /* CH40~47：静态支持力（来自 4 个称重输入）/ 动态支持力 = 静态 × 置信度 */
+    /* CH40~47：静态支持力（当前 = 轮上质量 × g）/ 动态支持力 = 静态 × 置信度 */
     for (uint8_t i = 0u; i < (uint8_t)APP_WHEEL_NUM; i++)
     {
         VofaSetChannel((uint8_t)(40u + i), obs.fn_static[i]);
@@ -1369,9 +1374,13 @@ static void ChassisRlsInit(void)
 {
     LibRlsPowerConfig_s power_cfg;
     LibRlsPowerDefaultConfig(&power_cfg);
-    power_cfg.kt_wheel_init_nm_per_a = APP_WHEEL_TORQUE_CONSTANT;
-    power_cfg.kt_steer_init_nm_per_a = APP_STEER_TORQUE_CONSTANT;
-    power_cfg.update_enable = 1u;
+    power_cfg.kt_wheel_init_nm_per_a = APP_RLS_POWER_KT_INIT_NM_PER_A;
+    power_cfg.k1_init_w_per_radps = APP_RLS_POWER_K1_INIT_W_PER_RADPS;
+    power_cfg.k2_init_w_per_a2 = APP_RLS_POWER_K2_INIT_W_PER_A2;
+    power_cfg.k3_idle_w = APP_RLS_POWER_K3_INIT_W;
+    power_cfg.param_min = APP_RLS_POWER_PARAM_MIN;
+    power_cfg.param_max = APP_RLS_POWER_PARAM_MAX;
+    power_cfg.update_enable = APP_RLS_POWER_UPDATE_ENABLE;
     BSP_ASSERT_APP_CALL(LibRlsPowerInit(&power_cfg));
 
     LibRlsChassisConfig_s chassis_cfg;
@@ -1385,13 +1394,13 @@ static void ChassisRlsInit(void)
     chassis_cfg.fc_z_init_nm = APP_CHASSIS_FRIC_MZ_DRY_NM;
     chassis_cfg.b_z_init_nms_per_rad = APP_CHASSIS_FRIC_MZ_VISCOUS;
     chassis_cfg.gravity_mps2 = APP_CHASSIS_GRAVITY;
-    chassis_cfg.update_enable = 1u;
+    chassis_cfg.update_enable = APP_RLS_CHASSIS_UPDATE_ENABLE;
     BSP_ASSERT_APP_CALL(LibRlsChassisInit(&chassis_cfg));
 
     LibRlsSteerConfig_s steer_cfg;
     LibRlsSteerDefaultConfig(&steer_cfg);
     steer_cfg.kt_nm_per_a = APP_STEER_TORQUE_CONSTANT;
-    steer_cfg.update_enable = 1u;
+    steer_cfg.update_enable = APP_RLS_STEER_UPDATE_ENABLE;
     BSP_ASSERT_APP_CALL(LibRlsSteerInit(&steer_cfg));
 
     s_rls_power_out = (LibRlsPowerOutput_s){0};
@@ -1402,6 +1411,13 @@ static void ChassisRlsInit(void)
     s_rls_w_prev = 0.0f;
     s_rls_alpha_lpf = 0.0f;
     s_rls_alpha_primed = 0u;
+#if (APP_RLS_POWER_STATIC_CAL_ENABLE != 0u)
+    s_power_cal_done = 0u;
+#else
+    s_power_cal_done = 1u;
+#endif
+    s_power_cal_count = 0u;
+    s_power_cal_sum_w = 0.0f;
 }
 
 /* 由 4 轮电机实际反馈扭矩 + 当前实测舵角合成实际广义力。
@@ -1435,7 +1451,8 @@ static void ChassisRlsComputeWrench(float *fx_n, float *fy_n, float *mz_nm)
 static void ChassisRlsUpdate(float dt_s)
 {
     const uint64_t now_us = DWT_GetTimeUs();
-    uint8_t motors_fresh = 1u;
+    uint8_t wheel_fresh = 1u;
+    uint8_t steer_fresh = 1u;
 
     /* 实测 yaw 角加速度（供整车 RLS 的 Jz 回归），与控制指令 alpha 无关。 */
     if (dt_s > 0.0f)
@@ -1457,34 +1474,69 @@ static void ChassisRlsUpdate(float dt_s)
     }
 
     s_rls_accum_s += dt_s;
-    if (s_rls_accum_s < 0.02f)
+    if (s_rls_accum_s < APP_RLS_UPDATE_PERIOD_S)
     {
         return;
     }
-    s_rls_accum_s -= 0.02f;
+    s_rls_accum_s -= APP_RLS_UPDATE_PERIOD_S;
 
     for (uint8_t i = 0u; i < (uint8_t)APP_WHEEL_NUM; i++)
     {
         if (ChassisFeedbackFresh(g_chassis_wheel_data[i].timestamp_us, now_us) == 0u)
         {
-            motors_fresh = 0u;
+            wheel_fresh = 0u;
         }
     }
     for (uint8_t i = 0u; i < (uint8_t)APP_STEER_NUM; i++)
     {
         if (ChassisFeedbackFresh(g_chassis_steer_data[i].timestamp_us, now_us) == 0u)
         {
-            motors_fresh = 0u;
+            steer_fresh = 0u;
         }
     }
+    const uint8_t all_motors_fresh = (uint8_t)((wheel_fresh != 0u) && (steer_fresh != 0u));
 
-    /* ---- 功率 RLS：超容总功率 + 8 电机电流/速度；同一超容帧不重复拟合 ---- */
+    /* ---- 功率 RLS：先标定静态项，再做 4 轮向拟合 ---- */
     {
         const uint64_t sc_ts = g_super_cap_data.timestamp_us;
         const uint8_t sc_fresh = (uint8_t)((ChassisFeedbackFresh(sc_ts, now_us) != 0u) &&
                                            (g_super_cap_data.protocol_valid != 0u) &&
                                            (g_super_cap_data.dcdc_enabled != 0u));
         const uint8_t sc_new = (uint8_t)(sc_ts != s_rls_last_sc_ts_us);
+
+        if ((APP_RLS_POWER_STATIC_CAL_ENABLE != 0u) && (s_power_cal_done == 0u))
+        {
+            uint8_t wheels_static = wheel_fresh;
+            for (uint8_t i = 0u; i < (uint8_t)APP_WHEEL_NUM; i++)
+            {
+                if ((Lib_Math_Fabs(g_chassis_wheel_data[i].current) > APP_RLS_POWER_STATIC_CAL_CURRENT_MAX_A) ||
+                    (Lib_Math_Fabs(g_chassis_wheel_data[i].speed) > APP_RLS_POWER_STATIC_CAL_SPEED_MAX_RADPS))
+                {
+                    wheels_static = 0u;
+                }
+            }
+            if ((sc_fresh != 0u) && (wheels_static != 0u))
+            {
+                s_power_cal_sum_w += g_super_cap_data.chassis_power_w;
+                s_power_cal_count++;
+                if (s_power_cal_count >= APP_RLS_POWER_STATIC_CAL_SAMPLES)
+                {
+                    float k3 = s_power_cal_sum_w / (float)s_power_cal_count;
+                    if (isfinite(k3) == 0 || k3 < APP_RLS_POWER_STATIC_K3_MIN_W)
+                    {
+                        k3 = APP_RLS_POWER_STATIC_K3_MIN_W;
+                    }
+                    LibRlsPowerSetK3(k3);
+                    s_power_cal_done = 1u;
+                }
+            }
+            else
+            {
+                s_power_cal_sum_w = 0.0f;
+                s_power_cal_count = 0u;
+            }
+        }
+
         LibRlsPowerInput_s in = {0};
         in.power_meas_w = g_super_cap_data.chassis_power_w;
         for (uint8_t i = 0u; i < (uint8_t)APP_WHEEL_NUM; i++)
@@ -1492,13 +1544,8 @@ static void ChassisRlsUpdate(float dt_s)
             in.current_a[i] = g_chassis_wheel_data[i].current * (float)s_wheel_dir[i];
             in.speed_radps[i] = g_chassis_wheel_data[i].speed * (float)s_wheel_dir[i];
         }
-        for (uint8_t i = 0u; i < (uint8_t)APP_STEER_NUM; i++)
-        {
-            in.current_a[(uint8_t)APP_WHEEL_NUM + i] = g_chassis_steer_data[i].current * (float)s_steer_dir[i];
-            in.speed_radps[(uint8_t)APP_WHEEL_NUM + i] = g_chassis_steer_data[i].speed * (float)s_steer_dir[i];
-        }
-        in.valid = (uint8_t)((g_chassis_enabled != 0u) && (motors_fresh != 0u) &&
-                             (sc_fresh != 0u) && (sc_new != 0u));
+        in.valid = (uint8_t)((g_chassis_enabled != 0u) && (wheel_fresh != 0u) &&
+                             (sc_fresh != 0u) && (sc_new != 0u) && (s_power_cal_done != 0u));
         LibRlsPowerUpdate(&in, &s_rls_power_out);
         if (in.valid != 0u)
         {
@@ -1519,7 +1566,7 @@ static void ChassisRlsUpdate(float dt_s)
         in.w_radps = obs.control_w;
         in.pitch_rad = obs.control_pitch;
         in.roll_rad = obs.control_roll;
-        in.valid = (uint8_t)((g_chassis_enabled != 0u) && (motors_fresh != 0u) &&
+        in.valid = (uint8_t)((g_chassis_enabled != 0u) && (all_motors_fresh != 0u) &&
                              (obs.control_att_valid != 0u) && (obs.control_vel_valid != 0u) &&
                              (obs.valid != 0u) && (obs.update_ok != 0u));
         LibRlsChassisUpdate(&in, &s_rls_chassis_out);
@@ -1547,12 +1594,15 @@ static void ChassisRlsUpdate(float dt_s)
 }
 
 /* RLS 专用 VOFA 帧：只发拟合出的参数（附带更新计数/有效标志，不发预测）。
- * CH1~4   功率: Kt_w, Kt_s, k1, k2
+ * CH1~4   功率: Kt_w, k1, k2, k3（k3 为手动静态项）
  * CH5~13  整车: mass_x, mass_y, Jz, Fc_x, B_x, Fc_y, B_y, Fc_z, B_z
  * CH14~25 舵向: LF/LB/RB/RF 各自的 J, B, Fc
  * CH26~33 更新计数: power, chassis x/y/yaw, steer LF/LB/RB/RF
  * CH34~39 标志: power valid, chassis valid, steer valid_mask,
  *               power frozen, chassis frozen mask, steer frozen mask
+ * CH40~43 功率静态标定: chassis_power_w, cal_done, cal_count, cal_avg_w
+ * CH44~48 功率预测: predicted_power_w, mechanical_wheel_w, speed_loss_w,
+ *                    copper_loss_w, innovation_w
  * CH65~67 CPU 占用。 */
 static void __attribute__((unused)) ChassisVofaRlsSend(void)
 {
@@ -1565,9 +1615,9 @@ static void __attribute__((unused)) ChassisVofaRlsSend(void)
     }
 
     VofaSetChannel(1, s_rls_power_out.kt_wheel_nm_per_a);
-    VofaSetChannel(2, s_rls_power_out.kt_steer_nm_per_a);
-    VofaSetChannel(3, s_rls_power_out.k1_w_per_radps);
-    VofaSetChannel(4, s_rls_power_out.k2_w_per_a2);
+    VofaSetChannel(2, s_rls_power_out.k1_w_per_radps);
+    VofaSetChannel(3, s_rls_power_out.k2_w_per_a2);
+    VofaSetChannel(4, s_rls_power_out.k3_idle_w);
 
     VofaSetChannel(5, s_rls_chassis_out.mass_x_kg);
     VofaSetChannel(6, s_rls_chassis_out.mass_y_kg);
@@ -1612,6 +1662,21 @@ static void __attribute__((unused)) ChassisVofaRlsSend(void)
     VofaSetChannel(37, (float)s_rls_power_out.frozen);
     VofaSetChannel(38, (float)chassis_frozen);
     VofaSetChannel(39, (float)steer_frozen);
+    VofaSetChannel(40, g_super_cap_data.chassis_power_w);
+    VofaSetChannel(41, (float)s_power_cal_done);
+    VofaSetChannel(42, (float)s_power_cal_count);
+    if (s_power_cal_count > 0u)
+    {
+        VofaSetChannel(43, s_power_cal_sum_w / (float)s_power_cal_count);
+    }
+    if ((APP_RLS_POWER_PREDICT_ENABLE != 0u) && (s_power_cal_done != 0u))
+    {
+        VofaSetChannel(44, s_rls_power_out.predicted_power_w);
+        VofaSetChannel(45, s_rls_power_out.mechanical_wheel_w);
+        VofaSetChannel(46, s_rls_power_out.speed_loss_w);
+        VofaSetChannel(47, s_rls_power_out.copper_loss_w);
+        VofaSetChannel(48, s_rls_power_out.innovation_w);
+    }
 
     ChassisVofaSetCpuChannels();
     VofaSend();

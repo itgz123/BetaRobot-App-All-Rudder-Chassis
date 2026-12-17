@@ -1,12 +1,12 @@
-# robot_def.h / app_parameter.h 参数来源与 RLS 辨识依赖
+# robot_def.h / app_parameter.h / app_rls_parameter.h 参数来源与 RLS 辨识依赖
 
-> 基线：`app/all_rudder_chassis/robot_def.h`、`app/all_rudder_chassis/app_parameter.h`，2026-12-16 当前代码。
+> 基线：`app/all_rudder_chassis/robot_def.h`、`app/all_rudder_chassis/app_parameter.h`、`app/all_rudder_chassis/app_rls_parameter.h`，2026-12-17 当前代码。
 >
 > 本文只做参数台账和 RLS 依赖说明，不改控制代码。来源判断以代码注释、原有标定/辨识记录为依据；没有明确证据的项标记为 `CONFIRM`（需要机械/整车侧确认），不做猜测。
 >
-> 覆盖核对：`robot_def.h` 的 74 个 `#define`、`app_parameter.h` 的 148 个 `#define`（含两个 include guard）已逐项核对，全部出现在本文。
+> 覆盖核对：`robot_def.h` 的 74 个 `#define`、`app_parameter.h` 的 148 个 `#define`、`app_rls_parameter.h` 的 29 个 `#define`（均含 include guard）已逐项核对；参数表不含 3 个 include guard，共 248 项。
 >
-> 需要逐项填写“来源”的扁平表见 [parameter_source_table.md](parameter_source_table.md)（220 项，来源已填并按来源分区），同内容 CSV 见 [parameter_source_table.csv](parameter_source_table.csv)；当前硬件下的数据/RLS 可用性见 [rls_plan_and_data_analysis.md](rls_plan_and_data_analysis.md)。
+> 需要逐项填写“来源”的扁平表见 [parameter_source_table.md](parameter_source_table.md)（248 项，来源已填并按来源分区），同内容 CSV 见 [parameter_source_table.csv](parameter_source_table.csv)；当前硬件下的数据/RLS 可用性见 [rls_plan_and_data_analysis.md](rls_plan_and_data_analysis.md)。
 
 ## 0. 分类标签
 
@@ -76,8 +76,8 @@
 | 参数 | 当前值 | 可能模型/用途 | 依赖的测量数据 | 当前可用性与缺口 |
 |---|---:|---|---|---|
 | `APP_CHASSIS_QP_MU` | 0.7 | QP 摩擦约束 `abs(F_i) ≤ μ·N_i`；当前是全局 μ，作用到 4 轮 | 逐轮实际轮胎力/驱动力、法向力 `N_i`、轮速/车体速度、滑移率/侧偏、舵角、`conf`、电机电流/扭矩；滑移/打滑或大力制动/转向试验 | 当前有模型 N、conf、请求 W 和分配结果；**没有实测轮胎力/逐轮电流扭矩**；称重未接入；若按全局 μ 做 RLS，需要先决定用轮速-IMU 差、滑移率还是最大力标定 |
-| `APP_WHEEL_TORQUE_CONSTANT` | 0.02 Nm/A | 电机反馈电流→扭矩；也可作功率模型中的 Kt；`control.md` 提到“RLS 功率-拟合轮向电机扭矩常数” | 实测电机电流/功率、转速、母线/超容输入功率、电压、温度；功率模型 `P = Στ·ω + k1Σabs(ω) + k2Στ² + k3`；需要台架或整车恒速/加减速工况 | 超容反馈 `chassis_power_w`/`referee_power_w`/`chassis_power_limit_w` 在固件中有，**当前控制 VOFA 未记录**；逐轮电机 `current/torque/speed/temperature` 在固件中可用（`g_chassis_wheel_data`），也未上 VOFA；旧 `other/rls_底盘接入分析.md` 是半舵版、当时没有功率源，本次全舵要按超容重新设计 |
-| `CHASSIS_CG_HEIGHT` | 0.10 m | 载荷转移 `ΔN = m·a·h/(2·L或T)`；当前 `APP_CHASSIS_QP_LOAD_TRANSFER=1` 使用 | 4 轮实测支持力（称重传感器）与 `ax/ay`、质量；当前无称重不能可靠辨识；需要加速/制动/转向工况 | **称重驱动当前未接入**（`AppChassisObserverSetFnStatic` 占位，`fn_static_valid` 为 0）；当前 N 只是名义质量+CG 模型；因此现在不能用现有 N 反推 CG；需先接入称重 |
+| `APP_WHEEL_TORQUE_CONSTANT` | 0.02 Nm/A | 电机反馈电流→扭矩；也可作功率模型中的 Kt；`control.md` 提到“RLS 功率-拟合轮向电机扭矩常数” | 实测电机电流/功率、转速、母线/超容输入功率、电压、温度；功率模型只对 4 个轮向：`P = Kt_w·Σ(I·ω) + k1Σabs(ω) + k2ΣI² + k3`；需要台架或整车恒速/加减速工况 | 超容反馈 `chassis_power_w`/`referee_power_w`/`chassis_power_limit_w` 在固件中有，**当前控制 VOFA 未记录**；逐轮电机 `current/torque/speed/temperature` 在固件中可用（`g_chassis_wheel_data`），也未上 VOFA；旧 `other/rls_底盘接入分析.md` 是半舵版、当时没有功率源，本次全舵要按超容重新设计 |
+| `CHASSIS_CG_HEIGHT` | 0.10 m | 载荷转移 `ΔN = m·a·h/(2·L或T)`；当前 `APP_CHASSIS_QP_LOAD_TRANSFER=1` 使用 | 4 轮实测支持力（称重传感器）与 `ax/ay`、质量；当前无称重不能可靠辨识；需要加速/制动/转向工况 | **称重驱动当前未接入**；app 现用 4 轮标称质量 × g 生成 `fn_static`（`fn_static_valid=1`），当前 N 仍只是名义质量+CG 模型；因此现在不能用现有 N 反推 CG；需先接入称重 |
 | `APP_CHASSIS_MASS_LF`、`APP_CHASSIS_MASS_LB`、`APP_CHASSIS_MASS_RB`、`APP_CHASSIS_MASS_RF`、`APP_CHASSIS_MASS_ALL` | 每轮 3.5 kg，总 14 kg | 质量/重力前馈、静态 N 回退、载荷转移；潜在有效质量 RLS | 4 轮静载/称重、整车称重、加速度/力激励；若用 RLS，需要实际 W 加速度 | 当前无称重输入；质量来源已确认 SW（3.5/轮、总 14kg）；称重/载荷仍可作 RLS 校验；RLS 质量需先有实测力矩/加速度 |
 | `CHASSIS_IMU_GYRO_BIAS_TEMPCO_X`、`CHASSIS_IMU_GYRO_BIAS_TEMPCO_Y`、`CHASSIS_IMU_GYRO_BIAS_TEMPCO_Z` | 0 | 陀螺零偏温漂 `b(T)=b0+tc·(T-Tref)`；可与 `CHASSIS_IMU_GYRO_BIAS_*`、`APP_IMU_TEMP_REF_C` 配套 | 静止/准静态陀螺原始值 + IMU 温度，长时自热（建议 30~60 min，温差 >3 ℃）；或在线 ESKF 估计 | 当前 `APP_IMU_BIAS_EST_DISABLE=1` 冻结零偏；现有标定仅 1.88 ℃ 温差，报告明确未拟合 tempco；IMU 温度在 BMI088 驱动中可得但当前未上控制 VOFA |
 | `APP_CHASSIS_ESKF_ACC_SCALE` | 1.0 | 加速度计量测尺度；当前未标，静态 `abs(acc)` 约 9.60~9.63，约为 1g 的 0.98 | 静止已知重力（多姿态）、加速度计零偏/尺度；或和 RLS 一起做尺度校正 | 当前没有标定值；`data/1` 记录未标；它会影响载荷转移/质量/力 RLS；建议先做静态加速度标定 |
@@ -92,7 +92,7 @@
 | 候选新参数 | 模型/用途 | 依赖的测量数据 | 现状/建议 |
 |---|---|---|---|
 | 逐轮滚动阻力 `Fc_i`、`B_i`、`bias_i` | 旧半舵 RLS 文档的逐轮模型：`(τ_L+τ_R)/R = m_eff·a + Fc·sign(v) + B·v + bias`；Fc/B 做前馈，bias 只诊断 | 逐轮电机实测 `current/torque/speed`、轮速/加速度、车体加速度；舵角/速度差门控；双向多速度段 | 当前固件逐轮 `g_chassis_wheel_data` 已有电流/扭矩/温度/速度，但未上 VOFA；当前参数文件只有车体广义 Fric_x/y/mz，若走逐轮 RLS 需要新参数和映射 |
-| 功率模型 `k1`、`k2`、`k3`（及可能 Kt） | `P = Στ·ω + k1Σabs(ω) + k2Στ² + k3`；功率预测/限幅/超容管理 | 实测底盘功率（超容 `chassis_power_w`/`referee_power_w`；或裁判/功率模块）、逐轮/舵电机 τ、ω、电压/电流、温度；需要足够转速/力矩激励 | 当前 QP 无功率约束；超容反馈已有功率字段但还不在控制 VOFA；建议先加功率日志，再做 k1/k2/k3 辨识。注意功率模型是经验模型，不是电机扭矩常数的直接替代；Kt 误差会与 k1/k2 混淆 |
+| 功率模型 `k1`、`k2`、`k3`（及可能 Kt） | `P = Στ·ω + k1Σabs(ω) + k2Στ² + k3`；功率预测/限幅/超容管理 | 实测 4 轮功率（超容 `chassis_power_w`；或裁判/功率模块）、4 轮 τ、ω、电压/电流、温度；舵向电流/速度不进入功率模型；需要足够转速/力矩激励 | 当前 QP 无功率约束；超容反馈已有功率字段但还不在控制 VOFA；建议先加功率日志，再做 k1/k2/k3 辨识。注意功率模型是经验模型，不是电机扭矩常数的直接替代；Kt 误差会与 k1/k2 混淆 |
 | 舵向轴摩擦 `Fc_steer`、`B_steer` | `τ = Fc + B·abs(ω)`，舵向摩擦前馈/诊断 | 舵向电流/电压、舵向速度/角度、温度、正反双向扫描 | 当前转向参数只有 PID，没有舵向摩擦参数；舵电机电流/速度在固件中可用，但未上 VOFA；需要单独的扫描/门控 |
 | 实际逐轮力/广义力 | `W_actual` 由电机电流/扭矩、舵角、轮半径/减速比换算；RLS 的观测量应优先用实测，不用 PID 输出/请求 W | 逐轮电流/扭矩/温度、舵角、轮速；轮径/减速比/Kt 必须先统一 | 当前控制 VOFA 的 `CH25~40` 是分配输出，不是实测；这是当前 RLS 的最大缺口之一 |
 
@@ -108,8 +108,8 @@
 | 车体加速度 ax/ay | ESKF `acc_filt` | CH56~57 | CH21~23 | 可用；`APP_CHASSIS_ESKF_ACC_SCALE=1.0`，尺度未标 |
 | IMU 机体系 gyro / acc | BMI088 + preproc/ESKF | 不直接有（只 acc_filt） | CH58~63 | 固件可用，需加日志；温漂/尺度待标定 |
 | IMU 温度 | BMI088 驱动 `temperature` | 不直接有 | 不直接有 | 固件可用，需加日志；用于 tempco RLS |
-| 4 轮法向力 N | `obs.fn_dynamic` / 控制模块 | CH13~16 | CH40~47（静态/动态） | 当前静态 N 无称重（`fn_static_valid=0`），是模型/占位；做 CG/载荷/μ RLS 前需接入称重 |
-| 4 轮静态称重 Fn_static | `AppChassisObserverSetFnStatic` / `obs.fn_static` | 不直接有 | CH40~43（当前 0/无效） | **称重驱动未接入**；需要补驱动 |
+| 4 轮法向力 N | `obs.fn_dynamic` / 控制模块 | CH13~16 | CH40~47（静态/动态） | 当前静态 N = 4 轮标称质量 × g（`fn_static_valid=1`），不是实测；做 CG/载荷/μ RLS 前需接入称重 |
+| 4 轮静态称重 Fn_static | `obs.fn_static`（app 当前 = 标称质量 × g） | 不直接有 | CH40~43（当前有效） | **称重驱动未接入**；当前是 SW 质量推算，不是实测 |
 | 超容功率/能量 | `g_super_cap_data`：`chassis_power_w`、`referee_power_w`、`chassis_power_limit_w`、`cap_energy_percent` | 不直接有 | 不直接有 | 固件可用，需加日志；这是功率 RLS/功率限幅的关键 y；旧半舵文档“没有功率源”在当前全舵不再成立 |
 | 电机/舵机温度 | `DrvDJIMotorBroadcastData_s.temperature` | 不直接有 | 不直接有 | 固件可用；可用于热模型/限幅 |
 | 实际广义力 / 逐轮轮胎力 | 由逐轮电流/扭矩 + 舵角 + 几何换算 | 当前没有 | 当前没有 | 需要新建/计算并记录；是摩擦/质量/惯量 RLS 的实测 y |
@@ -127,7 +127,7 @@
 2. **加速度计尺度/零偏**：当前 `APP_CHASSIS_ESKF_ACC_SCALE=1.0`，静态 `abs(acc)` 约 9.60~9.63 m/s²；先做静态多姿态标定，再用于载荷转移/质量/力 RLS。
 3. **陀螺温漂**：当前只有 15.13 ℃ 常零偏、tempco=0；`APP_IMU_BIAS_EST_DISABLE=1` 冻结。若要做长时间 yaw 惯量/摩擦 RLS，建议 30~60 min 自热扫温（>3 ℃）或打开在线零偏估计。
 4. **Kt/功率换算**：`APP_WHEEL_TORQUE_CONSTANT=0.02` 是手动/手册值；功率模型和逐轮扭矩反馈都依赖它。若要 RLS 功率/Kt，需要超容功率日志 + 电机电流/转速同步日志。
-5. **称重/质量/CG**：当前称重驱动未接入，`fn_static_valid=0`；质量来源已确认 SW（3.5 kg/轮、总 14kg）；CG 0.10 m 仍待确认（非 SW）。做载荷转移/μ/质量 RLS 前，先把称重接入或确定 CG 来源。
+5. **称重/质量/CG**：当前称重驱动未接入；`fn_static` 已由 4 轮标称质量 × g 计算并置有效，但不是实测。质量来源已确认 SW（3.5 kg/轮、总 14kg）；CG 0.10 m 仍待确认（非 SW）。做载荷转移/μ/质量 RLS 前，先把称重接入或确定 CG 来源。
 6. **总量功率/功率源**：当前 QP 无功率约束；超容反馈已有 `chassis_power_w`/`referee_power_w`，但控制 VOFA 未记录；若下一步要功率 RLS 或功率限幅，建议先把功率/电机电流/转速日志补上，并明确 `chassis_power_w`、`referee_power_w`、`chassis_power_limit_w` 的用法。
 7. **RLS 模型选择**：当前 `APP_CHASSIS_FRIC_*` 是**车体广义摩擦**；旧 `other/rls_底盘接入分析.md` 是**逐轮滚动阻力**模型。两者观测量、参数数量和几何假设不同，下一步应先决定做哪一种，或者两者并行但用途分开。
 8. **功率模型参数**：当前两个参数文件没有功率模型 `k1/k2/k3`；旧半舵文档的功率 RLS 需实测输入功率，当前全舵有超容功率反馈，已用于功率 RLS 拟合；VOFA RLS 帧目前只发拟合参数，不把功率本身发出。`control.md` 的功率约束/超容能量管理还需要新的功率参数和 QP 行。
@@ -223,14 +223,14 @@
    - 车体广义 `Fx/Fy/Mz`：直接对应现有 `APP_CHASSIS_FRIC_*`，但需要实测 W/加速度；
    - 逐轮 `Fc/B/bias`：材料/测点和门控更符合旧半舵 RLS 文档，但需要新增逐轮参数/前馈映射；
    - 两者不建议同时作为控制前馈，否则会重复补偿。
-3. **补齐观测日志**：逐轮电机 `current/torque/speed/temperature`、舵向 `current/speed`、超容 `chassis_power_w/referee_power_w/chassis_power_limit_w/cap_energy_percent`、IMU 温度、称重 4 轮静载；当前 CONTROL 帧只含请求/分配 W 和模型 N，不够做实测 RLS。
-4. **称重驱动**：`fn_static` 当前是 0/无效占位；做质量/CG/载荷转移/μ RLS 前必须先接入 4 路称重，或者明确用 SW/整车厂数据。
-5. **功率 RLS**：当前两个参数文件没有 `k1/k2/k3`；如果下一步要做总功率约束/超容管理，先引功率参数并记录超容功率与电机 τ/ω；功率模型是经验模型，需和 Kt 标定分开做。
+3. **补齐观测日志**：逐轮电机 `current/torque/speed/temperature`、舵向 `current/speed`、超容 `chassis_power_w/referee_power_w/chassis_power_limit_w/cap_energy_percent`、IMU 温度、称重 4 轮静载（当前为标称质量推算）；当前 CONTROL 帧只含请求/分配 W 和模型 N，不够做实测 RLS。
+4. **称重驱动**：`fn_static` 当前是 4 轮标称质量 × g（有效但非实测）；做质量/CG/载荷转移/μ RLS 前仍建议接入 4 路称重，或者明确用 SW/整车厂数据。
+5. **功率 RLS**：功率模型 `k1/k2` 由 RLS 拟合，`k3` 由 app 自动静态标定，不再需要新增 robot/app 宏；执行参数和标定阈值在 `app_rls_parameter.h`。超容功率只测 4 轮向；记录超容功率与 4 轮 τ/ω（舵向不进功率模型）；功率模型是经验模型，需和 Kt 标定分开做。
 6. **RLS 采样与门控**：参考 `other/rls_底盘接入分析.md` 的方法（低速/加速度门控、双向多速度段、同一低通、用实测扭矩而非 PID 输出、明确遗忘因子/参数区间/失败冻结）。该文档是半舵版，当前全舵要按 4 轮/称重/超容重新适配。
 
 ## 6. 证据与参考
 
-- 参数文件：[robot_def.h](../robot_def.h)、[app_parameter.h](../app_parameter.h)
+- 参数文件：[robot_def.h](../robot_def.h)、[app_parameter.h](../app_parameter.h)、[app_rls_parameter.h](../app_rls_parameter.h)
 - 底盘陀螺零偏：[chassis_calibration_2026-12-14.md](../../../../data/1/analysis/chassis_calibration_2026-12-14.md)
 - 底盘 IMU 杆臂/轮速-陀螺 7% 尺度：[lever_arm_2026-12-14.md](../../../../data/1/analysis/lever_arm_2026-12-14.md)
 - 轮速/陀螺尺度仿真记录：[chassis_eskf_2026-12-15/README.md](../../../../data/1/analysis/chassis_eskf_2026-12-15/README.md)
@@ -256,3 +256,40 @@
 7. 下一步 RLS 做“车体广义摩擦”还是“逐轮滚动阻力”，或者两者分开做？
 8. 功率 RLS 是否要纳入超容 `chassis_power_w`/`referee_power_w` 和功率模型 `k1/k2/k3`？
 9. 称重驱动是否近期接入？它是 CG/质量/载荷转移/μ RLS 的前置条件。
+
+## 8. RLS 专用参数头（app_rls_parameter.h）
+
+> 功率 RLS 的归一化尺度等于最后收敛的 Kt/k1/k2，初始 θ 均为 1.0；`APP_RLS_POWER_PARAM_MIN/MAX=0.8/1.2` 把三个参数限制在各自最终值的 ±20%。
+
+`app_rls_parameter.h` 放 RLS 调度、更新/预测开关、功率静态标定阈值、归一化尺度、功率启动值和参数限幅；不放入 `robot_def.h` / `app_parameter.h`，避免两个主参数头继续膨胀。
+
+| 宏 | 当前值 | 来源 | 用途 |
+|---|---:|---|---|
+| `APP_RLS_UPDATE_PERIOD_S` | `0.02f` | `调参` | 500Hz 控制任务中每 20ms 更新一次 |
+| `APP_RLS_POWER_UPDATE_ENABLE` | `1u` | `调参` | 功率 RLS 更新使能 |
+| `APP_RLS_CHASSIS_UPDATE_ENABLE` | `0u` | `调参` | 当前暂搁置整车 RLS |
+| `APP_RLS_STEER_UPDATE_ENABLE` | `0u` | `调参` | 当前暂搁置舵向 RLS |
+| `APP_RLS_POWER_PREDICT_ENABLE` | `1u` | `调参` | 功率 RLS 预测输出使能 |
+| `APP_RLS_POWER_STATIC_CAL_ENABLE` | `1u` | `调参` | 静止静态功率自动标定使能 |
+| `APP_RLS_POWER_STATIC_CAL_CURRENT_MAX_A` | `0.3f` | `调参` | 静态标定电流上限 |
+| `APP_RLS_POWER_STATIC_CAL_SPEED_MAX_RADPS` | `0.5f` | `调参` | 静态标定速度上限 |
+| `APP_RLS_POWER_STATIC_CAL_SAMPLES` | `50u` | `调参` | 连续 1 s 标定样本数 |
+| `APP_RLS_POWER_STATIC_K3_MIN_W` | `0.0f` | `调参` | 静态功率平均值下限 |
+| `APP_RLS_POWER_KT_SCALE_NM_PER_A` | `0.02f` | `调参` | 功率 Kt 归一化尺度 |
+| `APP_RLS_POWER_K1_SCALE_W_PER_RADPS` | `0.01f` | `调参` | 功率 k1 归一化尺度 |
+| `APP_RLS_POWER_K2_SCALE_W_PER_A2` | `0.1f` | `调参` | 功率 k2 归一化尺度 |
+| `APP_RLS_CHASSIS_MASS_SCALE_KG` | `10.0f` | `调参` | 整车质量归一化尺度 |
+| `APP_RLS_CHASSIS_FC_SCALE_N` | `10.0f` | `调参` | 整车 Fc 归一化尺度 |
+| `APP_RLS_CHASSIS_B_SCALE_NS_PER_M` | `1.0f` | `调参` | 整车 B 归一化尺度 |
+| `APP_RLS_CHASSIS_J_SCALE_KGM2` | `1.0f` | `调参` | 整车 Jz 归一化尺度 |
+| `APP_RLS_CHASSIS_FC_Z_SCALE_NM` | `1.0f` | `调参` | 整车 Fc_z 归一化尺度 |
+| `APP_RLS_CHASSIS_B_Z_SCALE_NMS_PER_RAD` | `0.1f` | `调参` | 整车 B_z 归一化尺度 |
+| `APP_RLS_STEER_J_SCALE_KGM2` | `0.01f` | `调参` | 舵向 J 归一化尺度 |
+| `APP_RLS_STEER_B_SCALE_NMS_PER_RAD` | `0.1f` | `调参` | 舵向 B 归一化尺度 |
+| `APP_RLS_STEER_FC_SCALE_NM` | `0.1f` | `调参` | 舵向 Fc 归一化尺度 |
+| `APP_RLS_POWER_KT_INIT_NM_PER_A` | `0.018212f` | `调参` | 功率 Kt 启动/限幅基准 |
+| `APP_RLS_POWER_K1_INIT_W_PER_RADPS` | `0.009214f` | `调参` | 功率 k1 启动/限幅基准 |
+| `APP_RLS_POWER_K2_INIT_W_PER_A2` | `0.134873f` | `调参` | 功率 k2 启动/限幅基准 |
+| `APP_RLS_POWER_K3_INIT_W` | `4.237813f` | `调参` | 静态 k3 初值 |
+| `APP_RLS_POWER_PARAM_MIN` | `0.8f` | `调参` | 功率 RLS 归一化下限 |
+| `APP_RLS_POWER_PARAM_MAX` | `1.2f` | `调参` | 功率 RLS 归一化上限 |
