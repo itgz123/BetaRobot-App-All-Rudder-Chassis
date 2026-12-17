@@ -1,6 +1,6 @@
 /**
  * @file appdrvlib_chassis_qp_alloc.c
- * @brief 全舵底盘 control.md §3：闭环力控 + 最小范数/QP 力分配（DAQP，单精度）
+ * @brief 全舵底盘 control.md §3：广义力 W → 4 轮轮缘力矩分配（DAQP，单精度）
  *
  * ============================ 低层：QP 分配 ============================
  * 决策变量 x = [d0..d3, l0..l3]（LF/LB/RB/RF 的驱动行力、侧向行力，单位 N）。
@@ -15,13 +15,10 @@
  * QP 无解：沿无约束最小范数方向 x0 求最大统一缩放 s（0..1），输出 s·x0；
  *           这只是诊断输出（qp_feasible=0），当前不接入电机控制。
  *
- * ============================ 上层：§3 力控 ============================
- * control.md §3 已实现部分都在本文件：
- *   - 云台指令 → 车体系 vx/vy/w + yaw 双环（外环角度 PID、内环 w PID）；
- *   - 质量/惯量/重力/摩擦前馈；
- *   - 3 个力控 PID → W；
- *   - 4 轮法向支持力（静态 + 载荷转移，再乘 ESKF 置信度）；
- *   - 最小范数/QP 两路并行计算 → 按宏选择送电机结果（当前只允许 MIN_NORM）。
+ * ======================== 上层：广义力 → 轮缘力矩 ========================
+ * 本模块只做分配：输入广义力 W + 舵角 + 4 轮法向支持力，输出最小范数/QP 两路
+ * 结果并按宏选择送电机的 selected。闭环控制（云台指令、yaw 双环、前馈、
+ * vx/vy 速度误差矢量 PID、w PID、法向力）在 appdrvlib_chassis_force_ctrl。
  * §1 舵角逆解/正解、§2 舵向电机 PID/驱动输出仍在 app_chassis。
  *
  * 宏（app_parameter.h）：
@@ -46,8 +43,6 @@
 #endif
 #else
 #include "app_parameter.h"
-#include "robot_def.h"
-#include "app.h" /* chassis_mode */
 #endif
 
 #if (CHASSIS_ALLOCATOR_COMPUTE_QP != 0)
@@ -434,7 +429,7 @@ int8_t AppDrvLibChassisQpAllocSolve(const LibChassisState_s *state,
 #endif /* CHASSIS_ALLOCATOR_COMPUTE_QP */
 
 /*============================================
- *              上层：§3 闭环力控
+ *        上层：广义力 → 4 轮轮缘力矩（最小范数/QP 选择）
  *============================================*/
 #ifndef APP_DRVLIB_CHASSIS_QP_ALLOC_HOST_TEST
 #if (CHASSIS_ALLOCATOR_COMPUTE_MIN_NORM == 0) && (CHASSIS_ALLOCATOR_COMPUTE_QP == 0)
@@ -452,17 +447,12 @@ int8_t AppDrvLibChassisQpAllocSolve(const LibChassisState_s *state,
 #error "未知的 CHASSIS_ALLOCATOR_OUTPUT_SELECT"
 #endif
 
-/* 轮序（与 app_chassis 的 AppWheel_e / lib_chassis 一致）：LF/LB/RB/RF */
-#define CTRL_WHEEL_LF 0
-#define CTRL_WHEEL_LB 1
-#define CTRL_WHEEL_RB 2
-#define CTRL_WHEEL_RF 3
-
 /*============================================
  *              内部工具
  *============================================*/
-static void ControlZeroAllocation(AppDrvLibChassisQpAllocControlData_s *d)
+static void AllocatorZeroData(AppDrvLibChassisAllocatorData_s *d)
 {
+    memset(d->steer_angle, 0, sizeof(d->steer_angle));
     memset(&d->min_norm, 0, sizeof(d->min_norm));
     d->min_norm_valid = 0u;
     memset(&d->qp, 0, sizeof(d->qp));
@@ -475,349 +465,58 @@ static void ControlZeroAllocation(AppDrvLibChassisQpAllocControlData_s *d)
     d->output_is_qp = 0u;
 }
 
-static void ControlUpdatePidDebug(AppDrvLibChassisQpAllocControlInstance_s *inst)
+/*============================================
+ *              对外接口
+ *============================================*/
+int8_t AppDrvLibChassisAllocatorInit(AppDrvLibChassisAllocatorInstance_s *inst,
+                                     const LibChassisConfig_s *chassis_cfg,
+                                     const AppDrvLibChassisQpAllocConfig_s *alloc_cfg)
 {
-    AppDrvLibChassisQpAllocControlData_s *d = &inst->data;
-    d->pid_vx_p = inst->pid_vx.p_out;
-    d->pid_vx_i = inst->pid_vx.i_out;
-    d->pid_vy_p = inst->pid_vy.p_out;
-    d->pid_vy_i = inst->pid_vy.i_out;
-    d->pid_w_p = inst->pid_w.p_out;
-    d->pid_w_i = inst->pid_w.i_out;
-    d->pid_w_d = inst->pid_w.d_out;
-    d->pid_yaw_p = inst->pid_yaw_angle.p_out;
-    d->pid_yaw_i = inst->pid_yaw_angle.i_out;
-    d->pid_yaw_d = inst->pid_yaw_angle.d_out;
-}
-
-static void ControlPidInit(AppDrvLibChassisQpAllocControlInstance_s *inst)
-{
-    const PID_Init_Config_s vx_cfg = {
-        .kp = APP_CHASSIS_VX_KP,
-        .ki = APP_CHASSIS_VX_KI,
-        .kd = APP_CHASSIS_VX_KD,
-        .integral_limit = APP_CHASSIS_VX_I_LIMIT,
-        .deadband = APP_CHASSIS_VXY_DEADBAND,
-        .out_lpf_rc = APP_CHASSIS_VXY_OUT_LPF_RC,
-        .out_max = APP_CHASSIS_FX_MAX,
-        .out_min = -APP_CHASSIS_FX_MAX,
-        .config_mask = PID_ENABLE_INTEGRAL_LIMIT | PID_ENABLE_DEADBAND | PID_ENABLE_OUTPUT_FILTER | PID_ENABLE_OUTPUT_LIMIT,
-    };
-    const PID_Init_Config_s vy_cfg = {
-        .kp = APP_CHASSIS_VY_KP,
-        .ki = APP_CHASSIS_VY_KI,
-        .kd = APP_CHASSIS_VY_KD,
-        .integral_limit = APP_CHASSIS_VY_I_LIMIT,
-        .deadband = APP_CHASSIS_VXY_DEADBAND,
-        .out_lpf_rc = APP_CHASSIS_VXY_OUT_LPF_RC,
-        .out_max = APP_CHASSIS_FY_MAX,
-        .out_min = -APP_CHASSIS_FY_MAX,
-        .config_mask = PID_ENABLE_INTEGRAL_LIMIT | PID_ENABLE_DEADBAND | PID_ENABLE_OUTPUT_FILTER | PID_ENABLE_OUTPUT_LIMIT,
-    };
-    const PID_Init_Config_s yaw_angle_cfg = {
-        .kp = APP_CHASSIS_YAW_ANGLE_KP,
-        .ki = APP_CHASSIS_YAW_ANGLE_KI,
-        .kd = APP_CHASSIS_YAW_ANGLE_KD,
-        .integral_limit = APP_CHASSIS_YAW_ANGLE_I_LIMIT,
-        .deadband = APP_CHASSIS_YAW_ANGLE_PID_DEADBAND, // 死区在 PID 外做，避免把前馈一起清零
-        .error_normalize_range = M_2PI,
-        .out_max = APP_CHASSIS_YAW_ANGLE_OUT_MAX,
-        .out_min = -APP_CHASSIS_YAW_ANGLE_OUT_MAX,
-        .config_mask = PID_ENABLE_INTEGRAL_LIMIT | PID_ENABLE_ERROR_NORMALIZE | PID_ENABLE_OUTPUT_LIMIT,
-    };
-    const PID_Init_Config_s w_cfg = {
-        .kp = APP_CHASSIS_W_KP,
-        .ki = APP_CHASSIS_W_KI,
-        .kd = APP_CHASSIS_W_KD,
-        .integral_limit = APP_CHASSIS_W_I_LIMIT,
-        .deadband = APP_CHASSIS_W_PID_DEADBAND, // yaw 不能开死区：lib_pid 死区分支会把积分清零
-        .out_lpf_rc = APP_CHASSIS_W_OUT_LPF_RC,
-        .out_max = APP_CHASSIS_MZ_MAX,
-        .out_min = -APP_CHASSIS_MZ_MAX,
-        .config_mask = PID_ENABLE_INTEGRAL_LIMIT | PID_ENABLE_OUTPUT_FILTER | PID_ENABLE_OUTPUT_LIMIT,
-    };
-
-    LibPIDInit(&inst->pid_vx, &vx_cfg);
-    LibPIDInit(&inst->pid_vy, &vy_cfg);
-    LibPIDInit(&inst->pid_w, &w_cfg);
-    LibPIDInit(&inst->pid_yaw_angle, &yaw_angle_cfg);
-    LibPIDReset(&inst->pid_vx);
-    LibPIDReset(&inst->pid_vy);
-    LibPIDReset(&inst->pid_w);
-    LibPIDReset(&inst->pid_yaw_angle);
-}
-
-/* 一阶低通：rc=0 时直通 */
-static float ControlFfLpf(float target, float state, float rc, float dt_s)
-{
-    if (rc <= 0.0f)
+    if (inst == NULL || chassis_cfg == NULL || alloc_cfg == NULL)
     {
-        return target;
+        return -1;
     }
-    const float a = dt_s / (rc + dt_s);
-    return state + (target - state) * a;
+    if (!(alloc_cfg->mu > 0.0f) || !(alloc_cfg->wheel_force_max_n > 0.0f))
+    {
+        return -1;
+    }
+
+    memset(inst, 0, sizeof(*inst));
+    inst->data.qp_wrench_scale = 1.0f;
+
+    if (LibChassisInit(&inst->chassis, chassis_cfg) != 0)
+    {
+        return -2;
+    }
+
+#if (CHASSIS_ALLOCATOR_COMPUTE_QP != 0)
+    inst->qp_ready = (uint8_t)((AppDrvLibChassisQpAllocInit(&inst->chassis, alloc_cfg) == 0) ? 1u : 0u);
+#else
+    inst->qp_ready = 0u;
+#endif
+    inst->data.qp_ready = inst->qp_ready;
+    return 0;
 }
 
-/* 前馈复位：与旧 app_chassis 的 ChassisFeedforwardReset 行为一致 */
-static void ControlFfReset(AppDrvLibChassisQpAllocControlInstance_s *inst,
-                           const AppDrvLibChassisEskfData_s *obs)
+void AppDrvLibChassisAllocatorSolve(AppDrvLibChassisAllocatorInstance_s *inst,
+                                    const LibChassisState_s *state,
+                                    const float normal_force[APP_DRVLIB_CHASSIS_QP_ALLOC_WHEEL_NUM],
+                                    vector3_t wrench)
 {
-    AppDrvLibChassisQpAllocControlData_s *d = &inst->data;
-
-    inst->ff_prev_vx_cmd = d->vx_cmd;
-    inst->ff_prev_vy_cmd = d->vy_cmd;
-    inst->ff_prev_w_cmd = d->w_cmd;
-    inst->ff_pitch_lpf = (obs != NULL) ? obs->control_pitch : 0.0f;
-    inst->ff_roll_lpf = (obs != NULL) ? obs->control_roll : 0.0f;
-    inst->ff_ax_lpf = 0.0f;
-    inst->ff_ay_lpf = 0.0f;
-    inst->ff_alpha_lpf = 0.0f;
-    inst->ff_primed = 1u;
-
-    d->ff_fx = 0.0f;
-    d->ff_fy = 0.0f;
-    d->ff_mz = 0.0f;
-    d->ff_mass_fx = 0.0f;
-    d->ff_mass_fy = 0.0f;
-    d->ff_gravity_fx = 0.0f;
-    d->ff_gravity_fy = 0.0f;
-    d->ff_inertia_mz = 0.0f;
-    d->ff_friction_fx = 0.0f;
-    d->ff_friction_fy = 0.0f;
-    d->ff_friction_mz = 0.0f;
-    d->ax_cmd = 0.0f;
-    d->ay_cmd = 0.0f;
-    d->alpha_cmd = 0.0f;
-    d->slope_pitch = inst->ff_pitch_lpf;
-    d->slope_roll = inst->ff_roll_lpf;
-}
-
-/* 前馈框架：
- *   Fx_ff = m*ax_cmd + m*g*sin(pitch) + Ffric_x
- *   Fy_ff = m*ay_cmd + m*g*sin(roll)  + Ffric_y
- *   Mz_ff = J*alpha_cmd + Mfric_z
- * 只有质量 m 先给非零；J 和摩擦系数都先给 0。 */
-static void ControlFfUpdate(AppDrvLibChassisQpAllocControlInstance_s *inst,
-                            const AppDrvLibChassisEskfData_s *obs,
-                            float dt_s)
-{
-    AppDrvLibChassisQpAllocControlData_s *d = &inst->data;
-
-    if (dt_s <= 0.0f)
+    if (inst == NULL || state == NULL || normal_force == NULL)
     {
         return;
     }
 
-    if (inst->ff_primed == 0u)
-    {
-        inst->ff_prev_vx_cmd = d->vx_cmd;
-        inst->ff_prev_vy_cmd = d->vy_cmd;
-        inst->ff_prev_w_cmd = d->w_cmd;
-        inst->ff_pitch_lpf = obs->control_pitch;
-        inst->ff_roll_lpf = obs->control_roll;
-        inst->ff_primed = 1u;
-    }
-
-    /* 指令加速度/角加速度：差分 + 限幅 + 低通，避免摇杆阶跃产生尖峰 */
-    const float ax_raw = Lib_Math_Clamp((d->vx_cmd - inst->ff_prev_vx_cmd) / dt_s,
-                                        -APP_CHASSIS_FF_ACC_MAX, APP_CHASSIS_FF_ACC_MAX);
-    const float ay_raw = Lib_Math_Clamp((d->vy_cmd - inst->ff_prev_vy_cmd) / dt_s,
-                                        -APP_CHASSIS_FF_ACC_MAX, APP_CHASSIS_FF_ACC_MAX);
-    const float alpha_raw = Lib_Math_Clamp((d->w_cmd - inst->ff_prev_w_cmd) / dt_s,
-                                           -APP_CHASSIS_FF_ALPHA_MAX, APP_CHASSIS_FF_ALPHA_MAX);
-
-    inst->ff_ax_lpf = ControlFfLpf(ax_raw, inst->ff_ax_lpf, APP_CHASSIS_FF_ACC_LPF_RC, dt_s);
-    inst->ff_ay_lpf = ControlFfLpf(ay_raw, inst->ff_ay_lpf, APP_CHASSIS_FF_ACC_LPF_RC, dt_s);
-    inst->ff_alpha_lpf = ControlFfLpf(alpha_raw, inst->ff_alpha_lpf, APP_CHASSIS_FF_ALPHA_LPF_RC, dt_s);
-
-    /* 坡度：只信控制姿态有效时的准静态 pitch/roll；慢低通压掉加减速污染 */
-    const float pitch_target = (obs->control_att_valid != 0u) ? obs->control_pitch : 0.0f;
-    const float roll_target = (obs->control_att_valid != 0u) ? obs->control_roll : 0.0f;
-    if ((Lib_Math_Fabs(inst->ff_ax_lpf) < APP_CHASSIS_SLOPE_ACC_GATE) &&
-        (Lib_Math_Fabs(inst->ff_ay_lpf) < APP_CHASSIS_SLOPE_ACC_GATE))
-    {
-        inst->ff_pitch_lpf = ControlFfLpf(pitch_target, inst->ff_pitch_lpf, APP_CHASSIS_SLOPE_LPF_RC, dt_s);
-        inst->ff_roll_lpf = ControlFfLpf(roll_target, inst->ff_roll_lpf, APP_CHASSIS_SLOPE_LPF_RC, dt_s);
-    }
-
-    /* 质量项 + 重力坡度项 */
-    d->ff_mass_fx = APP_CHASSIS_MASS_ALL * inst->ff_ax_lpf;
-    d->ff_mass_fy = APP_CHASSIS_MASS_ALL * inst->ff_ay_lpf;
-    d->ff_gravity_fx = APP_CHASSIS_MASS_ALL * APP_CHASSIS_GRAVITY * Lib_Math_Sin(inst->ff_pitch_lpf);
-    d->ff_gravity_fy = APP_CHASSIS_MASS_ALL * APP_CHASSIS_GRAVITY * Lib_Math_Sin(inst->ff_roll_lpf);
-
-    /* 惯量项 */
-    d->ff_inertia_mz = APP_CHASSIS_YAW_INERTIA * inst->ff_alpha_lpf;
-
-    /* 摩擦项：库仑 + 粘滞，方向取实测速度方向；系数为 0 时无作用 */
-    const float sgn_x = (obs->control_vx > 0.0f) ? 1.0f : ((obs->control_vx < 0.0f) ? -1.0f : 0.0f);
-    const float sgn_y = (obs->control_vy > 0.0f) ? 1.0f : ((obs->control_vy < 0.0f) ? -1.0f : 0.0f);
-    const float sgn_w = (obs->control_w > 0.0f) ? 1.0f : ((obs->control_w < 0.0f) ? -1.0f : 0.0f);
-    d->ff_friction_fx = sgn_x * APP_CHASSIS_FRIC_X_DRY_N + APP_CHASSIS_FRIC_X_VISCOUS * obs->control_vx;
-    d->ff_friction_fy = sgn_y * APP_CHASSIS_FRIC_Y_DRY_N + APP_CHASSIS_FRIC_Y_VISCOUS * obs->control_vy;
-    d->ff_friction_mz = sgn_w * APP_CHASSIS_FRIC_MZ_DRY_NM + APP_CHASSIS_FRIC_MZ_VISCOUS * obs->control_w;
-
-    d->ff_fx = d->ff_mass_fx + d->ff_gravity_fx + d->ff_friction_fx;
-    d->ff_fy = d->ff_mass_fy + d->ff_gravity_fy + d->ff_friction_fy;
-    d->ff_mz = d->ff_inertia_mz + d->ff_friction_mz;
-
-    d->ax_cmd = inst->ff_ax_lpf;
-    d->ay_cmd = inst->ff_ay_lpf;
-    d->alpha_cmd = inst->ff_alpha_lpf;
-    d->slope_pitch = inst->ff_pitch_lpf;
-    d->slope_roll = inst->ff_roll_lpf;
-
-    inst->ff_prev_vx_cmd = d->vx_cmd;
-    inst->ff_prev_vy_cmd = d->vy_cmd;
-    inst->ff_prev_w_cmd = d->w_cmd;
-}
-
-static void ControlForcePidUpdate(AppDrvLibChassisQpAllocControlInstance_s *inst,
-                                  const AppDrvLibChassisEskfData_s *obs,
-                                  float dt_s)
-{
-    AppDrvLibChassisQpAllocControlData_s *d = &inst->data;
-
-    d->wrench_fx = LibPIDCalculate(&inst->pid_vx, d->vx_cmd, obs->control_vx, d->ff_fx, dt_s);
-    d->wrench_fy = LibPIDCalculate(&inst->pid_vy, d->vy_cmd, obs->control_vy, d->ff_fy, dt_s);
-    d->wrench_mz = LibPIDCalculate(&inst->pid_w, d->w_cmd, obs->control_w, d->ff_mz, dt_s);
-}
-
-/* 力分配用每轮法向支持力：静态支持力 + 加速度载荷转移，再乘 ESKF 置信度。
- *   静态基准：有称重（support_valid）用 fn_static；否则用四轮质量分布 m_i·g。
- *   载荷转移：ax>0 向前加速 → 载荷后移；ay>0 向左加速/左转 → 载荷右移。
- *             每轮变化 = m·a·h/(2·轴距)、m·a·h/(2·轮距)（与 wheel_friction_cone
- *             的 4 轮公式一致；质心高度用 CHASSIS_CG_HEIGHT，轴距/轮距由几何取）。
- *   置信度：摩擦圆半径按 N_i·conf_i 收缩（打滑/掉线轮少出力）。
- * 某轮 N_i=0 时 QP 摩擦圆闭合，该轮只能出 0 力（这是有意的）。 */
-static void ControlNormalForceUpdate(AppDrvLibChassisQpAllocControlInstance_s *inst,
-                                     const AppDrvLibChassisEskfData_s *obs)
-{
-    AppDrvLibChassisQpAllocControlData_s *d = &inst->data;
-    float base[APP_DRVLIB_CHASSIS_QP_ALLOC_WHEEL_NUM];
-    float base_sum = 0.0f;
-
-    if (obs->support_valid != 0u)
-    {
-        for (uint8_t i = 0u; i < (uint8_t)APP_DRVLIB_CHASSIS_QP_ALLOC_WHEEL_NUM; i++)
-        {
-            base[i] = obs->fn_static[i];
-        }
-    }
-    else
-    {
-        base[CTRL_WHEEL_LF] = APP_CHASSIS_MASS_LF * APP_CHASSIS_GRAVITY;
-        base[CTRL_WHEEL_LB] = APP_CHASSIS_MASS_LB * APP_CHASSIS_GRAVITY;
-        base[CTRL_WHEEL_RB] = APP_CHASSIS_MASS_RB * APP_CHASSIS_GRAVITY;
-        base[CTRL_WHEEL_RF] = APP_CHASSIS_MASS_RF * APP_CHASSIS_GRAVITY;
-    }
-
-    for (uint8_t i = 0u; i < (uint8_t)APP_DRVLIB_CHASSIS_QP_ALLOC_WHEEL_NUM; i++)
-    {
-        if (!(base[i] > 0.0f))
-        {
-            base[i] = 0.0f;
-        }
-        base_sum += base[i];
-    }
-    if (base_sum <= 1e-3f)
-    {
-        /* 称重全 0/无效：退回名义质量分布，保证摩擦圆不会全闭 */
-        base[CTRL_WHEEL_LF] = APP_CHASSIS_MASS_LF * APP_CHASSIS_GRAVITY;
-        base[CTRL_WHEEL_LB] = APP_CHASSIS_MASS_LB * APP_CHASSIS_GRAVITY;
-        base[CTRL_WHEEL_RB] = APP_CHASSIS_MASS_RB * APP_CHASSIS_GRAVITY;
-        base[CTRL_WHEEL_RF] = APP_CHASSIS_MASS_RF * APP_CHASSIS_GRAVITY;
-        base_sum = 0.0f;
-        for (uint8_t i = 0u; i < (uint8_t)APP_DRVLIB_CHASSIS_QP_ALLOC_WHEEL_NUM; i++)
-        {
-            base_sum += base[i];
-        }
-    }
-
-    float fn[APP_DRVLIB_CHASSIS_QP_ALLOC_WHEEL_NUM];
-    for (uint8_t i = 0u; i < (uint8_t)APP_DRVLIB_CHASSIS_QP_ALLOC_WHEEL_NUM; i++)
-    {
-        fn[i] = base[i];
-    }
-
-#if (APP_CHASSIS_QP_LOAD_TRANSFER != 0u)
-    float ax = obs->acc_filt[0];
-    float ay = obs->acc_filt[1];
-    if (!isfinite(ax))
-    {
-        ax = 0.0f;
-    }
-    if (!isfinite(ay))
-    {
-        ay = 0.0f;
-    }
-    ax = Lib_Math_Clamp(ax, -APP_CHASSIS_FF_ACC_MAX, APP_CHASSIS_FF_ACC_MAX);
-    ay = Lib_Math_Clamp(ay, -APP_CHASSIS_FF_ACC_MAX, APP_CHASSIS_FF_ACC_MAX);
-
-    const float wheelbase = 2.0f * CHASSIS_HALF_LEN;
-    const float track = 2.0f * CHASSIS_HALF_WIDTH;
-    if ((wheelbase > 0.0f) && (track > 0.0f))
-    {
-        const float df_lon = APP_CHASSIS_MASS_ALL * ax * CHASSIS_CG_HEIGHT / (2.0f * wheelbase);
-        const float df_lat = APP_CHASSIS_MASS_ALL * ay * CHASSIS_CG_HEIGHT / (2.0f * track);
-        fn[CTRL_WHEEL_LF] = base[CTRL_WHEEL_LF] - df_lon - df_lat;
-        fn[CTRL_WHEEL_LB] = base[CTRL_WHEEL_LB] + df_lon - df_lat;
-        fn[CTRL_WHEEL_RB] = base[CTRL_WHEEL_RB] + df_lon + df_lat;
-        fn[CTRL_WHEEL_RF] = base[CTRL_WHEEL_RF] - df_lon + df_lat;
-    }
-#endif
-
-    float sum = 0.0f;
-    for (uint8_t i = 0u; i < (uint8_t)APP_DRVLIB_CHASSIS_QP_ALLOC_WHEEL_NUM; i++)
-    {
-        if (!(fn[i] > 0.0f))
-        {
-            fn[i] = 0.0f;
-        }
-        sum += fn[i];
-    }
-    if (sum > 1e-3f)
-    {
-        const float k = base_sum / sum;
-        for (uint8_t i = 0u; i < (uint8_t)APP_DRVLIB_CHASSIS_QP_ALLOC_WHEEL_NUM; i++)
-        {
-            fn[i] *= k;
-        }
-    }
-
-    for (uint8_t i = 0u; i < (uint8_t)APP_DRVLIB_CHASSIS_QP_ALLOC_WHEEL_NUM; i++)
-    {
-        float c = obs->conf[i];
-        if (!(c >= 0.0f))
-        {
-            c = 0.0f;
-        }
-        c = (c > 1.0f) ? 1.0f : c;
-        d->normal_force[i] = fn[i] * c;
-        d->friction_radius[i] = inst->mu * d->normal_force[i];
-        if (!(d->friction_radius[i] >= 0.0f))
-        {
-            d->friction_radius[i] = 0.0f;
-        }
-    }
-}
-
-static void ControlAllocate(AppDrvLibChassisQpAllocControlInstance_s *inst,
-                            const float steer_angle[APP_DRVLIB_CHASSIS_QP_ALLOC_WHEEL_NUM])
-{
-    AppDrvLibChassisQpAllocControlData_s *d = &inst->data;
-    ControlZeroAllocation(d);
+    AppDrvLibChassisAllocatorData_s *d = &inst->data;
+    AllocatorZeroData(d);
 
     LibChassisState_s st = {0};
     for (uint8_t i = 0u; i < (uint8_t)APP_DRVLIB_CHASSIS_QP_ALLOC_WHEEL_NUM; i++)
     {
-        st.steer_angle[i] = steer_angle[i];
+        st.steer_angle[i] = state->steer_angle[i];
+        d->steer_angle[i] = state->steer_angle[i];
     }
-    const vector3_t wrench = {
-        .x = d->wrench_fx,
-        .y = d->wrench_fy,
-        .z = d->wrench_mz,
-    };
 
 #if (CHASSIS_ALLOCATOR_COMPUTE_MIN_NORM != 0)
     if (LibChassisAllocateTorque(&inst->chassis, &st, wrench, &d->min_norm) == 0)
@@ -827,10 +526,10 @@ static void ControlAllocate(AppDrvLibChassisQpAllocControlInstance_s *inst,
 #endif
 
 #if (CHASSIS_ALLOCATOR_COMPUTE_QP != 0)
-    if (d->qp_ready != 0u)
+    if (inst->qp_ready != 0u)
     {
         AppDrvLibChassisQpAllocOutput_s qp_out;
-        if (AppDrvLibChassisQpAllocSolve(&st, d->normal_force, wrench, &qp_out) == 0)
+        if (AppDrvLibChassisQpAllocSolve(&st, normal_force, wrench, &qp_out) == 0)
         {
             d->qp = qp_out.torque;
             d->qp_valid = 1u;
@@ -843,6 +542,8 @@ static void ControlAllocate(AppDrvLibChassisQpAllocControlInstance_s *inst,
             d->qp_exit_flag = -100;
         }
     }
+#else
+    (void)normal_force;
 #endif
 
 #if (CHASSIS_ALLOCATOR_OUTPUT_SELECT == CHASSIS_ALLOCATOR_OUTPUT_MIN_NORM)
@@ -856,180 +557,20 @@ static void ControlAllocate(AppDrvLibChassisQpAllocControlInstance_s *inst,
 #endif
 }
 
-/*============================================
- *              对外接口
- *============================================*/
-int8_t AppDrvLibChassisQpAllocControlInit(AppDrvLibChassisQpAllocControlInstance_s *inst,
-                                          const LibChassisConfig_s *chassis_cfg,
-                                          const AppDrvLibChassisQpAllocConfig_s *alloc_cfg)
+void AppDrvLibChassisAllocatorClear(AppDrvLibChassisAllocatorInstance_s *inst)
 {
-    if (inst == NULL || chassis_cfg == NULL || alloc_cfg == NULL)
+    if (inst == NULL)
     {
-        return -1;
+        return;
     }
-    if (!(alloc_cfg->mu > 0.0f) || !(alloc_cfg->wheel_force_max_n > 0.0f))
-    {
-        return -1;
-    }
-
-    memset(inst, 0, sizeof(*inst));
-    inst->mu = alloc_cfg->mu;
-    inst->last_mode = (uint8_t)CHASSIS_MODE_STOP;
+    const uint8_t qp_ready = inst->data.qp_ready;
+    memset(&inst->data, 0, sizeof(inst->data));
+    inst->data.qp_ready = qp_ready;
     inst->data.qp_wrench_scale = 1.0f;
-
-    if (LibChassisInit(&inst->chassis, chassis_cfg) != 0)
-    {
-        return -2;
-    }
-
-    ControlPidInit(inst);
-
-#if (CHASSIS_ALLOCATOR_COMPUTE_QP != 0)
-    inst->data.qp_ready = (uint8_t)((AppDrvLibChassisQpAllocInit(&inst->chassis, alloc_cfg) == 0) ? 1u : 0u);
-#else
-    inst->data.qp_ready = 0u;
-#endif
-    return 0;
 }
 
-void AppDrvLibChassisQpAllocControlUpdateCommands(AppDrvLibChassisQpAllocControlInstance_s *inst,
-                                                  const AppDrvLibChassisQpAllocControlInput_s *in,
-                                                  float dt_s)
-{
-    if (inst == NULL || in == NULL)
-    {
-        return;
-    }
-
-    AppDrvLibChassisQpAllocControlData_s *d = &inst->data;
-    d->cmd_valid = 0u;
-    d->vx_cmd = 0.0f;
-    d->vy_cmd = 0.0f;
-    d->w_cmd = 0.0f;
-    d->yaw_err = 0.0f;
-    d->yaw_corr = 0.0f;
-
-    const chassis_mode mode = (chassis_mode)in->mode;
-    const uint8_t link_ok = (uint8_t)((in->comm_online != 0u) && (in->theta_valid != 0u));
-    const uint8_t effective_mode = (link_ok != 0u) ? in->mode : (uint8_t)CHASSIS_MODE_STOP;
-
-    /* 模式切换/链路异常恢复：清 yaw 姿态闭环（外环角度 + 内环 w）积分，
-     * 避免上一模式（尤其 GYRO）的积分残留到 HOLE/NORMAL。 */
-    if (effective_mode != inst->last_mode)
-    {
-        LibPIDReset(&inst->pid_yaw_angle);
-        LibPIDReset(&inst->pid_w);
-        inst->last_mode = effective_mode;
-    }
-
-    if ((link_ok == 0u) || (mode == CHASSIS_MODE_STOP))
-    {
-        LibPIDReset(&inst->pid_yaw_angle);
-        return;
-    }
-
-    const float c = Lib_Math_Cos(in->theta);
-    const float s = Lib_Math_Sin(in->theta);
-    d->vx_cmd = c * in->vx - s * in->vy;
-    d->vy_cmd = s * in->vx + c * in->vy;
-    d->w_ff = in->w;
-
-    if ((mode == CHASSIS_MODE_NORMAL) || (mode == CHASSIS_MODE_HOLE))
-    {
-        /* 外环角度 PID：θ_ref = 0（对齐云台指向），云台帧 w 作前馈。
-         * 死区在 PID 外做：死区内把误差置 0，前馈仍然保留。
-         * 符号：θ = θ_gimbal - θ_chassis，dθ/dt = -w；要让 θ→0，θ>0 时底盘必须正转。
-         * 因此外环 error 取 +θ。 */
-        float yaw_err = Lib_Math_WrapAngleNegPIToPI(in->theta - 0.0f);
-        if (Lib_Math_Fabs(yaw_err) < APP_CHASSIS_YAW_ANGLE_DEADZONE)
-        {
-            yaw_err = 0.0f;
-        }
-
-        /* setpoint - measure = (theta + yaw_err) - theta = yaw_err */
-        const float setpoint = in->theta + yaw_err;
-        d->w_cmd = LibPIDCalculate(&inst->pid_yaw_angle, setpoint, in->theta, d->w_ff, dt_s);
-        d->yaw_err = yaw_err;
-        d->yaw_corr = inst->pid_yaw_angle.p_out + inst->pid_yaw_angle.i_out + inst->pid_yaw_angle.d_out;
-    }
-    else if (mode == CHASSIS_MODE_GYRO)
-    {
-        /* 小陀螺：不做 yaw 角度对齐，直接给固定角速度；内环速率 PID 去跟。 */
-        LibPIDReset(&inst->pid_yaw_angle);
-        d->w_cmd = APP_CHASSIS_GYRO_W;
-    }
-    else
-    {
-        /* FREE：不跟随云台，也不主动自转 */
-        LibPIDReset(&inst->pid_yaw_angle);
-        d->w_cmd = 0.0f;
-    }
-
-    d->cmd_valid = 1u;
-}
-
-void AppDrvLibChassisQpAllocControlUpdateForce(AppDrvLibChassisQpAllocControlInstance_s *inst,
-                                               const AppDrvLibChassisQpAllocControlInput_s *in,
-                                               const AppDrvLibChassisEskfData_s *obs,
-                                               const float steer_angle[APP_DRVLIB_CHASSIS_QP_ALLOC_WHEEL_NUM],
-                                               float dt_s)
-{
-    if (inst == NULL || in == NULL || obs == NULL || steer_angle == NULL)
-    {
-        return;
-    }
-
-    AppDrvLibChassisQpAllocControlData_s *d = &inst->data;
-
-    for (uint8_t i = 0u; i < (uint8_t)APP_DRVLIB_CHASSIS_QP_ALLOC_WHEEL_NUM; i++)
-    {
-        d->alloc_steer_angle[i] = steer_angle[i];
-    }
-    d->vx_fb = obs->control_vx;
-    d->vy_fb = obs->control_vy;
-    d->w_fb = obs->control_w;
-
-    /* 法向力不依赖力控是否 block：始终按观测算，VOFA 能看到实际摩擦圆 */
-    ControlNormalForceUpdate(inst, obs);
-
-    uint8_t block = 0u;
-    if (in->comm_online == 0u)
-    {
-        block |= 0x01u;
-    }
-    if (in->theta_valid == 0u)
-    {
-        block |= 0x02u;
-    }
-    if (in->mode == (uint8_t)CHASSIS_MODE_STOP)
-    {
-        block |= 0x04u;
-    }
-    d->force_block = block;
-    d->force_run = (uint8_t)((block == 0u) ? 1u : 0u);
-
-    if (block != 0u)
-    {
-        LibPIDReset(&inst->pid_vx);
-        LibPIDReset(&inst->pid_vy);
-        LibPIDReset(&inst->pid_w);
-        ControlFfReset(inst, obs);
-        d->wrench_fx = 0.0f;
-        d->wrench_fy = 0.0f;
-        d->wrench_mz = 0.0f;
-        ControlZeroAllocation(d);
-        ControlUpdatePidDebug(inst);
-        return;
-    }
-
-    ControlFfUpdate(inst, obs, dt_s);
-    ControlForcePidUpdate(inst, obs, dt_s);
-    ControlAllocate(inst, steer_angle);
-    ControlUpdatePidDebug(inst);
-}
-
-const AppDrvLibChassisQpAllocControlData_s *AppDrvLibChassisQpAllocControlGetData(
-    const AppDrvLibChassisQpAllocControlInstance_s *inst)
+const AppDrvLibChassisAllocatorData_s *AppDrvLibChassisAllocatorGetData(
+    const AppDrvLibChassisAllocatorInstance_s *inst)
 {
     if (inst == NULL)
     {

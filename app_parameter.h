@@ -172,8 +172,7 @@
 /*============================================
  *              力控 PID 的零值项
  *============================================*/
-#define APP_CHASSIS_VX_KD 0.0f
-#define APP_CHASSIS_VY_KD 0.0f
+#define APP_CHASSIS_VXY_KD 0.0f
 #define APP_CHASSIS_W_KD 0.0f
 #define APP_CHASSIS_W_PID_DEADBAND 0.0f
 #define APP_CHASSIS_YAW_ANGLE_PID_DEADBAND 0.0f
@@ -272,17 +271,19 @@
 #define APP_CHASSIS_SLOPE_LPF_RC 1.0f     // s
 #define APP_CHASSIS_SLOPE_ACC_GATE 1.0f   // m/s²，超过此加速度时冻结坡度更新
 
-/* 3 个速度/角速度 PID → 广义力 W = (Fx [N], Fy [N], Mz [N·m])。
+/* vx/vy 速度误差矢量模长 PID + w 角速度 PID → 广义力 W = (Fx [N], Fy [N], Mz [N·m])。
+ * vx/vy 不是两个独立的 x/y PID：
+ *   e = (vx_cmd - vx_fb, vy_cmd - vy_fb)
+ *   |F_corr| = PID_vxy(|e|)，F_corr = |F_corr| · e / |e|
+ * 前馈矢量在 PID 外叠加；速度环输出限幅为修正力模长上限，最终水平合力再按
+ * APP_CHASSIS_FVXY_MAX 做矢量限幅。
  * 初值照抄 half_rudder_chassis/app_chassis_force 的力控参数，4 舵全舵需重调。 */
 /* 加质量/坡度前馈后，闭环只负责修模型误差，速度环增益从 1000/80 降到
  * 200/10；yaw 内环也从 20/5 降到 10/2。积分限幅均压在力限幅以下。 */
 
-#define APP_CHASSIS_VX_KP 1000.0f // N/(m/s)
-#define APP_CHASSIS_VX_KI 80.0f   // N/(m/s)/s
-#define APP_CHASSIS_VX_I_LIMIT 1500.0f
-#define APP_CHASSIS_VY_KP 1000.0f
-#define APP_CHASSIS_VY_KI 80.0f
-#define APP_CHASSIS_VY_I_LIMIT 1500.0f
+#define APP_CHASSIS_VXY_KP 1000.0f // N/(m/s)
+#define APP_CHASSIS_VXY_KI 80.0f   // N/(m/s)/s
+#define APP_CHASSIS_VXY_I_LIMIT 1500.0f
 
 #define APP_CHASSIS_W_KP 20.0f           // N·m/(rad/s)
 #define APP_CHASSIS_W_KI 5.0f            // N·m/(rad/s)/s
@@ -306,16 +307,15 @@
 /* 小陀螺模式：不对齐云台 yaw，底盘按固定角速度自转 (rad/s，逆时针为正)。
  * 想反方向就填负值；实车按轮胎/电机能力调，4 rad/s ≈ 0.64 r/s。 */
 #define APP_CHASSIS_GYRO_W 6.0f
-/* 广义力 PID 输出限幅：按当前电机参数的最大能力，再取一半。
+/* 广义力输出限幅：按当前电机参数的能力。
  *   C620 ±20A，Kt=0.02Nm/A（电机侧），gear=268/17=15.7647，R=0.05025m
  *   单轮轮缘力 Fw = Kt*I*gear/R = 0.02*20*15.7647/0.05025 = 125.5N
- *   Fx/Fy 全车最大 = 4*Fw = 501.9N   → 一半 251.0N
+ *   水平合力最大 = 4*Fw = 501.9N
  *   角点半径 r = sqrt(0.1535²+0.1535²) = 0.21708m
- *   Mz 最大 = 4*Fw*r = 109.0N·m      → 一半 54.5N·m
- * 注意：这是电机/减速器上限的一半，实际还会被轮胎摩擦、转向电机和
- * 轮地附着限制；Kt/轮半径/减速比任一变化都要重算这三项。 */
-#define APP_CHASSIS_FX_MAX 502.0f             // N
-#define APP_CHASSIS_FY_MAX 502.0f             // N
+ *   Mz 最大 = 4*Fw*r = 109.0N·m
+ * 注意：这是电机/减速器的理论上限，实际还会被轮胎摩擦、转向电机和
+ * 轮地附着限制；Kt/轮半径/减速比任一变化都要重算。 */
+#define APP_CHASSIS_FVXY_MAX 502.0f           // N，水平合力模长上限
 #define APP_CHASSIS_MZ_MAX 109.0f             // N·m
 #define APP_CHASSIS_YAW_FB_TIMEOUT_US 100000u // yaw DM4310 反馈新鲜度窗口
 

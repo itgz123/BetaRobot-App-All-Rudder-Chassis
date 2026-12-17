@@ -18,7 +18,9 @@ set(MODULE_SOURCES
     app/app.c
     app_chassis/app_chassis.c
     appdrvlib/appdrvlib_chassis_eskf.c
-    # §3 闭环力控（含最小范数/QP 两路分配）；始终编译
+    # §3 闭环力控（指令 → 广义力 W）；始终编译
+    appdrvlib/appdrvlib_chassis_force_ctrl.c
+    # 广义力 W → 4 轮轮缘力矩（最小范数/QP 分配）；始终编译
     appdrvlib/appdrvlib_chassis_qp_alloc.c
     # 3 个 RLS 简单封装（功率/整车/舵向）；暂由上层按需调用
     lib/lib_rls_power.c

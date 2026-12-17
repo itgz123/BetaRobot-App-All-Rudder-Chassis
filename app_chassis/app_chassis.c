@@ -1,14 +1,14 @@
 /**
  * @file app_chassis.c
- * @brief 全舵底盘：IMU + 云台 comm + 舵向 3 级 PID + 正解/3 PID/力分配
+ * @brief 全舵底盘：IMU + 云台 comm + 舵向 3 级 PID + 正解/速度力控/力分配
  *
  * 当前内容：
  *   1) 云台 ↔ 底盘 CAN comm；IMU/预处理/ESKF 全部由 appdrvlib_chassis_eskf 封装。
  *   2) 4 轮向 M3508 + 4 舵向 GM6020_V 的驱动注册/配置与反馈快照。
  *   3) 舵向 4 路 LibMotor 三级级联 PID：位置 → 速度 → 电流/电压。
  *   4) 运动学正解（当前舵角 + 轮速 → 车体系 vx/vy）；控制反馈按宏在
- *      IMU+轮速独立观测和 6+n 融合观测之间选择；3 个速度/角速度 PID →
- *      广义力 W=(Fx,Fy,Mz)；分配器 → 各轮轮缘力矩 → M3508。
+ *      IMU+轮速独立观测和 6+n 融合观测之间选择；vx/vy 速度误差矢量模长 PID
+ *      + w 角速度 PID → 广义力 W=(Fx,Fy,Mz)；分配器 → 各轮轮缘力矩 → M3508。
  *   5) appdrvlib_chassis_eskf：BMI088 + lib_imu_preproc + 6 状态 IMU ESKF +
  *      6+n 融合 ESKF；67 通道 VOFA（含 CPU 占用），250Hz，同时输出 A(融合)/B(独立) 对照。
  *
@@ -44,13 +44,13 @@
 #include "lib_motor.h"                 // 舵向 3 级级联 PID + 反馈后处理
 #include "lib_chassis.h"               // 正解 / 力分配内核
 #include "lib_chassis_all_rudder.h"    // 4 舵轮矩形四角几何
-#include "lib_pid.h"                   // 3 个速度/角速度 PID
 #include "lib_math.h"                  // vector3_t / cos / sin
 #include "lib_rls_power.h"             // 功率 RLS（只拟合参数，不接控制）
 #include "lib_rls_chassis.h"           // 整车 RLS（只拟合参数，不接控制）
 #include "lib_rls_steer.h"             // 舵向 RLS（只拟合参数，不接控制）
-#include "appdrvlib_chassis_eskf.h"    // BMI088+preproc+IMU ESKF+6+n 融合 ESKF 封装
-#include "appdrvlib_chassis_qp_alloc.h" // §3 力控 + 最小范数/QP 分配（DAQP）
+#include "appdrvlib_chassis_eskf.h"      // BMI088+preproc+IMU ESKF+6+n 融合 ESKF 封装
+#include "appdrvlib_chassis_force_ctrl.h" // §3 闭环力控：指令 → 广义力 W
+#include "appdrvlib_chassis_qp_alloc.h"   // 广义力 W → 4 轮轮缘力矩（最小范数/QP）
 #if (CHASSIS_ALLOCATOR_COMPUTE_QP != 0)
 #include "lib_malloc.h"                 // 静态内存池（DAQP 的 malloc 落在这里）
 #endif
@@ -256,9 +256,11 @@ DRV_DMMOTOR_INSTANCE_DEF(gimbal_yaw_motor);
 static LibChassisInstance_s s_chassis_ik;
 static LibChassisState_s s_chassis_state;
 
-/* §3 闭环力控（云台指令/yaw 双环/前馈/3 个力控 PID/法向力/最小范数+QP 分配）
- * 全部在 appdrvlib_chassis_qp_alloc；app 只按顺序调用两个更新函数并读取数据。 */
-static AppDrvLibChassisQpAllocControlInstance_s s_chassis_control;
+/* §3 闭环力控（云台指令/yaw 双环/前馈/vx/vy 矢量速度误差 PID/法向力）在
+ * appdrvlib_chassis_force_ctrl；广义力 → 4 轮轮缘力矩的分配在
+ * appdrvlib_chassis_qp_alloc。app 只负责按固定顺序调用并传递 W/normal_force。 */
+static AppDrvLibChassisForceCtrlInstance_s s_chassis_force_ctrl;
+static AppDrvLibChassisAllocatorInstance_s s_chassis_allocator;
 
 /*============================================
  *              舵向目标 / 中间量
@@ -320,8 +322,9 @@ static uint8_t s_steer_pred_primed[APP_STEER_NUM];
  *   g_chassis_ik_wheel_speed[4]   逆解期望轮速大小（轮侧 rad/s，无符号）
  *   g_chassis_wheel_torque     控制器输出：轮缘力矩 (N·m，沿当前舵向)
  *   g_chassis_wheel_motor_torque 换到电机侧并乘方向后的下发值 (N·m)
- * §3 的命令/yaw 双环/前馈/3 个力控 PID/法向力/最小范数+QP 分配都在
- * appdrvlib_chassis_qp_alloc 的 ControlData 中（每拍更新，VOFA 控制帧可见）。 */
+ * §3 的命令/yaw 双环/前馈/速度力 PID/法向力在 appdrvlib_chassis_force_ctrl 的
+ * ForceCtrlData，最小范数/QP 分配结果在 appdrvlib_chassis_qp_alloc 的
+ * AllocatorData（每拍更新，VOFA 控制帧可见）。 */
 static float g_chassis_theta;
 static uint8_t g_chassis_theta_valid;
 static float g_chassis_vx_fwd;
@@ -681,7 +684,7 @@ static void ChassisSteerPredictionUpdate(void)
 }
 
 /*============================================
- *        正解 / 3 PID / 广义力分配
+ *        正解 / 速度误差模长 PID / 广义力分配
  *============================================*/
 /* 云台 yaw DM4310：CAN2 只读，0x001 收令 / 0x011 回帧；本板从不发送。 */
 static void ChassisYawInit(void)
@@ -720,7 +723,7 @@ static void ChassisKinematicsInit(void)
  * wheel_speed == 0 表示该轮回转中心速度≈0，不需要转向：保持上一拍目标。 */
 static void ChassisKinematicsInverseUpdate(void)
 {
-    const AppDrvLibChassisQpAllocControlData_s *ctrl = AppDrvLibChassisQpAllocControlGetData(&s_chassis_control);
+    const AppDrvLibChassisForceCtrlData_s *ctrl = AppDrvLibChassisForceCtrlGetData(&s_chassis_force_ctrl);
     if ((ctrl == NULL) || (ctrl->cmd_valid == 0u))
     {
         return;
@@ -885,19 +888,18 @@ static void ChassisWheelOutput(uint8_t enable)
     DrvDJIMotorBroadcastGroupSend(&wheel_group);
 }
 
-/* 力控输出入口：§3 力控算法在 appdrvlib_chassis_qp_alloc（命令/yaw 双环/前馈/
- * 3 个 PID/法向力/最小范数+QP 分配）。这里只做：
- *   1) 取本拍观测（ESKF 输出）与分配用舵角；
- *   2) 调 ControlUpdateForce；
- *   3) 把选中的轮缘力矩送轮向电机（模块 block 时 alloc_ok=0 → 0 力矩）。 */
-static void ChassisForceControl(float dt_s, const AppDrvLibChassisQpAllocControlInput_s *ctrl_in)
+/* 力控/分配输出入口：
+ *   1) force_ctrl：指令 + 观测 → 广义力 W 和 4 轮法向力；
+ *   2) qp_alloc ：W + 舵角 + 法向力 → 最小范数/QP 分配 → selected；
+ *   3) 把 selected 轮缘力矩送轮向电机（力控 block 时清结果并 0 力矩）。 */
+static void ChassisForceControl(float dt_s, const AppDrvLibChassisForceCtrlInput_s *ctrl_in)
 {
     if (ctrl_in == NULL)
     {
         return;
     }
 
-    /* 分配用舵角：与旧实现相同，默认实测；APP_STEER_PREDICT_IN_CONTROL=1 用预测舵角 */
+    /* 分配用舵角：默认实测；APP_STEER_PREDICT_IN_CONTROL=1 用预测舵角 */
     float steer_angle[APP_STEER_NUM];
     for (uint8_t i = 0u; i < (uint8_t)APP_STEER_NUM; i++)
     {
@@ -911,20 +913,44 @@ static void ChassisForceControl(float dt_s, const AppDrvLibChassisQpAllocControl
 #endif
 
     const AppDrvLibChassisEskfData_s obs = AppDrvLibChassisEskfGetData(&g_chassis_eskf);
-    AppDrvLibChassisQpAllocControlUpdateForce(&s_chassis_control, ctrl_in, &obs, steer_angle, dt_s);
+    AppDrvLibChassisForceCtrlUpdateForce(&s_chassis_force_ctrl, ctrl_in, &obs, dt_s);
 
-    const AppDrvLibChassisQpAllocControlData_s *ctrl = AppDrvLibChassisQpAllocControlGetData(&s_chassis_control);
+    const AppDrvLibChassisForceCtrlData_s *ctrl = AppDrvLibChassisForceCtrlGetData(&s_chassis_force_ctrl);
     if (ctrl == NULL)
     {
         ChassisWheelOutput(0u);
         return;
     }
+    if (ctrl->force_run == 0u)
+    {
+        AppDrvLibChassisAllocatorClear(&s_chassis_allocator);
+        ChassisWheelOutput(0u);
+        return;
+    }
 
+    LibChassisState_s st = s_chassis_state;
+    for (uint8_t i = 0u; i < (uint8_t)APP_STEER_NUM; i++)
+    {
+        st.steer_angle[i] = steer_angle[i];
+    }
+    const vector3_t wrench = {
+        .x = ctrl->wrench_fx,
+        .y = ctrl->wrench_fy,
+        .z = ctrl->wrench_mz,
+    };
+    AppDrvLibChassisAllocatorSolve(&s_chassis_allocator, &st, ctrl->normal_force, wrench);
+
+    const AppDrvLibChassisAllocatorData_s *alloc = AppDrvLibChassisAllocatorGetData(&s_chassis_allocator);
+    if (alloc == NULL)
+    {
+        ChassisWheelOutput(0u);
+        return;
+    }
     for (uint8_t i = 0u; i < (uint8_t)APP_WHEEL_NUM; i++)
     {
-        g_chassis_wheel_torque[i] = ctrl->selected.wheel_torque[i];
+        g_chassis_wheel_torque[i] = alloc->selected.wheel_torque[i];
     }
-    ChassisWheelOutput(ctrl->alloc_ok);
+    ChassisWheelOutput(alloc->alloc_ok);
 }
 
 /* ---- 回传底盘反馈：vx/vy/w 用控制选中源（独立或融合） ---- */
@@ -1152,8 +1178,9 @@ static void __attribute__((unused)) ChassisVofaEstimateSend(void)
  * 当前 QP 不接入电机：给电机的是 min_norm；这两路只在 VOFA 里对比。 */
 static void __attribute__((unused)) ChassisVofaControlSend(void)
 {
-    const AppDrvLibChassisQpAllocControlData_s *ctrl = AppDrvLibChassisQpAllocControlGetData(&s_chassis_control);
-    if (ctrl == NULL)
+    const AppDrvLibChassisForceCtrlData_s *ctrl = AppDrvLibChassisForceCtrlGetData(&s_chassis_force_ctrl);
+    const AppDrvLibChassisAllocatorData_s *alloc = AppDrvLibChassisAllocatorGetData(&s_chassis_allocator);
+    if ((ctrl == NULL) || (alloc == NULL))
     {
         return;
     }
@@ -1176,24 +1203,24 @@ static void __attribute__((unused)) ChassisVofaControlSend(void)
     {
         VofaSetChannel((uint8_t)(13u + i), ctrl->normal_force[i]);
         VofaSetChannel((uint8_t)(17u + i), ctrl->friction_radius[i]);
-        VofaSetChannel((uint8_t)(21u + i), ctrl->alloc_steer_angle[i]);
-        VofaSetChannel((uint8_t)(25u + i), ctrl->min_norm.wheel_torque[i]);
-        VofaSetChannel((uint8_t)(29u + i), ctrl->qp.wheel_torque[i]);
-        VofaSetChannel((uint8_t)(33u + i), ctrl->min_norm.lateral_force[i]);
-        VofaSetChannel((uint8_t)(37u + i), ctrl->qp.lateral_force[i]);
+        VofaSetChannel((uint8_t)(21u + i), alloc->steer_angle[i]);
+        VofaSetChannel((uint8_t)(25u + i), alloc->min_norm.wheel_torque[i]);
+        VofaSetChannel((uint8_t)(29u + i), alloc->qp.wheel_torque[i]);
+        VofaSetChannel((uint8_t)(33u + i), alloc->min_norm.lateral_force[i]);
+        VofaSetChannel((uint8_t)(37u + i), alloc->qp.lateral_force[i]);
     }
 
-    VofaSetChannel(41, (float)ctrl->qp_ready);
-    VofaSetChannel(42, (float)ctrl->qp_valid);
-    VofaSetChannel(43, (float)ctrl->qp_feasible);
-    VofaSetChannel(44, ctrl->qp_wrench_scale);
-    VofaSetChannel(45, (float)ctrl->qp_exit_flag);
-    VofaSetChannel(46, (float)ctrl->min_norm_valid);
-    VofaSetChannel(47, (float)ctrl->alloc_ok);
+    VofaSetChannel(41, (float)alloc->qp_ready);
+    VofaSetChannel(42, (float)alloc->qp_valid);
+    VofaSetChannel(43, (float)alloc->qp_feasible);
+    VofaSetChannel(44, alloc->qp_wrench_scale);
+    VofaSetChannel(45, (float)alloc->qp_exit_flag);
+    VofaSetChannel(46, (float)alloc->min_norm_valid);
+    VofaSetChannel(47, (float)alloc->alloc_ok);
     VofaSetChannel(48, (float)ctrl->force_block);
     VofaSetChannel(49, (float)ctrl->force_run);
     VofaSetChannel(50, (float)ctrl->cmd_valid);
-    VofaSetChannel(51, (float)ctrl->output_is_qp);
+    VofaSetChannel(51, (float)alloc->output_is_qp);
 
     for (uint8_t i = 0u; i < (uint8_t)APP_WHEEL_NUM; i++)
     {
@@ -1232,7 +1259,7 @@ static uint8_t s_vofa_send_div_cnt;
 static void __attribute__((unused)) ChassisVofaImuMountCalibSend(void)
 {
     const AppDrvLibChassisEskfData_s obs = AppDrvLibChassisEskfGetData(&g_chassis_eskf);
-    const AppDrvLibChassisQpAllocControlData_s *ctrl = AppDrvLibChassisQpAllocControlGetData(&s_chassis_control);
+    const AppDrvLibChassisForceCtrlData_s *ctrl = AppDrvLibChassisForceCtrlGetData(&s_chassis_force_ctrl);
     if (ctrl == NULL)
     {
         return;
@@ -1287,7 +1314,7 @@ static void __attribute__((unused)) ChassisVofaImuMountCalibSend(void)
 static void __attribute__((unused)) ChassisVofaYawDiagSend(void)
 {
     const DrvDMMotorData_s yaw_dm = DrvDMMotorGetData(&gimbal_yaw_motor);
-    const AppDrvLibChassisQpAllocControlData_s *ctrl = AppDrvLibChassisQpAllocControlGetData(&s_chassis_control);
+    const AppDrvLibChassisForceCtrlData_s *ctrl = AppDrvLibChassisForceCtrlGetData(&s_chassis_force_ctrl);
     if (ctrl == NULL)
     {
         return;
@@ -1780,11 +1807,15 @@ void AppChassisInit(void)
         .mu = APP_CHASSIS_QP_MU,
         .wheel_force_max_n = APP_CHASSIS_QP_WHEEL_FORCE_MAX_N,
     };
-    BSP_ASSERT_APP_CALL(AppDrvLibChassisQpAllocControlInit(&s_chassis_control, &s_chassis_ik.cfg, &qp_cfg));
+    const AppDrvLibChassisForceCtrlConfig_s force_cfg = {
+        .mu = APP_CHASSIS_QP_MU,
+    };
+    BSP_ASSERT_APP_CALL(AppDrvLibChassisForceCtrlInit(&s_chassis_force_ctrl, &force_cfg));
+    BSP_ASSERT_APP_CALL(AppDrvLibChassisAllocatorInit(&s_chassis_allocator, &s_chassis_ik.cfg, &qp_cfg));
 #if (CHASSIS_ALLOCATOR_COMPUTE_QP != 0)
     {
-        const AppDrvLibChassisQpAllocControlData_s *ctrl = AppDrvLibChassisQpAllocControlGetData(&s_chassis_control);
-        if ((ctrl == NULL) || (ctrl->qp_ready == 0u))
+        const AppDrvLibChassisAllocatorData_s *alloc = AppDrvLibChassisAllocatorGetData(&s_chassis_allocator);
+        if ((alloc == NULL) || (alloc->qp_ready == 0u))
         {
             BSPLOG(&g_chassis_log, LOG_LEVEL_ERROR, "QP alloc init failed; min-norm still active");
         }
@@ -1812,7 +1843,7 @@ void AppChassisRun(float dt, uint64_t time_stamp)
 
     // 4. 云台 yaw → θ；§3 命令更新（云台指令→车体系 + yaw 双环）；运动学逆解出 4 个舵角目标
     ChassisYawUpdate();
-    const AppDrvLibChassisQpAllocControlInput_s ctrl_in = {
+    const AppDrvLibChassisForceCtrlInput_s ctrl_in = {
         .vx = g_gimbal2chassis_data.vx,
         .vy = g_gimbal2chassis_data.vy,
         .w = g_gimbal2chassis_data.w,
@@ -1821,7 +1852,7 @@ void AppChassisRun(float dt, uint64_t time_stamp)
         .comm_online = g_chassis_comm_online,
         .theta_valid = g_chassis_theta_valid,
     };
-    AppDrvLibChassisQpAllocControlUpdateCommands(&s_chassis_control, &ctrl_in, dt_s);
+    AppDrvLibChassisForceCtrlUpdateCommands(&s_chassis_force_ctrl, &ctrl_in, dt_s);
     ChassisKinematicsInverseUpdate();
 
     /* 失能条件与力控一致：comm 在线 + θ 有效 + 非 STOP。
@@ -1842,7 +1873,7 @@ void AppChassisRun(float dt, uint64_t time_stamp)
     ChassisObserverUpdate(dt_s);
     ChassisStateUpdate();
 
-    // 6. §3 力控（前馈/3 PID/法向力/最小范数+QP 分配）+ 轮向电机输出
+    // 6. §3 闭环力控（前馈/速度误差模长 PID/法向力）→ 最小范数/QP 分配 → 轮向电机输出
     ChassisForceControl(dt_s, &ctrl_in);
 
     // 7. 回传底盘反馈（vx/vy/w 为控制选中源）

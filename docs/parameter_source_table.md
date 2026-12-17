@@ -1,8 +1,8 @@
 # 参数来源填写表（robot_def.h + app_parameter.h + app_rls_parameter.h）
 
-> 范围：三个头文件中的全部参数（不含 include guard），按源文件序号排列，共 248 项。
+> 范围：三个头文件中的全部参数（不含 include guard），按源文件序号排列，共 243 项。
 
-> 主表保留 27 项；单独标题：`调参` 120、`优化算法设置` 3、`SW` 14、`标定零点` 14、`测量` 4、`常量计算量` 14、`不重要` 52。
+> 主表保留 27 项；单独标题：`调参` 115、`优化算法设置` 3、`SW` 14、`标定零点` 14、`测量` 4、`常量计算量` 14、`不重要` 52。
 
 > 序号沿用原表，各分区内按原序号排序；主表序号不连续是因为其他来源已移到对应标题。新增的 RLS 帧宏编号 221，RLS 专用参数头编号 222~249。
 
@@ -19,7 +19,7 @@
 
 | 来源 | 数量 | 已单独开标题 | 所在位置 |
 |---|---:|---:|---|
-| `调参` | 120 | 是 | ## 调参 |
+| `调参` | 115 | 是 | ## 调参 |
 | `不重要` | 52 | 是 | ## 不重要 |
 | `SW` | 14 | 是 | ## SW |
 | `标定零点` | 14 | 是 | ## 标定零点 |
@@ -115,8 +115,7 @@
 | 143 | app_parameter.h | `APP_STEER_ANGLE_I_LIMIT` | `0.0f` | 位置环不加积分 | 调参 |
 | 144 | app_parameter.h | `APP_STEER_SPEED_KD` | `0.0f` |  | 调参 |
 | 145 | app_parameter.h | `APP_STEER_CURRENT_KD` | `0.0f` |  | 调参 |
-| 146 | app_parameter.h | `APP_CHASSIS_VX_KD` | `0.0f` |  | 调参 |
-| 147 | app_parameter.h | `APP_CHASSIS_VY_KD` | `0.0f` |  | 调参 |
+| 146 | app_parameter.h | `APP_CHASSIS_VXY_KD` | `0.0f` | 速度误差模长 PID 的微分项 | 调参 |
 | 148 | app_parameter.h | `APP_CHASSIS_W_KD` | `0.0f` |  | 调参 |
 | 149 | app_parameter.h | `APP_CHASSIS_W_PID_DEADBAND` | `0.0f` |  | 调参 |
 | 150 | app_parameter.h | `APP_CHASSIS_YAW_ANGLE_PID_DEADBAND` | `0.0f` |  | 调参 |
@@ -140,12 +139,9 @@
 | 187 | app_parameter.h | `APP_CHASSIS_FF_ALPHA_MAX` | `20.0f` | rad/s² | 调参 |
 | 188 | app_parameter.h | `APP_CHASSIS_SLOPE_LPF_RC` | `1.0f` | s | 调参 |
 | 189 | app_parameter.h | `APP_CHASSIS_SLOPE_ACC_GATE` | `1.0f` | m/s²，超过此加速度时冻结坡度更新 | 调参 |
-| 190 | app_parameter.h | `APP_CHASSIS_VX_KP` | `1000.0f` | N/(m/s) | 调参 |
-| 191 | app_parameter.h | `APP_CHASSIS_VX_KI` | `80.0f` | N/(m/s)/s | 调参 |
-| 192 | app_parameter.h | `APP_CHASSIS_VX_I_LIMIT` | `1500.0f` |  | 调参 |
-| 193 | app_parameter.h | `APP_CHASSIS_VY_KP` | `1000.0f` |  | 调参 |
-| 194 | app_parameter.h | `APP_CHASSIS_VY_KI` | `80.0f` |  | 调参 |
-| 195 | app_parameter.h | `APP_CHASSIS_VY_I_LIMIT` | `1500.0f` |  | 调参 |
+| 190 | app_parameter.h | `APP_CHASSIS_VXY_KP` | `1000.0f` | N/(m/s)，速度误差矢量模长 PID | 调参 |
+| 191 | app_parameter.h | `APP_CHASSIS_VXY_KI` | `80.0f` | N/(m/s)/s | 调参 |
+| 192 | app_parameter.h | `APP_CHASSIS_VXY_I_LIMIT` | `1500.0f` |  | 调参 |
 | 196 | app_parameter.h | `APP_CHASSIS_W_KP` | `20.0f` | N·m/(rad/s) | 调参 |
 | 197 | app_parameter.h | `APP_CHASSIS_W_KI` | `5.0f` | N·m/(rad/s)/s | 调参 |
 | 198 | app_parameter.h | `APP_CHASSIS_W_I_LIMIT` | `15.0f` | N·m | 调参 |
@@ -159,8 +155,7 @@
 | 206 | app_parameter.h | `APP_CHASSIS_YAW_ANGLE_OUT_MAX` | `5.0f` | rad/s，外环输出（含前馈）限幅 | 调参 |
 | 207 | app_parameter.h | `APP_CHASSIS_YAW_ANGLE_DEADZONE` | `0.034906585f` | 2° | 调参 |
 | 208 | app_parameter.h | `APP_CHASSIS_GYRO_W` | `6.0f` |  | 调参 |
-| 209 | app_parameter.h | `APP_CHASSIS_FX_MAX` | `502.0f` | N | 调参 |
-| 210 | app_parameter.h | `APP_CHASSIS_FY_MAX` | `502.0f` | N | 调参 |
+| 209 | app_parameter.h | `APP_CHASSIS_FVXY_MAX` | `502.0f` | N，水平合力模长上限 | 调参 |
 | 211 | app_parameter.h | `APP_CHASSIS_MZ_MAX` | `109.0f` | N·m | 调参 |
 | 222 | app_rls_parameter.h | `APP_RLS_UPDATE_PERIOD_S` | `0.02f` | 20 ms 更新周期 | 调参 |
 | 223 | app_rls_parameter.h | `APP_RLS_POWER_UPDATE_ENABLE` | `1u` | 功率 RLS 更新使能 | 调参 |

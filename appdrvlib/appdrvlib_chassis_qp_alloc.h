@@ -1,24 +1,16 @@
 /**
  * @file appdrvlib_chassis_qp_alloc.h
- * @brief 全舵底盘 control.md §3：闭环力控 + 最小范数/QP 力分配
+ * @brief 全舵底盘 control.md §3：广义力 W=(Fx,Fy,Mz) → 4 轮轮缘力矩/侧向力分配
  *
- * @note 分层（对应 ob_chassis/1 1.canvas）：
- *   - observation：appdrvlib_chassis_eskf.h
- *   - control    ：本文件（control.md §3 闭环-力矩分解）
- *   - app_chassis：§1 舵角逆解/正解、§2 舵向电机 PID、观测器更新、电机驱动、VOFA。
+ * @note 本模块只做力分配，不含任何闭环 PID：
+ *   - 最小范数分解（lib_chassis 的 (J⁺)ᵀ·W）；
+ *   - QP 分解（摩擦圆内接多边形 + 驱动行力上限，无功率上限）；
+ *   - 两路并行计算、按宏选择送电机结果（当前阶段只允许 MIN_NORM）。
+ * 闭环控制（云台指令、yaw 双环、前馈、vx/vy 速度误差矢量 PID、w PID、法向力）
+ * 在 appdrvlib_chassis_force_ctrl。
  *
- * 本层包含：
- *   1) 云台/操作者系指令 → 车体系 vx/vy/w（含 yaw 双环：外环角度 PID + 内环 w PID）；
- *   2) 质量/惯量/重力/摩擦前馈；
- *   3) 3 个力控 PID → 广义力 W=(Fx,Fy,Mz)；
- *   4) 4 轮法向支持力（静态支持力 + 加速度载荷转移，再乘 ESKF 置信度）；
- *   5) 最小范数分解 / QP 分解（摩擦圆 + 驱动上限，无功率上限）；
- *   6) 两路并行计算、按宏选择送电机结果（当前阶段只允许 MIN_NORM）。
- *
- * 调用顺序（app_chassis 在固定位置调用）：
- *   1) UpdateCommands：在舵角逆解之前，更新 vx/vy/w 目标；
- *   2) UpdateForce   ：在观测器更新之后，更新前馈/3 PID/法向力/两路分配。
- *   两路分配的输入都是同一个广义力 W 和同一组舵角。
+ * 分配器输入：当前舵角 + 4 轮法向支持力 + 广义力 W；
+ * 输出：最小范数/QP 两路结果 + 送给电机的 selected。
  *
  * 宏（app_parameter.h）：
  *   CHASSIS_ALLOCATOR_COMPUTE_MIN_NORM  是否计算最小范数分解
@@ -27,7 +19,7 @@
  * 当前阶段：
  *   - 计算两路、给电机 MIN_NORM；
  *   - CHASSIS_ALLOCATOR_OUTPUT_SELECT == QP 分支直接 #error（回退策略还没定）；
- *   - QP 结果只通过 ControlData 给 VOFA 判断有效性，不接入控制。
+ *   - QP 结果只通过 AllocatorData 给 VOFA 判断有效性，不接入控制。
  *
  * @note QP 无解时本层仍给出 s·x0（沿最小范数方向的最大统一缩放，s=wrench_scale），
  *       并置 qp_feasible=0；它只用于诊断/后续回退讨论，当前不会送给电机。
@@ -102,75 +94,15 @@ int8_t AppDrvLibChassisQpAllocSolve(const LibChassisState_s *state,
 
 #ifndef APP_DRVLIB_CHASSIS_QP_ALLOC_HOST_TEST
 /*============================================
- *              上层：§3 闭环力控
+ *        上层：广义力 → 4 轮轮缘力矩（最小范数/QP 选择）
  *============================================*/
-#include "lib_pid.h"
-#include "appdrvlib_chassis_eskf.h"
-
 /**
- * @brief 每拍控制输入（云台/操作者系指令 + 链路/姿态状态）
- * @note mode 直接传 chassis_mode 的数值（app.h），模块内比较 NORMAL/GYRO/HOLE/FREE/STOP。
+ * @brief 分配器输出（每拍 Solve 后读取）
+ * @note min_norm/qp/selected 的 wheel_torque 单位 N·m，lateral_force 单位 N
  */
 typedef struct
 {
-    float vx;      /* 云台/操作者系 vx (m/s) */
-    float vy;      /* 云台/操作者系 vy (m/s) */
-    float w;       /* 云台帧 w 前馈 (rad/s) */
-    float theta;   /* θ = 云台相对底盘角 (rad)，正 = 云台在底盘逆时针方向 */
-    uint8_t mode;  /* chassis_mode 数值 */
-    uint8_t comm_online;
-    uint8_t theta_valid;
-} AppDrvLibChassisQpAllocControlInput_s;
-
-/**
- * @brief §3 力控数据（UpdateCommands/UpdateForce 后读取，也用于 VOFA）
- * @note 这些值是 control 层的状态/输出；app_chassis 只读取，不再自己保存一份。
- */
-typedef struct
-{
-    /* ---- 命令（UpdateCommands 后有效） ---- */
-    float vx_cmd;  /* 车体系，已按 θ 旋转 */
-    float vy_cmd;
-    float w_cmd;   /* 内环 w 速度给定（NORMAL/HOLE = 外环输出，GYRO = 固定值） */
-    float yaw_err;  /* 外环角度误差（死区内为 0） */
-    float yaw_corr; /* 外环角度 PID 输出（P+I+D，不含前馈） */
-    float w_ff;     /* 云台帧 w 前馈 */
-    uint8_t cmd_valid; /* 1 = 链路/姿态有效且非 STOP */
-
-    /* ---- 观测反馈（UpdateForce 后有效） ---- */
-    float vx_fb;
-    float vy_fb;
-    float w_fb;
-
-    /* ---- 闭环输出 ---- */
-    float wrench_fx; /* N */
-    float wrench_fy;
-    float wrench_mz; /* N·m */
-
-    /* ---- 前馈（诊断用） ---- */
-    float ff_fx;
-    float ff_fy;
-    float ff_mz;
-    float ff_mass_fx;
-    float ff_mass_fy;
-    float ff_gravity_fx;
-    float ff_gravity_fy;
-    float ff_inertia_mz;
-    float ff_friction_fx;
-    float ff_friction_fy;
-    float ff_friction_mz;
-    float ax_cmd;
-    float ay_cmd;
-    float alpha_cmd;
-    float slope_pitch;
-    float slope_roll;
-
-    /* ---- 法向力 / 摩擦圆半径 ---- */
-    float normal_force[APP_DRVLIB_CHASSIS_QP_ALLOC_WHEEL_NUM];
-    float friction_radius[APP_DRVLIB_CHASSIS_QP_ALLOC_WHEEL_NUM];
-
-    /* ---- 本拍分配输入 ---- */
-    float alloc_steer_angle[APP_DRVLIB_CHASSIS_QP_ALLOC_WHEEL_NUM];
+    float steer_angle[APP_DRVLIB_CHASSIS_QP_ALLOC_WHEEL_NUM]; /* 本拍分配输入舵角（用于 VOFA） */
 
     /* ---- 最小范数分解 ---- */
     LibChassisTorque_s min_norm;
@@ -186,93 +118,55 @@ typedef struct
 
     /* ---- 送电机的结果 ---- */
     LibChassisTorque_s selected;
-    uint8_t alloc_ok;      /* 1 = selected 有效；block 时为 0 */
-    uint8_t output_is_qp;  /* 0 = 当前给电机的是 min_norm（QP 输出分支当前 #error） */
-
-    /* ---- 运行诊断 ---- */
-    uint8_t force_block; /* bit0 comm 离线 / bit1 θ 无效 / bit2 STOP */
-    uint8_t force_run;   /* 1 = 本拍进了力控 */
-
-    /* ---- PID 调试（old yaw 诊断帧/新控制帧用） ---- */
-    float pid_vx_p;
-    float pid_vx_i;
-    float pid_vy_p;
-    float pid_vy_i;
-    float pid_w_p;
-    float pid_w_i;
-    float pid_w_d;
-    float pid_yaw_p;
-    float pid_yaw_i;
-    float pid_yaw_d;
-} AppDrvLibChassisQpAllocControlData_s;
+    uint8_t alloc_ok;     /* 1 = selected 有效 */
+    uint8_t output_is_qp; /* 0 = 当前给电机的是 min_norm（QP 输出分支当前 #error） */
+} AppDrvLibChassisAllocatorData_s;
 
 /**
- * @brief §3 力控实例（单底盘；含分配用 lib_chassis 实例 + 4 个 PID + 前馈状态）
+ * @brief 分配器实例（几何实例 + QP 初始化状态 + 本拍输出）
+ * @note QP 的低层 workspace 是单实例静态区，所以全项目同时只初始化一个本实例
  */
-typedef struct AppDrvLibChassisQpAllocControlInstance
+typedef struct
 {
-    LibChassisInstance_s chassis; /* 分配用（初始化时从 app 的几何配置复制） */
-    float mu;                     /* 摩擦系数，法向力/摩擦圆诊断用 */
-    uint8_t last_mode;            /* 上一拍 effective_mode（与 chassis_mode 同值） */
-
-    PIDInstance pid_vx;
-    PIDInstance pid_vy;
-    PIDInstance pid_w;
-    PIDInstance pid_yaw_angle;
-
-    /* 前馈内部状态 */
-    float ff_prev_vx_cmd;
-    float ff_prev_vy_cmd;
-    float ff_prev_w_cmd;
-    float ff_ax_lpf;
-    float ff_ay_lpf;
-    float ff_alpha_lpf;
-    float ff_pitch_lpf;
-    float ff_roll_lpf;
-    uint8_t ff_primed;
-
-    AppDrvLibChassisQpAllocControlData_s data;
-} AppDrvLibChassisQpAllocControlInstance_s;
+    LibChassisInstance_s chassis; /* 最小范数 / QP 共用的几何实例 */
+    uint8_t qp_ready;             /* 1 = QP 分配器初始化成功 */
+    AppDrvLibChassisAllocatorData_s data;
+} AppDrvLibChassisAllocatorInstance_s;
 
 /**
- * @brief 初始化 §3 力控（PID/前馈/分配实例；QP 初始化失败不阻塞，记在 data.qp_ready）
- * @param inst        控制实例
- * @param chassis_cfg app 的运动学实例配置（几何/轮序/半径）；本层复制一份独立实例做分配
- * @param alloc_cfg   摩擦系数 / 单轮力上限
- * @retval 0 成功；-1 参数非法；-2 分配实例初始化失败
+ * @brief 初始化分配器（最小范数实例 + QP 分配器）
+ * @param inst        分配器实例
+ * @param chassis_cfg app 的几何配置；本层复制一份独立实例用于分配
+ * @param cfg         摩擦系数 / 单轮力上限
+ * @retval 0 成功（QP 初始化失败不阻塞，记在 qp_ready）；-1 参数非法；-2 几何实例初始化失败
  */
-int8_t AppDrvLibChassisQpAllocControlInit(AppDrvLibChassisQpAllocControlInstance_s *inst,
-                                          const LibChassisConfig_s *chassis_cfg,
-                                          const AppDrvLibChassisQpAllocConfig_s *alloc_cfg);
+int8_t AppDrvLibChassisAllocatorInit(AppDrvLibChassisAllocatorInstance_s *inst,
+                                     const LibChassisConfig_s *chassis_cfg,
+                                     const AppDrvLibChassisQpAllocConfig_s *cfg);
 
 /**
- * @brief 每拍命令更新（在舵角逆解之前调用）
- * @param in 云台/操作者指令 + 链路/θ有效 + θ
- * @note 会更新 data.vx_cmd/vy_cmd/w_cmd/yaw_err/yaw_corr/w_ff/cmd_valid；
- *       模式切换时复位 yaw 外环/内环 w PID。
+ * @brief 每拍求解一次广义力分配
+ * @param inst         分配器实例
+ * @param state        当前舵角
+ * @param normal_force 4 轮法向支持力（LF/LB/RB/RF）
+ * @param wrench       期望广义力 W=(Fx,Fy,Mz)
+ * @note 顺序：最小范数 → QP → 按宏选择 selected（当前 MIN_NORM）。
  */
-void AppDrvLibChassisQpAllocControlUpdateCommands(AppDrvLibChassisQpAllocControlInstance_s *inst,
-                                                  const AppDrvLibChassisQpAllocControlInput_s *in,
-                                                  float dt_s);
+void AppDrvLibChassisAllocatorSolve(AppDrvLibChassisAllocatorInstance_s *inst,
+                                    const LibChassisState_s *state,
+                                    const float normal_force[APP_DRVLIB_CHASSIS_QP_ALLOC_WHEEL_NUM],
+                                    vector3_t wrench);
 
 /**
- * @brief 每拍力控更新（在观测器更新之后调用）
- * @param obs         观测器输出（反馈、姿态、加速度、置信度、称重支持力）
- * @param steer_angle 本拍用于力分配的 4 个舵角（LF/LB/RB/RF；可用预测舵角）
- * @note 内部顺序：法向力 → block 检查 → 前馈 → 3 个力控 PID → 最小范数/QP 两路分配
- *       → 按宏选择给电机的 selected（当前只允许 MIN_NORM）。
+ * @brief 清空本拍分配结果（力控 block 时用；保留 qp_ready）
  */
-void AppDrvLibChassisQpAllocControlUpdateForce(AppDrvLibChassisQpAllocControlInstance_s *inst,
-                                               const AppDrvLibChassisQpAllocControlInput_s *in,
-                                               const AppDrvLibChassisEskfData_s *obs,
-                                               const float steer_angle[APP_DRVLIB_CHASSIS_QP_ALLOC_WHEEL_NUM],
-                                               float dt_s);
+void AppDrvLibChassisAllocatorClear(AppDrvLibChassisAllocatorInstance_s *inst);
 
 /**
- * @brief 读取控制数据（UpdateCommands/UpdateForce 后）
+ * @brief 读取分配结果
  */
-const AppDrvLibChassisQpAllocControlData_s *AppDrvLibChassisQpAllocControlGetData(
-    const AppDrvLibChassisQpAllocControlInstance_s *inst);
+const AppDrvLibChassisAllocatorData_s *AppDrvLibChassisAllocatorGetData(
+    const AppDrvLibChassisAllocatorInstance_s *inst);
 #endif /* !APP_DRVLIB_CHASSIS_QP_ALLOC_HOST_TEST */
 
 #ifdef __cplusplus
