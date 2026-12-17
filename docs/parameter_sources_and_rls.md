@@ -4,9 +4,9 @@
 >
 > 本文只做参数台账和 RLS 依赖说明，不改控制代码。来源判断以代码注释、原有标定/辨识记录为依据；没有明确证据的项标记为 `CONFIRM`（需要机械/整车侧确认），不做猜测。
 >
-> 覆盖核对：`robot_def.h` 的 74 个 `#define`、`app_parameter.h` 的 152 个 `#define`、`app_rls_parameter.h` 的 29 个 `#define`（均含 include guard）已逐项核对；参数表不含 3 个 include guard，共 252 项。
+> 覆盖核对：`robot_def.h` 的 68 个 `#define`、`app_parameter.h` 的 152 个 `#define`、`app_rls_parameter.h` 的 22 个 `#define`（均含 include guard）已逐项核对；参数表不含 3 个 include guard，共 239 项。
 >
-> 需要逐项填写“来源”的扁平表见 [parameter_source_table.md](parameter_source_table.md)（252 项，来源已填并按来源分区），同内容 CSV 见 [parameter_source_table.csv](parameter_source_table.csv)；当前硬件下的数据/RLS 可用性见 [rls_plan_and_data_analysis.md](rls_plan_and_data_analysis.md)；调参顺序、激励工况和脚本见 [tuning_guide.md](tuning_guide.md)。
+> 需要逐项填写“来源”的扁平表见 [parameter_source_table.md](parameter_source_table.md)（239 项，来源已填并按来源分区），同内容 CSV 见 [parameter_source_table.csv](parameter_source_table.csv)；当前硬件下的数据/RLS 可用性见 [rls_plan_and_data_analysis.md](rls_plan_and_data_analysis.md)；调参顺序、激励工况和脚本见 [tuning_guide.md](tuning_guide.md)。
 
 ## 0. 分类标签
 
@@ -23,10 +23,9 @@
 | `UNUSED` | 当前代码没有使用（保留/历史） |
 | `CONFIRM` | 来源不明确，需要确认 |
 
-目前两个文件里**明确写“后续辨识”**的 RLS 占位参数只有：
+整车 RLS 代码/参数已删除；当前只剩一个明确的惯量占位参数：
 
 - `APP_CHASSIS_YAW_INERTIA` = 0
-- `APP_CHASSIS_FRIC_X_DRY_N` / `Y_DRY_N` / `MZ_DRY_NM` / `X_VISCOUS` / `Y_VISCOUS` / `MZ_VISCOUS` = 0
 
 其余 `APP_CHASSIS_QP_MU`、`APP_WHEEL_TORQUE_CONSTANT`、`CHASSIS_CG_HEIGHT`、`CHASSIS_IMU_GYRO_BIAS_TEMPCO_*` 等，是**可能需要 RLS/拟合/标定，但当前主要是手动值或占位**，下面单独列出。
 
@@ -61,15 +60,13 @@
 
 这一节是给下一步辨识架构用的：每个目标列出模型、回归量/观测量、需要的测量数据，以及当前数据通路的缺口。
 
-### 2.1 两个文件里已经明确留作 RLS 的参数
+### 2.1 离线辨识参数（整车 RLS 已删除）
 
 | 参数 | 当前值 | 用途/模型 | 依赖的测量数据 | 当前可用性与缺口 |
 |---|---:|---|---|---|
-| `APP_CHASSIS_YAW_INERTIA` | 0 | 力矩前馈 `ff_inertia_mz = Jz·alpha`；模型 `Mz = Jz·alpha + M_fric + ...` | 实际偏航力矩 `Mz`（电机电流/扭矩 + 舵角 + 轮半径/减速比）、偏航角速度 `w`/角加速度 `alpha`（陀螺或轮速正解）、偏航摩擦 `M_fric`、质量/载荷信息；需要正/反方向、纯自转或近似纯自转激励 | 当前控制 VOFA 有请求/分配 `Mz` 和 `w`，但**没有实测电机电流/扭矩**；电机反馈在固件中可用但未上 VOFA；`w` 存在轮速/陀螺尺度问题（历史约 7%，data/6 约 9%）；温漂未拟合 |
-| `APP_CHASSIS_FRIC_X_DRY_N`、`APP_CHASSIS_FRIC_Y_DRY_N`、`APP_CHASSIS_FRIC_MZ_DRY_NM` | 0 | 车体广义库仑摩擦模型：`F_fric_x = Fc_x·sign(vx)`、`F_fric_y = Fc_y·sign(vy)`、`M_fric_z = Fc_z·sign(w)`；**仅保留给 RLS 模型/初值，已从 PID 前馈移除** | 实际广义力 `W`（或逐轮电流/扭矩换算）、车体系 `vx/vy/w`、加速度 `ax/ay/alpha`、质量/惯量、坡度/重力前馈、法向力 `N`；低速/匀速/滑行/双向激励以分离 dry 与 viscous | 当前控制 VOFA 有请求/分配 `W`、`vx/vy/w`、`acc_filt`、`N`；**没有实测 `W`/逐轮电流扭矩**；质量/轮径已确认 SW；CG 与约 9% 尺度差仍待确认；负载/坡度项需扣除 |
-| `APP_CHASSIS_FRIC_X_VISCOUS`、`APP_CHASSIS_FRIC_Y_VISCOUS`、`APP_CHASSIS_FRIC_MZ_VISCOUS` | 0 | 车体广义粘滞摩擦模型：`B_x·vx`、`B_y·vy`、`B_z·w`；**仅保留给 RLS 模型/初值，已从 PID 前馈移除** | 与上同；需要**多速度段**（低速到中高速）、正反向、匀速段，避免与 dry/质量/偏置共线 | 当前缺少实际力矩和可靠尺度；建议先解决轮径/陀螺尺度、加速度尺度后再拟合 |
+| `APP_CHASSIS_YAW_INERTIA` | 0 | 力矩前馈 `ff_inertia_mz = Jz·alpha`；当前整车 RLS 已删除，只做离线 Jz 辨识后手填 | 实际偏航力矩 `Mz`（RLS 帧 CH9 的 `Mz_actual`，由反馈轮扭矩+实测舵角合成）、偏航角速度 `w`/角加速度 `alpha`（IMU 或轮速正解）、质量/载荷信息；需要纯自转激励 | 当前 RLS 帧已加 CH5~12 诊断（w_cmd/w_fb/w_imu/w_fwd/Mz_actual/Mz_cmd/test_active/test_time）；`w` 存在轮速/陀螺尺度问题（历史约 7%，data/6/data/7 约 9%）；离线工具待补 |
 
-> 当前代码的摩擦参数是**车体广义（3 轴）**，不是旧半舵文档里的“逐轮滚动阻力 `(Fc,B,bias)`”。下一步若做逐轮 RLS，需要新增/替换参数和逐轮前馈通道；具体见 §2.3。
+> 整车广义摩擦模型参数（6 个 `APP_CHASSIS_FRIC_*`）和整车 RLS 库已随本次清理删除；不再有整车 Fc/B/J 在线辨识。
 
 ### 2.2 当前是手动/占位、但可能需要 RLS/拟合/系统辨识的参数
 
@@ -129,7 +126,7 @@
 4. **Kt/功率换算**：`APP_WHEEL_TORQUE_CONSTANT=0.02` 是手动/手册值；功率模型和逐轮扭矩反馈都依赖它。若要 RLS 功率/Kt，需要超容功率日志 + 电机电流/转速同步日志。
 5. **称重/质量/CG**：当前称重驱动未接入；`fn_static` 已由 4 轮标称质量 × g 计算并置有效，但不是实测。质量来源已确认 SW（3.5 kg/轮、总 14kg）；CG 0.10 m 仍待确认（非 SW）。做载荷转移/μ/质量 RLS 前，先把称重接入或确定 CG 来源。
 6. **总量功率/功率源**：当前 QP 无功率约束；超容反馈已有 `chassis_power_w`/`referee_power_w`，但控制 VOFA 未记录；若下一步要功率 RLS 或功率限幅，建议先把功率/电机电流/转速日志补上，并明确 `chassis_power_w`、`referee_power_w`、`chassis_power_limit_w` 的用法。
-7. **RLS 模型选择**：当前 `APP_CHASSIS_FRIC_*` 是**车体广义摩擦**；旧 `other/rls_底盘接入分析.md` 是**逐轮滚动阻力**模型。两者观测量、参数数量和几何假设不同，下一步应先决定做哪一种，或者两者并行但用途分开。
+7. **RLS 模型选择**：整车 RLS 及 `APP_CHASSIS_FRIC_*` 已删除；当前只保留功率/舵向 RLS。整车 Jz 改为离线辨识。
 8. **功率模型参数**：当前两个参数文件没有功率模型 `k1/k2/k3`；旧半舵文档的功率 RLS 需实测输入功率，当前全舵有超容功率反馈，已用于功率 RLS 拟合；VOFA RLS 帧目前只发拟合参数，不把功率本身发出。`control.md` 的功率约束/超容能量管理还需要新的功率参数和 QP 行。
 
 ---
@@ -160,9 +157,7 @@
 | `APP_WHEEL_GEAR_RATIO` | 268/17 ≈ 15.7647 | `SW` | 自研减速箱；影响轮速/轮缘力换算；SW 已确认 | 来源已确认 |
 | `APP_STEER_GEAR_RATIO` | 1.0 | `SW` | GM6020 直驱；SW 已确认 | 来源已确认 |
 | `APP_CHASSIS_MASS_LF`、`APP_CHASSIS_MASS_LB`、`APP_CHASSIS_MASS_RB`、`APP_CHASSIS_MASS_RF`；`APP_CHASSIS_MASS_ALL` | 3.5 各 / 14.0 合计 | `SW` | 来源 SW 已确认；质量前馈、静态 N 回退、载荷转移使用；`MASS_ALL` 为求和派生；称重未接入 | 来源已确认；称重/RLS 校验待做 |
-| `APP_CHASSIS_YAW_INERTIA` | 0 | `RLS` | 注释“先给 0，后续辨识/称重后填”；`ff_inertia_mz = Jz·alpha` | 明确 RLS；见 §2.1 |
-| `APP_CHASSIS_FRIC_X_DRY_N`、`APP_CHASSIS_FRIC_Y_DRY_N`、`APP_CHASSIS_FRIC_MZ_DRY_NM` | 0 | `RLS` | 注释“仅 RLS 模型/初值；已从 PID 前馈移除”；车体广义库仑摩擦模型 | 明确 RLS；见 §2.1 |
-| `APP_CHASSIS_FRIC_X_VISCOUS`、`APP_CHASSIS_FRIC_Y_VISCOUS`、`APP_CHASSIS_FRIC_MZ_VISCOUS` | 0 | `RLS` | 注释同上；车体广义粘滞摩擦模型 | 明确 RLS；见 §2.1 |
+| `APP_CHASSIS_YAW_INERTIA` | 0 | `RLS` | 注释“先给 0，后续辨识/称重后填”；`ff_inertia_mz = Jz·alpha` | 离线辨识后手填；见 §2.1 |
 
 ---
 
@@ -188,7 +183,7 @@
 | `APP_CHASSIS_ESKF_ACC_SCALE` | 1.0 | `TUNE`/`CAL?` | 加速度输出尺度；注释“静态 abs(acc) 标定前先 1.0”；`data/1` 实测 abs(acc)约 9.60~9.63 | **待标定**；影响载荷/质量/力 RLS |
 | `APP_CHASSIS_ESKF_ACC_LPF_RC_S`、`APP_CHASSIS_ESKF_ACC_GATE_ON_MPS2`、`APP_CHASSIS_ESKF_ACC_GATE_OFF_MPS2` | 0.05 / 0.8 / 0.3 | `TUNE` | 加速度 LPF、重力门控阈值 | 手动 |
 | `APP_CHASSIS_VOFA_CH_NUM`、`APP_CHASSIS_VOFA_SEND_DIV` | 67 / 2 | `CFG` | 67 通道（含 CH65~67 CPU）；500Hz/2=250Hz | 遥测配置；非 RLS |
-| `APP_CHASSIS_VOFA_FRAME_OBSERVER`、`APP_CHASSIS_VOFA_FRAME_CONTROL`、`APP_CHASSIS_VOFA_FRAME_RLS`、`APP_CHASSIS_VOFA_FRAME_STEER`、`APP_CHASSIS_VOFA_FRAME_SELECT` | 0 / 1 / 2 / 3 / OBSERVER | `CFG` | 同一个 67ch 串口流选择观测器/控制/RLS/舵向调试帧；RLS 帧发 3 个 RLS 的拟合参数/计数/标志，不发预测 | 当前切到 OBSERVER（下一阶段 IMU/观测器）；调 3 PID 切 CONTROL |
+| `APP_CHASSIS_VOFA_FRAME_OBSERVER`、`APP_CHASSIS_VOFA_FRAME_CONTROL`、`APP_CHASSIS_VOFA_FRAME_RLS`、`APP_CHASSIS_VOFA_FRAME_STEER`、`APP_CHASSIS_VOFA_FRAME_SELECT` | 0 / 1 / 2 / 3 / OBSERVER | `CFG` | 同一个 67ch 串口流选择观测器/控制/RLS/舵向调试帧；RLS 帧发功率/舵向 2 个 RLS 的拟合参数/计数/标志 + Jz 离线诊断；整车 RLS 已删除 | 当前切到 OBSERVER（下一阶段 IMU/观测器）；调 3 PID 切 CONTROL |
 | `APP_IMU_VOFA_BASE_CH`、`APP_IMU_VOFA_ENABLE` | 26 / 0 | `CFG` | ESKF 标定块通道/开关；当前关闭 | 遥测配置 |
 | `APP_CHASSIS_YAW_DM_CAN_ID`、`APP_CHASSIS_YAW_DM_MASTER_ID`、`APP_CHASSIS_YAW_DM_POS_MAX`、`APP_CHASSIS_YAW_DM_VEL_RANGE`、`APP_CHASSIS_YAW_DM_T_RANGE`、`APP_CHASSIS_YAW_DM_TIMEOUT_MS`、`APP_CHASSIS_YAW_DM_RELOAD_COUNT` | 0x001 / 0x011 / π / 30 / 10 / 1 / 0 | `HW`/`CFG` | DM4310 反馈协议/量程/ID/超时；量程为驱动缩放 | 电机/协议配置；非 RLS |
 | `APP_STEER_LPF_RC`、`APP_STEER_CURRENT_LPF_RC`、`APP_STEER_SPEED_MA_ENABLE`、`APP_STEER_DT_MAX_S`、`APP_STEER_STALE_GAP_S`、`APP_STEER_VOFA_ENABLE`、`APP_STEER_ANGLE_I_LIMIT`、`APP_STEER_SPEED_KD`、`APP_STEER_CURRENT_KD` | 0.02 / 0 / 0 / 0.01 / 0.05 / 0 / 0 / 0 / 0 | `TUNE`/`CFG` | 舵向 LPF、电流环原始电流、速度 MA、dt/陈旧门限、VOFA 开关、位置环不加 I、D 项为 0 | 手动/开关 |
@@ -222,7 +217,7 @@
 
 1. **先定尺度和标定**：轮径/减速比/陀螺 z 尺度、加速度计尺度、Kt、温度漂移。否则后续 Fc/B/J/功率参数的回归量都有系统偏差。
 2. **先定“广义摩擦”还是“逐轮滚动阻力”**：
-   - 车体广义 `Fx/Fy/Mz`：直接对应现有 `APP_CHASSIS_FRIC_*`，但需要实测 W/加速度；
+   - 车体广义 `Fx/Fy/Mz`：整车 RLS 已删除，保留为离线数据通路；
    - 逐轮 `Fc/B/bias`：材料/测点和门控更符合旧半舵 RLS 文档，但需要新增逐轮参数/前馈映射；
    - 两者不建议同时作为控制前馈，否则会重复补偿。
 3. **补齐观测日志**：逐轮电机 `current/torque/speed/temperature`、舵向 `current/speed`、超容 `chassis_power_w/referee_power_w/chassis_power_limit_w/cap_energy_percent`、IMU 温度、称重 4 轮静载（当前为标称质量推算）；当前 CONTROL 帧只含请求/分配 W 和模型 N，不够做实测 RLS。
@@ -269,7 +264,6 @@
 |---|---:|---|---|
 | `APP_RLS_UPDATE_PERIOD_S` | `0.02f` | `调参` | 500Hz 控制任务中每 20ms 更新一次 |
 | `APP_RLS_POWER_UPDATE_ENABLE` | `1u` | `调参` | 功率 RLS 更新使能 |
-| `APP_RLS_CHASSIS_UPDATE_ENABLE` | `0u` | `调参` | 当前暂搁置整车 RLS |
 | `APP_RLS_STEER_UPDATE_ENABLE` | `0u` | `调参` | 当前暂搁置舵向 RLS |
 | `APP_RLS_POWER_PREDICT_ENABLE` | `1u` | `调参` | 功率 RLS 预测输出使能 |
 | `APP_RLS_POWER_STATIC_CAL_ENABLE` | `1u` | `调参` | 静止静态功率自动标定使能 |
@@ -280,12 +274,6 @@
 | `APP_RLS_POWER_KT_SCALE_NM_PER_A` | `0.02f` | `调参` | 功率 Kt 归一化尺度 |
 | `APP_RLS_POWER_K1_SCALE_W_PER_RADPS` | `0.01f` | `调参` | 功率 k1 归一化尺度 |
 | `APP_RLS_POWER_K2_SCALE_W_PER_A2` | `0.1f` | `调参` | 功率 k2 归一化尺度 |
-| `APP_RLS_CHASSIS_MASS_SCALE_KG` | `10.0f` | `调参` | 整车质量归一化尺度 |
-| `APP_RLS_CHASSIS_FC_SCALE_N` | `10.0f` | `调参` | 整车 Fc 归一化尺度 |
-| `APP_RLS_CHASSIS_B_SCALE_NS_PER_M` | `1.0f` | `调参` | 整车 B 归一化尺度 |
-| `APP_RLS_CHASSIS_J_SCALE_KGM2` | `1.0f` | `调参` | 整车 Jz 归一化尺度 |
-| `APP_RLS_CHASSIS_FC_Z_SCALE_NM` | `1.0f` | `调参` | 整车 Fc_z 归一化尺度 |
-| `APP_RLS_CHASSIS_B_Z_SCALE_NMS_PER_RAD` | `0.1f` | `调参` | 整车 B_z 归一化尺度 |
 | `APP_RLS_STEER_J_SCALE_KGM2` | `0.01f` | `调参` | 舵向 J 归一化尺度 |
 | `APP_RLS_STEER_B_SCALE_NMS_PER_RAD` | `0.1f` | `调参` | 舵向 B 归一化尺度 |
 | `APP_RLS_STEER_FC_SCALE_NM` | `0.1f` | `调参` | 舵向 Fc 归一化尺度 |

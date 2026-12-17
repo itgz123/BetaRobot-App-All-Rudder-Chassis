@@ -1,10 +1,10 @@
 # 参数来源填写表（robot_def.h + app_parameter.h + app_rls_parameter.h）
 
-> 范围：三个头文件中的全部参数（不含 include guard），按源文件序号排列，共 252 项。
+> 范围：三个头文件中的全部参数（不含 include guard），按源文件序号排列，共 239 项。
 
-> 主表保留 27 项；单独标题：`调参` 123、`优化算法设置` 3、`SW` 14、`标定零点` 14、`测量` 4、`常量计算量` 14、`不重要` 53。
+> 主表保留 21 项；单独标题：`调参` 116、`优化算法设置` 3、`SW` 14、`标定零点` 14、`测量` 4、`常量计算量` 14、`不重要` 53。
 
-> 序号沿用原表，各分区内按原序号排序；主表序号不连续是因为其他来源已移到对应标题。新增的 RLS 帧宏编号 221，RLS 专用参数头编号 222~249；舵向调试帧/激励宏编号 250~255；整车变速旋转激励宏编号 256~258。
+> 序号沿用原表，各分区内按原序号排序；主表序号不连续是因为其他来源已移到对应标题。新增的 RLS 帧宏编号 221，RLS 专用参数头编号 222~249（整车 RLS 相关 224、235~240 已删除）；舵向调试帧/激励宏编号 250~255；整车变速旋转激励宏编号 256~258。
 
 > 已把 6 个 `APP_STEER_PREDICT_*` 的来源改为 `舵向rls`（其中 3 项原先在 `优化算法设置`）；当前 `舵向rls` 未单开标题，仍在主表。
 
@@ -21,20 +21,20 @@
 
 | 来源 | 数量 | 已单独开标题 | 所在位置 |
 |---|---:|---:|---|
-| `调参` | 123 | 是 | ## 调参 |
+| `调参` | 116 | 是 | ## 调参 |
 | `不重要` | 53 | 是 | ## 不重要 |
 | `SW` | 14 | 是 | ## SW |
 | `标定零点` | 14 | 是 | ## 标定零点 |
 | `常量计算量` | 13 | 是 | ## 常量计算量 |
 | `辨识` | 11 | 否 | 主表 |
-| `rls` | 8 | 否 | 主表 |
+| `rls` | 2 | 否 | 主表 |
 | `舵向rls` | 6 | 否 | 主表 |
 | `测量` | 4 | 是 | ## 测量 |
 | `优化算法设置` | 3 | 是 | ## 优化算法设置 |
 | `官方手册` | 2 | 否 | 主表 |
 | `参数计算量` | 1 | 否 | ## 常量计算量 |
 
-> 说明：`辨识`、`rls`、`官方手册`、`舵向rls` 仍在主表；其中 `rls` 8 项按计划对应整车 RLS。`参数计算量` 放在 `常量计算量` 区。
+> 说明：`辨识`、`rls`、`官方手册`、`舵向rls` 仍在主表；其中 `rls` 2 项对应惯量/QP μ；整车 RLS 已删除。`参数计算量` 放在 `常量计算量` 区。
 
 ## 参数主表
 
@@ -53,13 +53,7 @@
 | 41 | robot_def.h | `CHASSIS_IMU_TEMP_REF_C` | `(15.13f)` |  | 辨识 |
 | 59 | robot_def.h | `APP_WHEEL_TORQUE_CONSTANT` | `0.02f` |  | 官方手册 |
 | 60 | robot_def.h | `APP_STEER_TORQUE_CONSTANT` | `0.741f` |  | 官方手册 |
-| 68 | robot_def.h | `APP_CHASSIS_YAW_INERTIA` | `0.0f` | Jz 前馈/RLS；可用变速旋转激励辨识 | rls |
-| 69 | robot_def.h | `APP_CHASSIS_FRIC_X_DRY_N` | `0.0f` | 仅 RLS 模型/初值；已从 PID 前馈移除 | rls |
-| 70 | robot_def.h | `APP_CHASSIS_FRIC_Y_DRY_N` | `0.0f` | 仅 RLS 模型/初值；已从 PID 前馈移除 | rls |
-| 71 | robot_def.h | `APP_CHASSIS_FRIC_MZ_DRY_NM` | `0.0f` | 仅 RLS 模型/初值；已从 PID 前馈移除 | rls |
-| 72 | robot_def.h | `APP_CHASSIS_FRIC_X_VISCOUS` | `0.0f` | 仅 RLS 模型/初值；已从 PID 前馈移除 | rls |
-| 73 | robot_def.h | `APP_CHASSIS_FRIC_Y_VISCOUS` | `0.0f` | 仅 RLS 模型/初值；已从 PID 前馈移除 | rls |
-| 74 | robot_def.h | `APP_CHASSIS_FRIC_MZ_VISCOUS` | `0.0f` | 仅 RLS 模型/初值；已从 PID 前馈移除 | rls |
+| 68 | robot_def.h | `APP_CHASSIS_YAW_INERTIA` | `0.0f` | Jz 前馈/离线辨识；当前 0 | rls |
 | 177 | app_parameter.h | `APP_STEER_PREDICT_ENABLE` | `1u` |  | 舵向rls |
 | 178 | app_parameter.h | `APP_STEER_PREDICT_DELAY_S` | `0.004f` | TODO: 用新数据拟合；先按 2 个控制周期估 | 舵向rls |
 | 179 | app_parameter.h | `APP_STEER_PREDICT_ACCEL_ENABLE` | `1u` |  | 舵向rls |
@@ -161,7 +155,6 @@
 | 211 | app_parameter.h | `APP_CHASSIS_MZ_MAX` | `109.0f` | N·m | 调参 |
 | 222 | app_rls_parameter.h | `APP_RLS_UPDATE_PERIOD_S` | `0.02f` | 20 ms 更新周期 | 调参 |
 | 223 | app_rls_parameter.h | `APP_RLS_POWER_UPDATE_ENABLE` | `1u` | 功率 RLS 更新使能 | 调参 |
-| 224 | app_rls_parameter.h | `APP_RLS_CHASSIS_UPDATE_ENABLE` | `0u` | 整车 RLS 暂搁置 | 调参 |
 | 225 | app_rls_parameter.h | `APP_RLS_STEER_UPDATE_ENABLE` | `0u` | 舵向 RLS 暂搁置 | 调参 |
 | 226 | app_rls_parameter.h | `APP_RLS_POWER_PREDICT_ENABLE` | `1u` | 功率预测输出使能 | 调参 |
 | 227 | app_rls_parameter.h | `APP_RLS_POWER_STATIC_CAL_ENABLE` | `1u` | 静态功率自动标定使能 | 调参 |
@@ -172,12 +165,6 @@
 | 232 | app_rls_parameter.h | `APP_RLS_POWER_KT_SCALE_NM_PER_A` | `0.018212f` | 功率 Kt 归一化尺度 | 调参 |
 | 233 | app_rls_parameter.h | `APP_RLS_POWER_K1_SCALE_W_PER_RADPS` | `0.009214f` | 功率 k1 归一化尺度 | 调参 |
 | 234 | app_rls_parameter.h | `APP_RLS_POWER_K2_SCALE_W_PER_A2` | `0.134873f` | 功率 k2 归一化尺度 | 调参 |
-| 235 | app_rls_parameter.h | `APP_RLS_CHASSIS_MASS_SCALE_KG` | `10.0f` | 整车质量归一化尺度 | 调参 |
-| 236 | app_rls_parameter.h | `APP_RLS_CHASSIS_FC_SCALE_N` | `10.0f` | 整车 Fc 归一化尺度 | 调参 |
-| 237 | app_rls_parameter.h | `APP_RLS_CHASSIS_B_SCALE_NS_PER_M` | `1.0f` | 整车 B 归一化尺度 | 调参 |
-| 238 | app_rls_parameter.h | `APP_RLS_CHASSIS_J_SCALE_KGM2` | `1.0f` | 整车 Jz 归一化尺度 | 调参 |
-| 239 | app_rls_parameter.h | `APP_RLS_CHASSIS_FC_Z_SCALE_NM` | `1.0f` | 整车 Fc_z 归一化尺度 | 调参 |
-| 240 | app_rls_parameter.h | `APP_RLS_CHASSIS_B_Z_SCALE_NMS_PER_RAD` | `0.1f` | 整车 B_z 归一化尺度 | 调参 |
 | 241 | app_rls_parameter.h | `APP_RLS_STEER_J_SCALE_KGM2` | `0.01f` | 舵向 J 归一化尺度 | 调参 |
 | 242 | app_rls_parameter.h | `APP_RLS_STEER_B_SCALE_NMS_PER_RAD` | `0.1f` | 舵向 B 归一化尺度 | 调参 |
 | 243 | app_rls_parameter.h | `APP_RLS_STEER_FC_SCALE_NM` | `0.1f` | 舵向 Fc 归一化尺度 | 调参 |

@@ -66,12 +66,6 @@
 66,robot_def.h,APP_CHASSIS_MASS_RF,3.5f,,测量,测量
 67,robot_def.h,APP_CHASSIS_MASS_ALL,(APP_CHASSIS_MASS_LF + APP_CHASSIS_MASS_LB + APP_CHASSIS_MASS_RB + APP_CHASSIS_MASS_RF),,常量计算量,常量计算量
 68,robot_def.h,APP_CHASSIS_YAW_INERTIA,0.0f,Jz 前馈/RLS；可用变速旋转激励辨识,rls,主表
-69,robot_def.h,APP_CHASSIS_FRIC_X_DRY_N,0.0f,仅 RLS 模型/初值；已从 PID 前馈移除,rls,主表
-70,robot_def.h,APP_CHASSIS_FRIC_Y_DRY_N,0.0f,仅 RLS 模型/初值；已从 PID 前馈移除,rls,主表
-71,robot_def.h,APP_CHASSIS_FRIC_MZ_DRY_NM,0.0f,仅 RLS 模型/初值；已从 PID 前馈移除,rls,主表
-72,robot_def.h,APP_CHASSIS_FRIC_X_VISCOUS,0.0f,仅 RLS 模型/初值；已从 PID 前馈移除,rls,主表
-73,robot_def.h,APP_CHASSIS_FRIC_Y_VISCOUS,0.0f,仅 RLS 模型/初值；已从 PID 前馈移除,rls,主表
-74,robot_def.h,APP_CHASSIS_FRIC_MZ_VISCOUS,0.0f,仅 RLS 模型/初值；已从 PID 前馈移除,rls,主表
 75,app_parameter.h,APP_CHASSIS_LOG_BUF_SIZE,20u,,不重要,不重要
 76,app_parameter.h,APP_CHASSIS_MS_TO_S,0.001f,任务 dt (ms) → 控制 dt (s),常量计算量,常量计算量
 77,app_parameter.h,APP_IMU_DAEMON_RELOAD_MS,20u,,不重要,不重要
@@ -216,7 +210,6 @@
 221,app_parameter.h,APP_CHASSIS_VOFA_FRAME_RLS,2,RLS 专用帧,不重要,不重要
 222,app_rls_parameter.h,APP_RLS_UPDATE_PERIOD_S,0.02f,20 ms 更新周期,调参,调参
 223,app_rls_parameter.h,APP_RLS_POWER_UPDATE_ENABLE,1u,功率 RLS 更新使能,调参,调参
-224,app_rls_parameter.h,APP_RLS_CHASSIS_UPDATE_ENABLE,0u,整车 RLS 暂搁置,调参,调参
 225,app_rls_parameter.h,APP_RLS_STEER_UPDATE_ENABLE,0u,舵向 RLS 暂搁置,调参,调参
 226,app_rls_parameter.h,APP_RLS_POWER_PREDICT_ENABLE,1u,功率预测输出使能,调参,调参
 227,app_rls_parameter.h,APP_RLS_POWER_STATIC_CAL_ENABLE,1u,静态功率自动标定使能,调参,调参
@@ -227,12 +220,6 @@
 232,app_rls_parameter.h,APP_RLS_POWER_KT_SCALE_NM_PER_A,0.018212f,功率 Kt 归一化尺度,调参,调参
 233,app_rls_parameter.h,APP_RLS_POWER_K1_SCALE_W_PER_RADPS,0.009214f,功率 k1 归一化尺度,调参,调参
 234,app_rls_parameter.h,APP_RLS_POWER_K2_SCALE_W_PER_A2,0.134873f,功率 k2 归一化尺度,调参,调参
-235,app_rls_parameter.h,APP_RLS_CHASSIS_MASS_SCALE_KG,10.0f,整车质量归一化尺度,调参,调参
-236,app_rls_parameter.h,APP_RLS_CHASSIS_FC_SCALE_N,10.0f,整车 Fc 归一化尺度,调参,调参
-237,app_rls_parameter.h,APP_RLS_CHASSIS_B_SCALE_NS_PER_M,1.0f,整车 B 归一化尺度,调参,调参
-238,app_rls_parameter.h,APP_RLS_CHASSIS_J_SCALE_KGM2,1.0f,整车 Jz 归一化尺度,调参,调参
-239,app_rls_parameter.h,APP_RLS_CHASSIS_FC_Z_SCALE_NM,1.0f,整车 Fc_z 归一化尺度,调参,调参
-240,app_rls_parameter.h,APP_RLS_CHASSIS_B_Z_SCALE_NMS_PER_RAD,0.1f,整车 B_z 归一化尺度,调参,调参
 241,app_rls_parameter.h,APP_RLS_STEER_J_SCALE_KGM2,0.01f,舵向 J 归一化尺度,调参,调参
 242,app_rls_parameter.h,APP_RLS_STEER_B_SCALE_NMS_PER_RAD,0.1f,舵向 B 归一化尺度,调参,调参
 243,app_rls_parameter.h,APP_RLS_STEER_FC_SCALE_NM,0.1f,舵向 Fc 归一化尺度,调参,调参

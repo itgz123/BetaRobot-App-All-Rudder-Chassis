@@ -144,8 +144,7 @@ static void ControlFfReset(AppDrvLibChassisForceCtrlInstance_s *inst,
  *   Fx_ff = m*ax_cmd + m*g*sin(pitch)
  *   Fy_ff = m*ay_cmd + m*g*sin(roll)
  *   Mz_ff = J*alpha_cmd
- * 整车广义平动/旋转摩擦前馈已移除（对整车姿态 PID 无意义）；
- * robot_def.h 的 APP_CHASSIS_FRIC_* 只保留给整车 RLS 模型/初值，不进入 PID。 */
+ * 整车广义平动/旋转摩擦前馈与整车摩擦模型参数均已移除。 */
 static void ControlFfUpdate(AppDrvLibChassisForceCtrlInstance_s *inst,
                             const AppDrvLibChassisEskfData_s *obs,
                             float dt_s)
@@ -418,6 +417,8 @@ void AppDrvLibChassisForceCtrlUpdateCommands(AppDrvLibChassisForceCtrlInstance_s
     d->w_cmd = 0.0f;
     d->yaw_err = 0.0f;
     d->yaw_corr = 0.0f;
+    d->w_test_active = 0u;
+    d->w_test_time_s = 0.0f;
 
     const chassis_mode mode = (chassis_mode)in->mode;
     const uint8_t link_ok = (uint8_t)((in->comm_online != 0u) && (in->theta_valid != 0u));
@@ -462,6 +463,8 @@ void AppDrvLibChassisForceCtrlUpdateCommands(AppDrvLibChassisForceCtrlInstance_s
         d->yaw_err = 0.0f;
         d->yaw_corr = 0.0f;
         d->cmd_valid = 1u;
+        d->w_test_active = 1u;
+        d->w_test_time_s = inst->w_test_time_s;
         return;
     }
     inst->w_test_active = 0u;

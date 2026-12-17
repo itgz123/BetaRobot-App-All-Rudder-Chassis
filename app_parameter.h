@@ -128,7 +128,7 @@
 /* VOFA 帧选择（同一个 67ch 串口流，一次只发一帧）：
  *   OBSERVER = ESKF/观测器 67ch 帧
  *   CONTROL  = §3 力控/QP 诊断 67ch 帧
- *   RLS      = 3 个 RLS 的拟合参数/更新计数/标志帧（不发预测）
+ *   RLS      = 功率/舵向 RLS 的拟合参数/计数/标志 + Jz 离线诊断帧（不发预测）
  *   STEER    = 舵向三级 PID 调试帧（4 舵 × 12 通道 + 公共状态）
  * 舵向调参用 STEER；当前舵向调完切到 OBSERVER（下一阶段 IMU/观测器）；
  * 调车体 3 PID 时再切 CONTROL。 */

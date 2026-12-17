@@ -38,7 +38,7 @@
       ↓
 7 舵向 RLS（舵向环稳定后，抬轮做激励）
       ↓
-8 整车 RLS（实际广义力可用、力控稳定后）
+8 整车 Jz 离线辨识（整车 RLS 已删除，用自动正弦旋转 + RLS 帧诊断）
       ↓
 9 QP μ / 质心高度 / QP 接入（当前 QP 不送电机，放最后）
 ```
@@ -49,8 +49,8 @@
 2. **IMU/ESKF 在控制之前**：`vx/vy/w` 反馈来自观测器。观测器尺度、零偏、姿态错了，速度环/角速度环调得再好也只是追错反馈。
 3. **舵向在力控之前**：力分配使用**当前/预测舵角**；舵角不跟随，力方向就不对，力控会表现为“增益怎么调都别扭”。
 4. **先内环后外环**：舵向 `电流 → 速度 → 角度`；底盘 `w 内环 → yaw 角度外环`；`vx/vy` 是并行速度环，但要在 `w=0` 的低耦合工况下单独调。
-5. **先前馈后 PID**：质量/坡度/惯量前馈先把模型项吃掉，PID 只修残差；前馈符号、尺度没确认就上大增益，容易把问题掩盖成积分饱和/振荡。整车广义摩擦前馈已移除，不要再把 `APP_CHASSIS_FRIC_*` 当 PID 前馈。
-6. **RLS 放后面**：当前三个 RLS 的输出**都还没有写回控制**；它们不会让车立刻变好，但需要干净、稳定的工况数据。功率 RLS 最简单，可先做；舵向 RLS 要抬轮；整车 RLS 依赖实际广义力，最容易受污染。
+5. **先前馈后 PID**：质量/坡度/惯量前馈先把模型项吃掉，PID 只修残差；前馈符号、尺度没确认就上大增益，容易把问题掩盖成积分饱和/振荡。整车广义摩擦前馈和摩擦模型参数已移除。
+6. **RLS 放后面**：当前保留的功率/舵向 RLS 输出**都还没有写回控制**；它们不会让车立刻变好，但需要干净、稳定的工况数据。功率 RLS 最简单，可先做；舵向 RLS 要抬轮。整车 RLS 已删除，整车 Jz 改为离线辨识。
 7. **QP/μ/CG 放最后**：当前 `CHASSIS_ALLOCATOR_OUTPUT_SELECT=MIN_NORM`，QP 只上 VOFA；`APP_CHASSIS_QP_MU`、`CHASSIS_CG_HEIGHT`、`APP_CHASSIS_QP_LOAD_TRANSFER` 现在不影响电机输出。不要先花时间调它们。
 
 > 当前已知的尺度风险：`data/1` 的转动试验中 IMU 陀螺 z 比轮速正解 w 高约 7%；`data/6` 干净变速旋转/原位小陀螺仍见约 9%。在调 `w`/`vx`/`vy` 之前，先做第 2.5 节的“尺度一致性核对”，否则反馈尺度误差会直接变成速度环稳态误差或 yaw 漂移。
@@ -68,7 +68,6 @@
 | `APP_IMU_VOFA_ENABLE` | `0` | IMU 标定块关闭；做零偏/安装角标定时临时打开 |
 | `APP_CHASSIS_VOFA_CH_NUM` | `67` | 控制/观测器/RLS/STEER 帧通道数 |
 | `APP_RLS_POWER_UPDATE_ENABLE` | `1` | 功率 RLS 在跑 |
-| `APP_RLS_CHASSIS_UPDATE_ENABLE` | `0` | 整车 RLS 暂停 |
 | `APP_RLS_STEER_UPDATE_ENABLE` | `0` | 舵向 RLS 暂停 |
 | `APP_CHASSIS_CONTROL_OBS_SOURCE` | `FUSED` | 控制反馈用 6+n 融合 ESKF |
 | `CHASSIS_ALLOCATOR_OUTPUT_SELECT` | `MIN_NORM` | 送电机的是最小范数；QP 只诊断 |
@@ -83,14 +82,14 @@
 | IMU 零偏/安装角标定 | `CONTROL` 或 `OBSERVER`（**不能用 RLS**） | 另开 IMU 标定块，见 2.1 |
 | 观测器/ESKF 调参 | `OBSERVER` | ESKF A/B 对照、置信度、加速度、轮速正解、舵角 |
 | 力控 PID/前馈 | `CONTROL` | W、命令/反馈、yaw 环、N、舵角、最小范数/ QP 输出、前馈、w/yaw PID |
-| 三个 RLS | `RLS` | 参数、更新计数、valid/frozen、功率静态标定、功率预测 |
+| 功率/舵向 RLS + Jz 诊断 | `RLS` | 参数、更新计数、valid/frozen、功率静态标定、功率预测；CH5~12 Jz 诊断数据 |
 | 舵向三级 PID | `STEER` | 4 舵的 target/actual/三级 PID 输出/误差/电流/电压 + 测试激励状态 |
 
 > 注意：`ChassisVofaRlsSend` 会把 `1..VOFA_CHANNELS` 全部清零后再填参数；如果临时把 IMU 标定块放在 68 通道以后，**必须选 CONTROL 或 OBSERVER 帧**，否则 IMU 块会被 RLS 帧清零。
 
 ### 1.3 调参参数分组（和参数表对应）
 
-参数表里有 123 个 `调参` 项；按本文阶段分组如下。表中 `rls` 组是整车 RLS，`舵向rls` 是 6 个预测宏；功率 RLS 的宏目前归在 `调参`（`APP_RLS_POWER_*`），后续如按来源管理可单独改标 `功率rls`。
+参数表里有 116 个 `调参` 项；按本文阶段分组如下。表中 `rls` 组是离线辨识参数，`舵向rls` 是 6 个预测宏；功率 RLS 的宏目前归在 `调参`（`APP_RLS_POWER_*`），后续如按来源管理可单独改标 `功率rls`。
 
 | 分组 | 代表宏 | 主要进入 | 本文阶段 |
 |---|---|---|---|
@@ -102,8 +101,8 @@
 | 舵向预测（`舵向rls`） | `APP_STEER_PREDICT_ENABLE/DELAY_S/ACCEL_*/IN_CONTROL` | 力分配预测舵角 | 4.4 |
 | 力控前馈 | `APP_CHASSIS_FF_ACC_LPF_RC/ACC_MAX`、`FF_ALPHA_*`、`SLOPE_LPF_RC`、`SLOPE_ACC_GATE` | 质量/坡度/惯量前馈 | 5.2 |
 | 力控闭环 | `APP_CHASSIS_VXY_KP/KI/I_LIMIT/KD`、`W_KP/KI/I_LIMIT/KD`、`VXY_DEADBAND`、`VXY_OUT_LPF_RC`、`W_OUT_LPF_RC`、`W_PID_DEADBAND`、`YAW_ANGLE_*`、`GYRO_W`、`FVXY_MAX`、`MZ_MAX`、`YAW_FB_TIMEOUT_US` | W=(Fx,Fy,Mz) | 5.3~5.6 |
-| 功率 RLS / RLS 调度 | `APP_RLS_UPDATE_PERIOD_S`、`APP_RLS_POWER_*`、`APP_RLS_CHASSIS_*`、`APP_RLS_STEER_*`、`APP_RLS_*_SCALE/INIT` | RLS/VOFA 观测 | 6~8 |
-| 整车 RLS（`rls`） | `APP_CHASSIS_YAW_INERTIA`、`APP_CHASSIS_FRIC_*`、`APP_CHASSIS_QP_MU` | 惯量前馈/RLS/QP（摩擦不再进 PID 前馈） | 8/9 |
+| 功率/舵向 RLS | `APP_RLS_UPDATE_PERIOD_S`、`APP_RLS_POWER_*`、`APP_RLS_STEER_*`、`APP_RLS_*_SCALE/INIT` | RLS/VOFA 观测 | 6~8 |
+| 整车惯量/离线辨识 | `APP_CHASSIS_YAW_INERTIA`、`APP_CHASSIS_QP_MU` | 惯量前馈/离线 Jz/QP | 9 |
 | 分配/QP 开关 | `CHASSIS_ALLOCATOR_*`、`APP_CHASSIS_QP_*`、`APP_CHASSIS_QP_WHEEL_FORCE_MAX_N` | 分配/QP | 9 |
 | 零值项/保护 | `APP_CHASSIS_VXY_KD`、`W_KD`、`W_PID_DEADBAND`、`YAW_ANGLE_PID_DEADBAND` | PID/诊断 | 5 |
 
@@ -157,7 +156,7 @@ data/<YYYYMMDD>_<测试名>/
 | `APP_CHASSIS_MASS_LF/LB/RB/RF` | 质量前馈、法向支持力、`APP_CHASSIS_MASS_ALL`、RLS 初值 | 四轮静态载荷 |
 | `APP_CHASSIS_MASS_ALL` | 自动求和 | 四个质量相加，核对总质量 |
 | `CHASSIS_HALF_LEN/WIDTH`、`CHASSIS_WHEEL_RADIUS` | 逆解/正解、轮缘力矩换算 | 机械图纸/卡尺；换车必须复核 |
-| `APP_WHEEL_GEAR_RATIO`、`APP_WHEEL_TORQUE_CONSTANT` | 轮向力矩 ↔ 电流、功率 RLS、整车 RLS | 手册/实物；先用手册值，不改再谈 RLS |
+| `APP_WHEEL_GEAR_RATIO`、`APP_WHEEL_TORQUE_CONSTANT` | 轮向力矩 ↔ 电流、功率 RLS、Jz 离线辨识 | 手册/实物；先用手册值，不改再谈辨识 |
 | `CHASSIS_CG_HEIGHT` | 载荷转移/法向力（目前主要影响 QP 诊断） | 机械量或四秤倾斜法；没有条件就保留名义值并标 TODO |
 
 ### 2.2 四轮静态载荷
@@ -428,7 +427,7 @@ W_mz = PID_w(w_cmd, w_fb, ff_mz)
 
 ### 6.2 前馈参数（先做）
 
-参数：`APP_CHASSIS_FF_ACC_LPF_RC`、`FF_ACC_MAX`、`FF_ALPHA_LPF_RC`、`FF_ALPHA_MAX`、`SLOPE_LPF_RC`、`SLOPE_ACC_GATE`；质量/坡度和惯量项由 `APP_CHASSIS_MASS_*`、`robot_def.h` 的 `APP_CHASSIS_YAW_INERTIA` 提供。整车广义摩擦前馈已移除；`APP_CHASSIS_FRIC_*` 只留给整车 RLS 模型/初值。
+参数：`APP_CHASSIS_FF_ACC_LPF_RC`、`FF_ACC_MAX`、`FF_ALPHA_LPF_RC`、`FF_ALPHA_MAX`、`SLOPE_LPF_RC`、`SLOPE_ACC_GATE`；质量/坡度和惯量项由 `APP_CHASSIS_MASS_*`、`robot_def.h` 的 `APP_CHASSIS_YAW_INERTIA` 提供。整车广义摩擦前馈和摩擦模型参数均已删除。
 
 **先确认符号和模型，再调滤波器**：
 
@@ -436,7 +435,7 @@ W_mz = PID_w(w_cmd, w_fb, ff_mz)
 2. 小坡/垫高：抬头为正，`pitch>0` 时 `Fx_ff` 应为正（补偿重力），`roll>0` 时 `Fy_ff` 方向按代码 `+m g sin(roll)` 检查；符号反了先改安装/符号，不要加 PID。
 3. 指令加速度/角加速度：用缓慢加减速、旋转指令，看 `ff_fx/ff_fy/ff_mz` 是否跟随、是否被 `FF_ACC_MAX`/`FF_ALPHA_MAX` 削顶。
 4. 滤波器：`FF_*_LPF_RC` 太小会抖/打电流，太大则前馈滞后；在指令阶跃/斜坡下比较 `ff` 与需求。`SLOPE_ACC_GATE` 是冻结坡度更新的加速度门限，静止/准静态才更新坡度。
-5. 惯量前馈 `APP_CHASSIS_YAW_INERTIA` 当前是 0；等第 8/9 节整车 RLS/变速旋转验证后再填，填完必须复测力控。整车摩擦前馈已移除，`APP_CHASSIS_FRIC_*` 只用于 RLS 模型/初值，不再影响 PID。
+5. 惯量前馈 `APP_CHASSIS_YAW_INERTIA` 当前是 0；等第 9 节整车 Jz 离线辨识后再填，填完必须复测力控。整车摩擦前馈和摩擦模型参数均已删除。
 
 ### 6.3 w 内环（先调）
 
@@ -495,7 +494,7 @@ P_meas ≈ Kt_w·Σ(I·ω) + k1·Σ|ω| + k2·ΣI² + k3
 
 ### 7.2 采集步骤
 
-1. `APP_RLS_POWER_UPDATE_ENABLE=1`，`APP_RLS_CHASSIS_UPDATE_ENABLE=0`，`APP_RLS_STEER_UPDATE_ENABLE=0`（一次只开一个更容易看）。
+1. `APP_RLS_POWER_UPDATE_ENABLE=1`，`APP_RLS_STEER_UPDATE_ENABLE=0`（一次只开一个更容易看）。
 2. `APP_CHASSIS_VOFA_FRAME_SELECT=RLS`，烧录。
 3. 上电后先**静止至少 1 s**，确认 RLS 帧 CH41 `cal_done=1`；如果一直是 0，看 CH42 `cal_count`，检查轮速/电流是否都低于 `APP_RLS_POWER_STATIC_CAL_*` 阈值。
 4. 录制激励（建议 30~90 s）：
@@ -569,53 +568,37 @@ Kt_s·I - bias = J·alpha + B·omega + Fc·sign(omega)
 
 ---
 
-## 9. 阶段 8：整车 RLS（表中 `rls`）
+## 9. 阶段 8：整车 Jz 离线辨识（整车 RLS 已删除）
 
-### 9.1 模型与当前限制
+### 9.1 当前状态
 
-```text
-Fx = m·(ax + g·sin(pitch)) + Fc_x·sign(vx) + B_x·vx
-Fy = m·(ay + g·sin(roll))  + Fc_y·sign(vy) + B_y·vy
-Mz = Jz·alpha              + Fc_z·sign(w)  + B_z·w
-```
-
-- 当前 `ChassisRlsComputeWrench` 只由 4 轮反馈扭矩和实测舵角合成，**只含驱动方向力，不含轮胎侧向力**；因此 x 轴（直线）最可靠，y/yaw 会受缺少侧向力影响。
-- RLS 的 `valid` 目前只由反馈新鲜度/观测器有效等决定，**没有激励/条件数/打滑门控**；`valid=1/frozen=0` 不代表参数可用。
-- 前次全 RLS 数据出现过 `mass_x`/`mass_y` 严重不一致、`B` 长期撞上限、四路舵向 B 相差 22 倍。不要直接使用这些输出。
-- 当前 `APP_RLS_CHASSIS_UPDATE_ENABLE=0`。
-- `data/6` 的 IMU/观测器七组激励分析见 [data/6/analysis_summary.md](../../../../data/6/analysis_summary.md)：静止/温和工况 A/B 吻合，干净旋转仍见约 9% 的 `w_imu/w_fwd` 尺度差，剧烈/复合工况低置信比例很高。
+- 整车 RLS 库/宏/输出已删除；只保留功率 RLS 和舵向 RLS。
+- 6 个 `APP_CHASSIS_FRIC_*` 也一并删除；不再有整车 Fc/B/J 在线辨识。
+- `APP_CHASSIS_YAW_INERTIA` 仍在力控惯量前馈中使用，先保持 0，Jz 辨识后再手填。
+- RLS 帧已改为“功率/舵向 RLS + Jz 离线诊断”：
+  - CH5 `w_cmd`，CH6 `w_fb`，CH7 `w_imu`，CH8 `w_fwd`；
+  - CH9 `Mz_actual`（由反馈轮扭矩 + 实测舵角合成，仅驱动方向力）；
+  - CH10 `Mz_cmd`（力控输出）；
+  - CH11 `w_test_active`，CH12 `w_test_time_s`。
+- `data/7/辨识惯量.csv` 是 OBSERVER 帧，只有 `w_imu/w_fwd`、没有 `Mz`；可用于确认尺度比，不能直接拟合 Jz。干净数据 `w_imu/w_fwd ≈ 1.09`。详见 [data/7/analysis_vs_scale.md](../../../../data/7/analysis_vs_scale.md)。
 
 ### 9.2 采集步骤
 
-1. 先完成功率 RLS（确认 Kt/电流/速度换算）和力控基本稳定；否则实际 W 不可信。
-2. `APP_RLS_CHASSIS_UPDATE_ENABLE=1`，其他 RLS 关闭；`APP_CHASSIS_VOFA_FRAME_SELECT=RLS`。
-3. 激励：
-   - 直线低速/中速/高速及正反加减速（x 轴主要数据）；
-   - 左右转向、斜行、原地/低速 yaw（y/yaw 数据需谨慎，缺少侧向力）；
-   - 避免打滑、撞限位、长时间无激励；不要用低速静止段去拟合质量/摩擦。
-4. 录制并分析（RLS 帧；或另开 CONTROL/OBSERVER 帧记录输入，当前 RLS 帧不含 W 输入量）。
-5. 检查：
-   - `mass_x` 与 `mass_y` 是否接近，且接近实测总质量；
-   - `B/Fc` 是否非负、是否长期贴 RLS 默认参数限幅（`LibRlsChassisDefaultConfig` 的 `param_min/param_max=0/10`）；
-   - `Jz` 是否在物理合理范围；
-   - 换时间段/工况参数是否稳定。
-6. 只有验证后的参数才手工填入 `robot_def.h` 的 `APP_CHASSIS_YAW_INERTIA`；`APP_CHASSIS_FRIC_*` 只作为整车 RLS 模型/初值，不再进入 PID 前馈。当前代码不会自动写回控制，填完必须复测力控。
+1. 确认 IMU/轮速 `w` 尺度（`data/6`、`data/7` 均约 9%）；没有已知角度/已知 Jz 时只能得相对尺度，不能判定绝对谁对。
+2. `APP_CHASSIS_W_TEST_ENABLE=1`：力控直接输出 `w_cmd = AMP·sin(2π·FREQ·t)`，绕过 yaw 角度外环，`vx/vy=0`。
+3. 保持 `AMP=3 rad/s`、`FREQ=0.1 Hz`（10s 周期，位置范围约 9.55 rad≈1.52 圈，最大 alpha≈1.88 rad/s²）；当前是零均值正弦往返扫掠。
+4. `APP_CHASSIS_VOFA_FRAME_SELECT=RLS`，录制 L/R 帧；测试从链路有效/非 STOP 自动开始，现场留安全空间。
+5. 测试结束后 `APP_CHASSIS_W_TEST_ENABLE=0`。
+6. 离线拟合：`Mz_actual = Jz·alpha + 摩擦项`；分别用 `alpha_imu` 和 `alpha_wheel` 估计 Jz。两者比值就是轮速/惯量尺度关系；没有独立已知角度或已知 Jz 时，Jz 仍会随尺度偏差变化，不能同时唯一确定。
+7. 若要用已知角度/Jz 定标：先做一次外部已知角度旋转或已知惯量试验，再决定改 IMU 尺度还是轮径/传动；不要直接改 `CHASSIS_WHEEL_RADIUS` 掩盖。
 
-**自动变速旋转激励（Jz 辨识，单独选做）**：
-
-- `APP_CHASSIS_W_TEST_ENABLE=1` 后，力控直接输出 `w_cmd = AMP_RADPS · sin(2π·FREQ_HZ·t)`，绕过 yaw 角度外环，并强制 `vx/vy=0`；
-- 默认 `AMP=3 rad/s`、`FREQ=0.1 Hz`：周期 10 s，位置范围 `A/(πf)=9.55 rad ≈ 1.52 圈`，最大角加速度约 1.88 rad/s²；当前是零均值正弦（往返扫掠），不是单向连续旋转；
-- 数据帧：建议 `APP_CHASSIS_VOFA_FRAME_SELECT=CONTROL` 记录 `w_cmd / w_fb / wrench_mz`；要直接看 Jz，再开 `APP_RLS_CHASSIS_UPDATE_ENABLE=1` 并切 `RLS` 帧；
-- 当前 `APP_RLS_CHASSIS_UPDATE_ENABLE=0`，必须先确认 IMU/轮速 `w` 尺度（`data/6` 干净旋转仍见约 9%），否则 Jz 会被尺度偏差污染；
-- 测试会从链路有效/非 STOP 时自动开始，现场必须留安全空间；测完把 `APP_CHASSIS_W_TEST_ENABLE` 置 0。
-
-**通过标准**：质量与称重一致；惯量物理合理且不贴边；直线工况可复现。达不到时不要把这些值接前馈。
+**通过标准**：Jz 在物理合理范围、不同时间段稳定；尺度经独立参考确认；填完 `APP_CHASSIS_YAW_INERTIA` 后复测力控。
 
 ---
 
 ## 10. 阶段 9：QP μ、质心高度、QP 接入（当前低优先级）
 
-- `APP_CHASSIS_QP_MU=0.7`：轮胎附着摩擦圆，不是整车广义摩擦模型 `APP_CHASSIS_FRIC_*` 的 dry/viscous；后者现在只作 RLS 模型/初值，已不进 PID 前馈。需要滑移/轮力/称重数据，当前没有可靠传感器，建议保持手动值或做专门滑移试验。
+- `APP_CHASSIS_QP_MU=0.7`：轮胎附着摩擦圆，不是整车广义摩擦模型；整车广义摩擦参数已删除。需要滑移/轮力/称重数据，当前没有可靠传感器，建议保持手动值或做专门滑移试验。
 - `CHASSIS_CG_HEIGHT=0.10`：当前无称重，靠 IMU+电机不可可靠辨识；可用四秤+倾斜法/机械量，或保持名义值。
 - `APP_CHASSIS_QP_LOAD_TRANSFER`、`APP_CHASSIS_ESKF_ACC_SCALE`、`APP_CHASSIS_ESKF_ACC_GATE_*` 影响法向力/摩擦圆诊断；当前 QP 不送电机，不影响最小范数控制。
 - 只有在准备把 `CHASSIS_ALLOCATOR_OUTPUT_SELECT` 切到 QP 时，才需要把 μ/CG/法向力/摩擦圆这套验证完；先用主机端 QP 测试和台架，确认无解回退策略再上车。
@@ -721,7 +704,7 @@ python3 analyze_rls.py
 
 - [ ] 功率 RLS：静止标定 k3 → 多工况激励 → `analyze_power_rls.py` 残差/收敛
 - [ ] 舵向 RLS：抬轮、平滑方向扫描，四路 J/B/Fc 一致
-- [ ] 整车 RLS：直线加减速/转向/yaw，质量与实测一致、参数不贴边
+- [ ] 整车 Jz：RLS 帧 CH5~12，纯旋转；用 Mz_actual/alpha 离线拟合，先确认 w 尺度
 - [ ] 验证后的参数再手工写回 `robot_def.h` / `app_parameter.h`，不要直接信 `valid=1`
 
 ### G. 收尾
@@ -738,7 +721,7 @@ python3 analyze_rls.py
 2. **IMU 标定块与 67ch 帧重叠**：启用时把 `APP_IMU_VOFA_BASE_CH` 移到 68，`VOFA_CHANNELS` 加到 86，并选 CONTROL/OBSERVER；不要用 RLS 帧（会清零 68~86）。
 3. **杆臂脚本是旧 25ch 布局**：当前代码保留的 `ChassisVofaImuMountCalibSend` 是 25ch；不要直接对 67ch 帧用旧通道索引。
 4. **RLS `valid` 不是质量认证**：当前没有激励/条件数门控；历史数据出现过质量不一致、B 贴上限、四路舵向 B 相差 22 倍。
-5. **RLS 不写回控制**：功率 RLS、舵向 RLS、整车 RLS 输出目前只上 VOFA；改 `APP_RLS_*` 不会改变当前 PID。真正影响控制的是手动填写的 `APP_CHASSIS_YAW_INERTIA`、`APP_CHASSIS_MASS_*`、`APP_CHASSIS_FF_*`；`APP_CHASSIS_FRIC_*` 已不再进入 PID 前馈，只用于整车 RLS 模型/初值。
+5. **RLS 不写回控制**：功率/舵向 RLS 输出目前只上 VOFA；改 `APP_RLS_*` 不会改变当前 PID。真正影响控制的是手动填写的 `APP_CHASSIS_YAW_INERTIA`、`APP_CHASSIS_MASS_*`、`APP_CHASSIS_FF_*`。整车 RLS 和 `APP_CHASSIS_FRIC_*` 已删除。
 6. **功率 RLS 只含 4 轮向**：不要把舵向电流/速度加进模型；`chassis_power_w` 不含舵向功率。
 7. **功率 RLS 的 Kt/k1/k2 可能共线**：当前代码三参数同时拟合；没有“固定 Kt”开关。先看残差和限幅，不要用大激励硬压。
 8. **QP 不送电机**：`APP_CHASSIS_QP_MU`、CG 高度、`QP_LOAD_TRANSFER` 现在只影响 QP 诊断；不要用它们解释当前最小范数控制的变化。
@@ -760,4 +743,4 @@ python3 analyze_rls.py
 4. **力控**：CONTROL 帧，FREE 模式 vx/vy 多方向阶跃、w 阶跃、yaw theta 阶跃；逐步降低限幅做回归。
 5. **功率 RLS**：RLS 帧，静止 + 直线/转向/旋转多工况；先固定 `k3`，再看 `Kt/k1/k2`。
 6. **舵向 RLS**：抬轮、平滑激励；四路一致性通过后再考虑接入预测。
-7. **整车 RLS**：力控稳定、实际 W 可信后，再开；先看 x 轴。
+7. **整车 RLS**：已删除；整车 Jz 改离线辨识。
