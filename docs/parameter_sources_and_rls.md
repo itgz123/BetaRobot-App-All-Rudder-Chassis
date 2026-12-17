@@ -4,9 +4,9 @@
 >
 > 本文只做参数台账和 RLS 依赖说明，不改控制代码。来源判断以代码注释、原有标定/辨识记录为依据；没有明确证据的项标记为 `CONFIRM`（需要机械/整车侧确认），不做猜测。
 >
-> 覆盖核对：`robot_def.h` 的 74 个 `#define`、`app_parameter.h` 的 149 个 `#define`、`app_rls_parameter.h` 的 29 个 `#define`（均含 include guard）已逐项核对；参数表不含 3 个 include guard，共 249 项。
+> 覆盖核对：`robot_def.h` 的 74 个 `#define`、`app_parameter.h` 的 152 个 `#define`、`app_rls_parameter.h` 的 29 个 `#define`（均含 include guard）已逐项核对；参数表不含 3 个 include guard，共 252 项。
 >
-> 需要逐项填写“来源”的扁平表见 [parameter_source_table.md](parameter_source_table.md)（249 项，来源已填并按来源分区），同内容 CSV 见 [parameter_source_table.csv](parameter_source_table.csv)；当前硬件下的数据/RLS 可用性见 [rls_plan_and_data_analysis.md](rls_plan_and_data_analysis.md)；调参顺序、激励工况和脚本见 [tuning_guide.md](tuning_guide.md)。
+> 需要逐项填写“来源”的扁平表见 [parameter_source_table.md](parameter_source_table.md)（252 项，来源已填并按来源分区），同内容 CSV 见 [parameter_source_table.csv](parameter_source_table.csv)；当前硬件下的数据/RLS 可用性见 [rls_plan_and_data_analysis.md](rls_plan_and_data_analysis.md)；调参顺序、激励工况和脚本见 [tuning_guide.md](tuning_guide.md)。
 
 ## 0. 分类标签
 
@@ -51,7 +51,7 @@
 | `APP_WHEEL_TORQUE_CONSTANT` | 0.02 Nm/A（电机侧） | 注释“当前电机手册值 0.02，不是 M3508 默认 0.3”；轮侧等效约 0.315 Nm/A | 非 SW；手册值/待确认是否做功率 RLS |
 | `APP_IMU_GYRO_BIAS_X/Y/Z` | -0.000864 / +0.005120 / -0.001384 rad/s | `data/1/analysis/chassis_calibration_2026-12-14.md`：20~88 s、15.13 ℃ 静止均值；温差 1.88 ℃，温漂未拟合 | 非 SW；MEAS 静标值；后续是否复标/纳入温漂拟合待定 |
 
-> 轮径/尺度仍是下一步 RLS 的高优先级前置项：`lever_arm_2026-12-14.md` 记录了“轮速正解 yaw 比 IMU 陀螺 z 低约 7%”。当前轮径来源已确认 SW，但当前代码 0.05025 与历史备份的 105mm/0.0525、0.053846 仍未在数值上统一；7% 需用标定拆分为 IMU 尺度/有效滚动半径/传动，不能直接改轮径掩盖。这个 7% 会直接影响轮速、Kt/力换算、摩擦/惯量 RLS 的回归量。
+> 轮径/尺度仍是下一步 RLS 的高优先级前置项：`lever_arm_2026-12-14.md` 记录了“轮速正解 yaw 比 IMU 陀螺 z 低约 7%”；`data/6` 干净变速旋转/原位小陀螺的 `w_imu/w_fwd3` RMS 比约 **1.09**，说明约 9% 的尺度差仍在。当前轮径来源已确认 SW，但当前代码 0.05025 与历史备份的 105mm/0.0525、0.053846 仍未在数值上统一；9% 需用已知角度旋转标定为 IMU 尺度/有效滚动半径/传动，不能直接改轮径掩盖。这个 9% 会直接影响轮速、Kt/力换算、摩擦/惯量 RLS 的回归量。
 >
 > 同样，`APP_CHASSIS_ESKF_ACC_SCALE = 1.0` 但 `chassis_calibration_2026-12-14.md` 记录 `abs(acc)≈9.604 m/s²`，`lever_arm_2026-12-14.md` 记录 `abs(acc)≈9.627 m/s²`，加速度计尺度/零偏尚未标定；这也会进入基于加速度/载荷转移的 RLS。
 
@@ -65,9 +65,9 @@
 
 | 参数 | 当前值 | 用途/模型 | 依赖的测量数据 | 当前可用性与缺口 |
 |---|---:|---|---|---|
-| `APP_CHASSIS_YAW_INERTIA` | 0 | 力矩前馈 `ff_inertia_mz = Jz·alpha`；模型 `Mz = Jz·alpha + M_fric + ...` | 实际偏航力矩 `Mz`（电机电流/扭矩 + 舵角 + 轮半径/减速比）、偏航角速度 `w`/角加速度 `alpha`（陀螺或轮速正解）、偏航摩擦 `M_fric`、质量/载荷信息；需要正/反方向、纯自转或近似纯自转激励 | 当前控制 VOFA 有请求/分配 `Mz` 和 `w`，但**没有实测电机电流/扭矩**；电机反馈在固件中可用但未上 VOFA；`w` 存在轮速/陀螺 7% 尺度问题；温漂未拟合 |
-| `APP_CHASSIS_FRIC_X_DRY_N`、`APP_CHASSIS_FRIC_Y_DRY_N`、`APP_CHASSIS_FRIC_MZ_DRY_NM` | 0 | 车体广义库仑摩擦：`F_fric_x = Fc_x·sign(vx)`、`F_fric_y = Fc_y·sign(vy)`、`M_fric_z = Fc_z·sign(w)`；代码直接前馈 | 实际广义力 `W`（或逐轮电流/扭矩换算）、车体系 `vx/vy/w`、加速度 `ax/ay/alpha`、质量/惯量、坡度/重力前馈、法向力 `N`；低速/匀速/滑行/双向激励以分离 dry 与 viscous | 当前控制 VOFA 有请求/分配 `W`、`vx/vy/w`、`acc_filt`、`N`；**没有实测 `W`/逐轮电流扭矩**；质量/轮径已确认 SW；CG 与 7% 尺度仍待确认；负载/坡度项需扣除 |
-| `APP_CHASSIS_FRIC_X_VISCOUS`、`APP_CHASSIS_FRIC_Y_VISCOUS`、`APP_CHASSIS_FRIC_MZ_VISCOUS` | 0 | 车体广义粘滞摩擦：`B_x·vx`、`B_y·vy`、`B_z·w` | 与上同；需要**多速度段**（低速到中高速）、正反向、匀速段，避免与 dry/质量/偏置共线 | 当前缺少实际力矩和可靠尺度；建议先解决轮径/陀螺尺度、加速度尺度后再拟合 |
+| `APP_CHASSIS_YAW_INERTIA` | 0 | 力矩前馈 `ff_inertia_mz = Jz·alpha`；模型 `Mz = Jz·alpha + M_fric + ...` | 实际偏航力矩 `Mz`（电机电流/扭矩 + 舵角 + 轮半径/减速比）、偏航角速度 `w`/角加速度 `alpha`（陀螺或轮速正解）、偏航摩擦 `M_fric`、质量/载荷信息；需要正/反方向、纯自转或近似纯自转激励 | 当前控制 VOFA 有请求/分配 `Mz` 和 `w`，但**没有实测电机电流/扭矩**；电机反馈在固件中可用但未上 VOFA；`w` 存在轮速/陀螺尺度问题（历史约 7%，data/6 约 9%）；温漂未拟合 |
+| `APP_CHASSIS_FRIC_X_DRY_N`、`APP_CHASSIS_FRIC_Y_DRY_N`、`APP_CHASSIS_FRIC_MZ_DRY_NM` | 0 | 车体广义库仑摩擦模型：`F_fric_x = Fc_x·sign(vx)`、`F_fric_y = Fc_y·sign(vy)`、`M_fric_z = Fc_z·sign(w)`；**仅保留给 RLS 模型/初值，已从 PID 前馈移除** | 实际广义力 `W`（或逐轮电流/扭矩换算）、车体系 `vx/vy/w`、加速度 `ax/ay/alpha`、质量/惯量、坡度/重力前馈、法向力 `N`；低速/匀速/滑行/双向激励以分离 dry 与 viscous | 当前控制 VOFA 有请求/分配 `W`、`vx/vy/w`、`acc_filt`、`N`；**没有实测 `W`/逐轮电流扭矩**；质量/轮径已确认 SW；CG 与约 9% 尺度差仍待确认；负载/坡度项需扣除 |
+| `APP_CHASSIS_FRIC_X_VISCOUS`、`APP_CHASSIS_FRIC_Y_VISCOUS`、`APP_CHASSIS_FRIC_MZ_VISCOUS` | 0 | 车体广义粘滞摩擦模型：`B_x·vx`、`B_y·vy`、`B_z·w`；**仅保留给 RLS 模型/初值，已从 PID 前馈移除** | 与上同；需要**多速度段**（低速到中高速）、正反向、匀速段，避免与 dry/质量/偏置共线 | 当前缺少实际力矩和可靠尺度；建议先解决轮径/陀螺尺度、加速度尺度后再拟合 |
 
 > 当前代码的摩擦参数是**车体广义（3 轴）**，不是旧半舵文档里的“逐轮滚动阻力 `(Fc,B,bias)`”。下一步若做逐轮 RLS，需要新增/替换参数和逐轮前馈通道；具体见 §2.3。
 
@@ -113,7 +113,7 @@
 | 超容功率/能量 | `g_super_cap_data`：`chassis_power_w`、`referee_power_w`、`chassis_power_limit_w`、`cap_energy_percent` | 不直接有 | 不直接有 | 固件可用，需加日志；这是功率 RLS/功率限幅的关键 y；旧半舵文档“没有功率源”在当前全舵不再成立 |
 | 电机/舵机温度 | `DrvDJIMotorBroadcastData_s.temperature` | 不直接有 | 不直接有 | 固件可用；可用于热模型/限幅 |
 | 实际广义力 / 逐轮轮胎力 | 由逐轮电流/扭矩 + 舵角 + 几何换算 | 当前没有 | 当前没有 | 需要新建/计算并记录；是摩擦/质量/惯量 RLS 的实测 y |
-| 轮速/陀螺尺度 | 轮速、IMU | 有车体速度，无逐轮速 | 有部分轮速正解 | **7% 轮速/陀螺尺度问题待解决**；会污染速度/力矩/摩擦/惯量 RLS |
+| 轮速/陀螺尺度 | 轮速、IMU | 有车体速度，无逐轮速 | 有部分轮速正解 | **轮速/陀螺尺度问题待解决（历史约 7%，data/6 约 9%）**；会污染速度/力矩/摩擦/惯量 RLS |
 | 加速度计尺度/零偏 | 静止已知 g | 只有处理后的 acc | 有 acc | 目前 1.0 手动；需静态标定 |
 | 系统任务 CPU/时间 | CH65~67（已加） | CH65~67 | 同 | 对 RLS 计算预算有用，不是模型观测量 |
 
@@ -123,7 +123,7 @@
 
 ### 2.5 开始 RLS 前建议先解决的尺度/标定问题
 
-1. **轮径/陀螺 z 尺度不一致**：`lever_arm_2026-12-14.md` 记录轮速正解 yaw 比 IMU gyro z 低约 7%；轮径/减速比来源已确认 SW，但当前 0.05025 与历史备份 105mm/0.0525、0.053846 仍未统一。先用标定确认陀螺尺度/有效滚动半径，再谈摩擦/惯量/功率 RLS；否则 Kt、Fc、B、J 都会被尺度带偏。
+1. **轮径/陀螺 z 尺度不一致**：`lever_arm_2026-12-14.md` 记录轮速正解 yaw 比 IMU gyro z 低约 7%；`data/6` 干净变速旋转/原位小陀螺仍见约 9% 尺度差。轮径/减速比来源已确认 SW，但当前 0.05025 与历史备份 105mm/0.0525、0.053846 仍未统一。先用标定确认陀螺尺度/有效滚动半径，再谈摩擦/惯量/功率 RLS；否则 Kt、Fc、B、J 都会被尺度带偏。
 2. **加速度计尺度/零偏**：当前 `APP_CHASSIS_ESKF_ACC_SCALE=1.0`，静态 `abs(acc)` 约 9.60~9.63 m/s²；先做静态多姿态标定，再用于载荷转移/质量/力 RLS。
 3. **陀螺温漂**：当前只有 15.13 ℃ 常零偏、tempco=0；`APP_IMU_BIAS_EST_DISABLE=1` 冻结。若要做长时间 yaw 惯量/摩擦 RLS，建议 30~60 min 自热扫温（>3 ℃）或打开在线零偏估计。
 4. **Kt/功率换算**：`APP_WHEEL_TORQUE_CONSTANT=0.02` 是手动/手册值；功率模型和逐轮扭矩反馈都依赖它。若要 RLS 功率/Kt，需要超容功率日志 + 电机电流/转速同步日志。
@@ -141,7 +141,7 @@
 | 参数 | 当前值 | 来源 | 证据/说明 | RLS/待确认 |
 |---|---:|---|---|---|
 | `CHASSIS_HALF_LEN`、`CHASSIS_HALF_WIDTH` | 0.1535 / 0.1535 | `SW` | 车轮组回转中心到车体中心；历史备份写 307.02 mm 正方形/2=0.15351；SW 已确认 | 来源已确认；当前 0.1535 与历史 0.15351 精度核对 |
-| `CHASSIS_WHEEL_RADIUS` | 0.05025 | `SW` | 来源 SW 已确认；历史备份的机械外径 105 mm=0.0525、试验 0.053846 是旧记录；7% 轮速/陀螺尺度未解 | 来源已确认；7% 尺度仍需标定 |
+| `CHASSIS_WHEEL_RADIUS` | 0.05025 | `SW` | 来源 SW 已确认；历史备份的机械外径 105 mm=0.0525、试验 0.053846 是旧记录；轮速/陀螺尺度未解（data/6 约 9%） | 来源已确认；约 9% 尺度仍需标定 |
 | `CHASSIS_CG_HEIGHT` | 0.10 | `辨识`/`RLS?` | 注释 TODO 实测；`ControlNormalForceUpdate` 载荷转移使用；用户已改标辨识 | 非 SW；无称重时当前硬件不能可靠辨识，仍暂按 0.10 |
 | `CHASSIS_IMU_X_AXIS_X`、`CHASSIS_IMU_X_AXIS_Y`、`CHASSIS_IMU_X_AXIS_Z`、`CHASSIS_IMU_Y_AXIS_X`、`CHASSIS_IMU_Y_AXIS_Y`、`CHASSIS_IMU_Y_AXIS_Z`、`CHASSIS_IMU_Z_AXIS_X`、`CHASSIS_IMU_Z_AXIS_Y`、`CHASSIS_IMU_Z_AXIS_Z` | (1,0,0),(0,-1,0),(0,0,-1) | `SW` | 注释：IMU 相对底盘绕 x 180°，z 朝下；SW 已确认 | 来源已确认 |
 | `CHASSIS_IMU_POS_X`、`CHASSIS_IMU_POS_Y`、`CHASSIS_IMU_POS_Z` | -0.047 / +0.147 / +0.093 | `MEAS`（拟合） | `data/1/analysis/lever_arm_2026-12-14.md`；z 段间波动大，建议实测高度；用户未选 SW | 非 RLS；非 SW；z 是否实测待定 |
@@ -161,8 +161,8 @@
 | `APP_STEER_GEAR_RATIO` | 1.0 | `SW` | GM6020 直驱；SW 已确认 | 来源已确认 |
 | `APP_CHASSIS_MASS_LF`、`APP_CHASSIS_MASS_LB`、`APP_CHASSIS_MASS_RB`、`APP_CHASSIS_MASS_RF`；`APP_CHASSIS_MASS_ALL` | 3.5 各 / 14.0 合计 | `SW` | 来源 SW 已确认；质量前馈、静态 N 回退、载荷转移使用；`MASS_ALL` 为求和派生；称重未接入 | 来源已确认；称重/RLS 校验待做 |
 | `APP_CHASSIS_YAW_INERTIA` | 0 | `RLS` | 注释“先给 0，后续辨识/称重后填”；`ff_inertia_mz = Jz·alpha` | 明确 RLS；见 §2.1 |
-| `APP_CHASSIS_FRIC_X_DRY_N`、`APP_CHASSIS_FRIC_Y_DRY_N`、`APP_CHASSIS_FRIC_MZ_DRY_NM` | 0 | `RLS` | 注释“先全部给 0；辨识后只改这里”；车体广义库仑摩擦前馈 | 明确 RLS；见 §2.1 |
-| `APP_CHASSIS_FRIC_X_VISCOUS`、`APP_CHASSIS_FRIC_Y_VISCOUS`、`APP_CHASSIS_FRIC_MZ_VISCOUS` | 0 | `RLS` | 注释同上；车体广义粘滞摩擦前馈 | 明确 RLS；见 §2.1 |
+| `APP_CHASSIS_FRIC_X_DRY_N`、`APP_CHASSIS_FRIC_Y_DRY_N`、`APP_CHASSIS_FRIC_MZ_DRY_NM` | 0 | `RLS` | 注释“仅 RLS 模型/初值；已从 PID 前馈移除”；车体广义库仑摩擦模型 | 明确 RLS；见 §2.1 |
+| `APP_CHASSIS_FRIC_X_VISCOUS`、`APP_CHASSIS_FRIC_Y_VISCOUS`、`APP_CHASSIS_FRIC_MZ_VISCOUS` | 0 | `RLS` | 注释同上；车体广义粘滞摩擦模型 | 明确 RLS；见 §2.1 |
 
 ---
 
@@ -208,6 +208,7 @@
 | `APP_CHASSIS_VXY_DEADBAND`、`APP_CHASSIS_VXY_OUT_LPF_RC`、`APP_CHASSIS_W_OUT_LPF_RC` | 0.02 / 0.02 / 0.02 | `TUNE` | 速度/角速度死区与输出 LPF | 手动 |
 | `APP_CHASSIS_YAW_ANGLE_KP`、`APP_CHASSIS_YAW_ANGLE_KI`、`APP_CHASSIS_YAW_ANGLE_KD`、`APP_CHASSIS_YAW_ANGLE_I_LIMIT`、`APP_CHASSIS_YAW_ANGLE_OUT_MAX`、`APP_CHASSIS_YAW_ANGLE_DEADZONE` | 2 / 0 / 0 / 3.0 / 5.0 / 2° | `TUNE` | 外环角度 PID；外环 P-only；输出含前馈限幅；死区 | 手动；非 RLS |
 | `APP_CHASSIS_GYRO_W` | 6.0 | `TUNE` | 小陀螺固定角速度；注释写“4 rad/s 约 0.64 r/s”，当前宏值 6.0（注释与值不一致） | 手动；需确认；非 RLS |
+| `APP_CHASSIS_W_TEST_ENABLE`、`APP_CHASSIS_W_TEST_AMP_RADPS`、`APP_CHASSIS_W_TEST_FREQ_HZ` | 0 / 3.0 / 0.1 | `TUNE` | 整车变速旋转自动激励：`w_cmd=A·sin(2πft)`，vx/vy 强制 0，绕过 yaw 外环；位置范围 A/(πf)=9.55 rad≈1.52 圈（默认） | 用于 Jz 辨识；非 RLS；安全场地 |
 | `APP_CHASSIS_FVXY_MAX`、`APP_CHASSIS_MZ_MAX` | 502 / 109 | `CONST`/`HW`（派生） | 水平合力模长与 Mz 输出限幅；按 Kt/gear/R 推导的全车电机上限 | 与 `APP_WHEEL_TORQUE_CONSTANT`/轮径/减速比/电流上限联动；非 RLS |
 | `APP_CHASSIS_YAW_FB_TIMEOUT_US` | 100000 | `TUNE`/`CFG` | DM4310 yaw 反馈新鲜度窗口 | 安全配置 |
 | `CHASSIS_ALLOCATOR_COMPUTE_MIN_NORM`、`CHASSIS_ALLOCATOR_COMPUTE_QP`、`CHASSIS_ALLOCATOR_OUTPUT_MIN_NORM`、`CHASSIS_ALLOCATOR_OUTPUT_QP`、`CHASSIS_ALLOCATOR_OUTPUT_SELECT` | 1 / 1 / 0 / 1 / MIN_NORM | `CFG` | 两路都算、当前送电机最小范数、QP 只上 VOFA；QP 输出分支仍 #error | 测试配置；非 RLS |
@@ -249,7 +250,7 @@
 仍待确认/处理：
 
 1. `CHASSIS_HALF_LEN/WIDTH`：SW 已确认；当前 0.1535；历史机械值 0.15351，是否要按更高精度更新。
-2. `CHASSIS_WHEEL_RADIUS`：SW 已确认；当前 0.05025；历史备份 105mm/0.0525 和 0.053846 是旧记录；7% 轮速/陀螺尺度仍需用标定确认。
+2. `CHASSIS_WHEEL_RADIUS`：SW 已确认；当前 0.05025；历史备份 105mm/0.0525 和 0.053846 是旧记录；轮速/陀螺尺度仍需用标定确认（data/6 约 9%）。
 3. `CHASSIS_CG_HEIGHT`：已标 `辨识`；当前无称重，不能可靠辨识；需机械实测/称重或加称重传感器；仍暂按 0.10。
 4. `CHASSIS_IMU_POS_Z`：非 SW；X/Y 是杆臂拟合；Z 是否机械实测？
 5. `APP_WHEEL_TORQUE_CONSTANT`：非 SW；当前手册值 0.02；是否准备做功率 RLS？

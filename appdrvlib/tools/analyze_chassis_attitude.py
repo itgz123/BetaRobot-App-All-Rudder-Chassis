@@ -114,6 +114,10 @@ def main():
 
     dt = float(np.median(np.diff(d["t"].to_numpy())))
     fs = 1.0 / dt if dt > 0 else float("nan")
+    span_s = float(d["t"].iloc[-1] - d["t"].iloc[0]) if len(d) > 1 else 0.0
+    actual_fs = (float(len(d) - 1) / span_s) if span_s > 0.0 else float("nan")
+    dt_all = np.diff(d["t"].to_numpy()) if len(d) > 1 else np.array([])
+    gap_ratio = float(np.mean(dt_all > 0.02)) if dt_all.size else 0.0
     win = max(3, int(round(args.hp_win_s * fs)))
     e0 = d[["roll_imu", "pitch_imu", "yaw_imu"]].iloc[0].to_numpy()
     ref = gyro_integrate(d, e0)
@@ -133,7 +137,10 @@ def main():
     lines.append("# 姿态陀螺积分参考对比")
     lines.append("")
     lines.append(f"- 数据：`{os.path.abspath(args.vofa)}`")
-    lines.append(f"- 样本 {len(d)}，平均频率 {fs:.2f} Hz；高通窗口 {args.hp_win_s:.2f}s（{win} 样本）")
+    lines.append(
+        f"- 样本 {len(d)}，名义频率(median dt) {fs:.2f} Hz，实际平均 {actual_fs:.2f} Hz，"
+        f">20ms 间隙 {gap_ratio * 100.0:.1f}%；高通窗口 {args.hp_win_s:.2f}s（{win} 样本）"
+    )
     lines.append("- 方法：以方案 B 首帧 euler 为初始 q，用日志 **gyro x/y/z** 纯积分（无重力/轮速修正）；")
     lines.append("  roll/pitch 会缓慢漂移，所以同时看去均值 RMS 和 1s 高通后的 RMS/相关。")
     lines.append("")
@@ -145,8 +152,11 @@ def main():
     lines.append("## 解读")
     lines.append("")
     lines.append("- B 的高通 roll/pitch 与纯陀螺参考的高通相关/幅值更接近，说明 B 的高频姿态更跟随真实角运动。")
-    lines.append("- A 的高通 roll/pitch 可能被 10 维滤波器的速度/加速度耦合或禁用的轮速加速度门控影响；")
-    lines.append("  本数据 LF 反馈无效导致 `fwd_valid=0`、`acc_gate=0`，因此该对比不能作为 A 姿态的最终结论。")
+    lines.append(
+        f"- 本数据 fwd_valid={float(np.mean(d['fwd_valid'].to_numpy())) * 100.0:.1f}%，"
+        f"acc_gate={float(np.mean(d['acc_gate'].to_numpy())) * 100.0:.1f}%；"
+        "A 的高通 roll/pitch 若与 B/陀螺差异大，先检查这两项、低置信和轮速滑移污染。"
+    )
     lines.append("- 陀螺积分本身无重力，不能作为绝对倾角真值；这里只看高频动态。")
     lines.append("")
     report_path = os.path.join(out_dir, "report.md")

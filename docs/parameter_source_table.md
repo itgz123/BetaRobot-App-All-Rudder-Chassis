@@ -1,10 +1,10 @@
 # 参数来源填写表（robot_def.h + app_parameter.h + app_rls_parameter.h）
 
-> 范围：三个头文件中的全部参数（不含 include guard），按源文件序号排列，共 249 项。
+> 范围：三个头文件中的全部参数（不含 include guard），按源文件序号排列，共 252 项。
 
-> 主表保留 27 项；单独标题：`调参` 120、`优化算法设置` 3、`SW` 14、`标定零点` 14、`测量` 4、`常量计算量` 14、`不重要` 53。
+> 主表保留 27 项；单独标题：`调参` 123、`优化算法设置` 3、`SW` 14、`标定零点` 14、`测量` 4、`常量计算量` 14、`不重要` 53。
 
-> 序号沿用原表，各分区内按原序号排序；主表序号不连续是因为其他来源已移到对应标题。新增的 RLS 帧宏编号 221，RLS 专用参数头编号 222~249；舵向调试帧/激励宏编号 250~255。
+> 序号沿用原表，各分区内按原序号排序；主表序号不连续是因为其他来源已移到对应标题。新增的 RLS 帧宏编号 221，RLS 专用参数头编号 222~249；舵向调试帧/激励宏编号 250~255；整车变速旋转激励宏编号 256~258。
 
 > 已把 6 个 `APP_STEER_PREDICT_*` 的来源改为 `舵向rls`（其中 3 项原先在 `优化算法设置`）；当前 `舵向rls` 未单开标题，仍在主表。
 
@@ -21,7 +21,7 @@
 
 | 来源 | 数量 | 已单独开标题 | 所在位置 |
 |---|---:|---:|---|
-| `调参` | 120 | 是 | ## 调参 |
+| `调参` | 123 | 是 | ## 调参 |
 | `不重要` | 53 | 是 | ## 不重要 |
 | `SW` | 14 | 是 | ## SW |
 | `标定零点` | 14 | 是 | ## 标定零点 |
@@ -53,13 +53,13 @@
 | 41 | robot_def.h | `CHASSIS_IMU_TEMP_REF_C` | `(15.13f)` |  | 辨识 |
 | 59 | robot_def.h | `APP_WHEEL_TORQUE_CONSTANT` | `0.02f` |  | 官方手册 |
 | 60 | robot_def.h | `APP_STEER_TORQUE_CONSTANT` | `0.741f` |  | 官方手册 |
-| 68 | robot_def.h | `APP_CHASSIS_YAW_INERTIA` | `0.0f` |  | rls |
-| 69 | robot_def.h | `APP_CHASSIS_FRIC_X_DRY_N` | `0.0f` |  | rls |
-| 70 | robot_def.h | `APP_CHASSIS_FRIC_Y_DRY_N` | `0.0f` |  | rls |
-| 71 | robot_def.h | `APP_CHASSIS_FRIC_MZ_DRY_NM` | `0.0f` |  | rls |
-| 72 | robot_def.h | `APP_CHASSIS_FRIC_X_VISCOUS` | `0.0f` |  | rls |
-| 73 | robot_def.h | `APP_CHASSIS_FRIC_Y_VISCOUS` | `0.0f` |  | rls |
-| 74 | robot_def.h | `APP_CHASSIS_FRIC_MZ_VISCOUS` | `0.0f` |  | rls |
+| 68 | robot_def.h | `APP_CHASSIS_YAW_INERTIA` | `0.0f` | Jz 前馈/RLS；可用变速旋转激励辨识 | rls |
+| 69 | robot_def.h | `APP_CHASSIS_FRIC_X_DRY_N` | `0.0f` | 仅 RLS 模型/初值；已从 PID 前馈移除 | rls |
+| 70 | robot_def.h | `APP_CHASSIS_FRIC_Y_DRY_N` | `0.0f` | 仅 RLS 模型/初值；已从 PID 前馈移除 | rls |
+| 71 | robot_def.h | `APP_CHASSIS_FRIC_MZ_DRY_NM` | `0.0f` | 仅 RLS 模型/初值；已从 PID 前馈移除 | rls |
+| 72 | robot_def.h | `APP_CHASSIS_FRIC_X_VISCOUS` | `0.0f` | 仅 RLS 模型/初值；已从 PID 前馈移除 | rls |
+| 73 | robot_def.h | `APP_CHASSIS_FRIC_Y_VISCOUS` | `0.0f` | 仅 RLS 模型/初值；已从 PID 前馈移除 | rls |
+| 74 | robot_def.h | `APP_CHASSIS_FRIC_MZ_VISCOUS` | `0.0f` | 仅 RLS 模型/初值；已从 PID 前馈移除 | rls |
 | 177 | app_parameter.h | `APP_STEER_PREDICT_ENABLE` | `1u` |  | 舵向rls |
 | 178 | app_parameter.h | `APP_STEER_PREDICT_DELAY_S` | `0.004f` | TODO: 用新数据拟合；先按 2 个控制周期估 | 舵向rls |
 | 179 | app_parameter.h | `APP_STEER_PREDICT_ACCEL_ENABLE` | `1u` |  | 舵向rls |
@@ -192,6 +192,9 @@
 | 253 | app_parameter.h | `APP_STEER_TEST_AMP_RAD` | `DEG_TO_RAD(60.0f)` | 舵向测试目标幅值 (rad，舵轮侧) | 调参 |
 | 254 | app_parameter.h | `APP_STEER_TEST_FREQ_HZ` | `0.25f` | 舵向激励频率 (Hz) | 调参 |
 | 255 | app_parameter.h | `APP_STEER_TEST_ZERO_WHEEL_TORQUE` | `1u` | 测试期间轮向 0 力矩；推荐/当前为 1 | 调参 |
+| 256 | app_parameter.h | `APP_CHASSIS_W_TEST_ENABLE` | `0u` | 1 = 自动给正弦 w_cmd；vx/vy 强制 0；Jz 辨识用 | 调参 |
+| 257 | app_parameter.h | `APP_CHASSIS_W_TEST_AMP_RADPS` | `3.0f` | 正弦 w 幅值 (rad/s) | 调参 |
+| 258 | app_parameter.h | `APP_CHASSIS_W_TEST_FREQ_HZ` | `0.1f` | 正弦 w 频率 (Hz)；位置范围=AMP/(π·FREQ) | 调参 |
 
 ## 优化算法设置
 

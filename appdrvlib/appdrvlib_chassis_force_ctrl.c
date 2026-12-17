@@ -4,7 +4,7 @@
  *
  * 本文件只做闭环控制，不含力分配（分配在 appdrvlib_chassis_qp_alloc）：
  *   - 云台指令 → 车体系 vx/vy/w + yaw 双环（外环角度 PID、内环 w PID）；
- *   - 质量/惯量/重力/摩擦前馈；
+ *   - 质量/惯量/重力前馈（整车广义摩擦不再作为 PID 前馈）；
  *   - vx/vy 速度误差矢量：模长单 PID 出修正力模长，方向取速度误差方向；
  *   - w 速度 PID → Mz；
  *   - 4 轮法向支持力（静态 + 载荷转移，再乘 ESKF 置信度）。
@@ -133,9 +133,6 @@ static void ControlFfReset(AppDrvLibChassisForceCtrlInstance_s *inst,
     d->ff_gravity_fx = 0.0f;
     d->ff_gravity_fy = 0.0f;
     d->ff_inertia_mz = 0.0f;
-    d->ff_friction_fx = 0.0f;
-    d->ff_friction_fy = 0.0f;
-    d->ff_friction_mz = 0.0f;
     d->ax_cmd = 0.0f;
     d->ay_cmd = 0.0f;
     d->alpha_cmd = 0.0f;
@@ -144,10 +141,11 @@ static void ControlFfReset(AppDrvLibChassisForceCtrlInstance_s *inst,
 }
 
 /* 前馈框架：
- *   Fx_ff = m*ax_cmd + m*g*sin(pitch) + Ffric_x
- *   Fy_ff = m*ay_cmd + m*g*sin(roll)  + Ffric_y
- *   Mz_ff = J*alpha_cmd + Mfric_z
- * 只有质量 m 先给非零；J 和摩擦系数都先给 0。 */
+ *   Fx_ff = m*ax_cmd + m*g*sin(pitch)
+ *   Fy_ff = m*ay_cmd + m*g*sin(roll)
+ *   Mz_ff = J*alpha_cmd
+ * 整车广义平动/旋转摩擦前馈已移除（对整车姿态 PID 无意义）；
+ * robot_def.h 的 APP_CHASSIS_FRIC_* 只保留给整车 RLS 模型/初值，不进入 PID。 */
 static void ControlFfUpdate(AppDrvLibChassisForceCtrlInstance_s *inst,
                             const AppDrvLibChassisEskfData_s *obs,
                             float dt_s)
@@ -197,20 +195,12 @@ static void ControlFfUpdate(AppDrvLibChassisForceCtrlInstance_s *inst,
     d->ff_gravity_fx = APP_CHASSIS_MASS_ALL * APP_CHASSIS_GRAVITY * Lib_Math_Sin(inst->ff_pitch_lpf);
     d->ff_gravity_fy = APP_CHASSIS_MASS_ALL * APP_CHASSIS_GRAVITY * Lib_Math_Sin(inst->ff_roll_lpf);
 
-    /* 惯量项 */
+    /* 惯量项；整车广义摩擦前馈已移除 */
     d->ff_inertia_mz = APP_CHASSIS_YAW_INERTIA * inst->ff_alpha_lpf;
 
-    /* 摩擦项：库仑 + 粘滞，方向取实测速度方向；系数为 0 时无作用 */
-    const float sgn_x = (obs->control_vx > 0.0f) ? 1.0f : ((obs->control_vx < 0.0f) ? -1.0f : 0.0f);
-    const float sgn_y = (obs->control_vy > 0.0f) ? 1.0f : ((obs->control_vy < 0.0f) ? -1.0f : 0.0f);
-    const float sgn_w = (obs->control_w > 0.0f) ? 1.0f : ((obs->control_w < 0.0f) ? -1.0f : 0.0f);
-    d->ff_friction_fx = sgn_x * APP_CHASSIS_FRIC_X_DRY_N + APP_CHASSIS_FRIC_X_VISCOUS * obs->control_vx;
-    d->ff_friction_fy = sgn_y * APP_CHASSIS_FRIC_Y_DRY_N + APP_CHASSIS_FRIC_Y_VISCOUS * obs->control_vy;
-    d->ff_friction_mz = sgn_w * APP_CHASSIS_FRIC_MZ_DRY_NM + APP_CHASSIS_FRIC_MZ_VISCOUS * obs->control_w;
-
-    d->ff_fx = d->ff_mass_fx + d->ff_gravity_fx + d->ff_friction_fx;
-    d->ff_fy = d->ff_mass_fy + d->ff_gravity_fy + d->ff_friction_fy;
-    d->ff_mz = d->ff_inertia_mz + d->ff_friction_mz;
+    d->ff_fx = d->ff_mass_fx + d->ff_gravity_fx;
+    d->ff_fy = d->ff_mass_fy + d->ff_gravity_fy;
+    d->ff_mz = d->ff_inertia_mz;
 
     d->ax_cmd = inst->ff_ax_lpf;
     d->ay_cmd = inst->ff_ay_lpf;
@@ -445,8 +435,38 @@ void AppDrvLibChassisForceCtrlUpdateCommands(AppDrvLibChassisForceCtrlInstance_s
     if ((link_ok == 0u) || (mode == CHASSIS_MODE_STOP))
     {
         LibPIDReset(&inst->pid_yaw_angle);
+        inst->w_test_active = 0u;
+        inst->w_test_time_s = 0.0f;
         return;
     }
+
+#if (APP_CHASSIS_W_TEST_ENABLE != 0u)
+    /* 整车变速旋转自动激励：直接给 w_cmd 正弦，绕过 yaw 角度外环；vx/vy 强制 0。
+     * 用于整车 Jz 辨识；仅安全场地使用。 */
+    if (link_ok != 0u)
+    {
+        if (inst->w_test_active == 0u)
+        {
+            inst->w_test_active = 1u;
+            inst->w_test_time_s = 0.0f;
+            LibPIDReset(&inst->pid_yaw_angle);
+            LibPIDReset(&inst->pid_w);
+        }
+        inst->w_test_time_s += (dt_s > 0.0f) ? dt_s : 0.0f;
+        const float freq = (APP_CHASSIS_W_TEST_FREQ_HZ > 0.0f) ? APP_CHASSIS_W_TEST_FREQ_HZ : 0.1f;
+        const float phase = M_2PI * freq * inst->w_test_time_s;
+        d->vx_cmd = 0.0f;
+        d->vy_cmd = 0.0f;
+        d->w_ff = 0.0f;
+        d->w_cmd = APP_CHASSIS_W_TEST_AMP_RADPS * Lib_Math_Sin(phase);
+        d->yaw_err = 0.0f;
+        d->yaw_corr = 0.0f;
+        d->cmd_valid = 1u;
+        return;
+    }
+    inst->w_test_active = 0u;
+    inst->w_test_time_s = 0.0f;
+#endif
 
     const float c = Lib_Math_Cos(in->theta);
     const float s = Lib_Math_Sin(in->theta);

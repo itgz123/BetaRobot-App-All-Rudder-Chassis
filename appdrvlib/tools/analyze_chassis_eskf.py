@@ -91,8 +91,20 @@ def load_vofa(path: str) -> pd.DataFrame:
     num = num.dropna()
     t_us = num.iloc[:, 0].to_numpy(dtype=float)
     vals = num.iloc[:, 1:].to_numpy(dtype=float)
-    # 丢弃 VOFA+ 记录损坏/缺时间戳/天文数字垃圾
-    keep = np.isfinite(t_us) & (t_us > 0.0) & np.all(np.isfinite(vals), axis=1) & np.all(np.abs(vals) < 1e6, axis=1)
+    # 丢弃 VOFA+ 记录损坏/缺时间戳/天文数字垃圾。
+    # t_us 是 32 位 DWT 微秒；flag 必须是 16 位内整数（串口错位时可能变成小数/天文数）。
+    flags_raw = vals[:, 18]
+    keep = (
+        np.isfinite(t_us)
+        & (t_us > 0.0)
+        & (t_us < 4294967296.0)
+        & np.all(np.isfinite(vals), axis=1)
+        & np.all(np.abs(vals) < 1e6, axis=1)
+        & np.isfinite(flags_raw)
+        & (flags_raw >= 0.0)
+        & (flags_raw < 65536.0)
+        & (np.abs(flags_raw - np.rint(flags_raw)) < 1e-6)
+    )
     num = num.loc[keep]
     if num.empty:
         die("没有有效数据行")
@@ -290,6 +302,10 @@ def main() -> int:
 
     dt = float(np.median(np.diff(df["t"].to_numpy()))) if len(df) > 1 else 0.0
     fs = 1.0 / dt if dt > 0 else float("nan")
+    span_s = float(df["t"].iloc[-1] - df["t"].iloc[0]) if len(df) > 1 else 0.0
+    actual_fs = (float(len(df) - 1) / span_s) if span_s > 0.0 else float("nan")
+    dt_all = np.diff(df["t"].to_numpy()) if len(df) > 1 else np.array([])
+    gap_ratio = float(np.mean(dt_all > 0.02)) if dt_all.size else 0.0
 
     mask = df["valid"].to_numpy().copy() & (df["t"].to_numpy() >= args.skip)
     if not np.any(mask):
@@ -567,7 +583,11 @@ def main() -> int:
     L.append(f"- VOFA 文件：`{os.path.abspath(args.vofa)}`")
     if args.truth:
         L.append(f"- 真值文件：`{os.path.abspath(args.truth)}`")
-    L.append(f"- 样本：{len(df)} 行；分析用 valid 样本：{len(d)} 行；时长：{df['t'].iloc[-1]:.3f} s；平均频率：{fs:.2f} Hz")
+    L.append(
+        f"- 样本：{len(df)} 行；分析用 valid 样本：{len(d)} 行；时长：{df['t'].iloc[-1]:.3f} s；"
+        f"名义频率(median dt)：{fs:.2f} Hz；实际平均：{actual_fs:.2f} Hz；"
+        f">20ms 间隙：{gap_ratio * 100.0:.1f}%"
+    )
     L.append(f"- 过滤条件：`--skip {args.skip}`，valid=1；低置信门限 c < {args.low_conf}")
     L.append("")
     L.append("## 1. 数据质量")

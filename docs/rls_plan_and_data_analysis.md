@@ -8,9 +8,9 @@
 
 | 计划类型 | 当前表来源 | 当前项数 | 说明 |
 |---|---|---:|---|
-| 调参 | `调参` | 92 | 已单独开 `## 调参` 标题；PID、滤波、ESKF 噪声、限幅、阈值等 |
+| 调参 | `调参` | 123 | 已单独开 `## 调参` 标题；PID、滤波、ESKF 噪声、限幅、阈值等 |
 | 辨识 | `辨识` | 11 | 离线实验 + VOFA + PC 脚本；包括 IMU 零偏/杆臂/温漂、`CHASSIS_CG_HEIGHT` 等 |
-| 功率 RLS | 暂无 | 0 | `lib_rls_power` 已建；当前扭矩常数仍标 `官方手册`，功率 RLS 配置尚未写成 robot/app 宏 |
+| 功率 RLS | `调参`（`APP_RLS_POWER_*`） | 16 | `lib_rls_power` 已建；宏在 app_rls_parameter.h，当前仍归调参；数据/4 已收敛 |
 | 整车 RLS | `rls` | 8 | `lib_rls_chassis` 已建；参数为 APP_CHASSIS_YAW_INERTIA、6 个广义摩擦项、APP_CHASSIS_QP_MU |
 | 舵向 RLS | `舵向rls` | 6 | `lib_rls_steer` 已建；6 个 `APP_STEER_PREDICT_*` 已从 `调参`/`优化算法设置` 移入；J/B/Fc 在模块配置中，尚未写成 robot/app 宏 |
 | 官方手册 | `官方手册` | 2 | 轮向 Kt=0.02、舵向 Kt=0.741；按你的计划先用手册值 |
@@ -160,7 +160,7 @@ J_s·alpha + B_s·omega + Fc_s·sign(omega) + T_load ≈ Kt_s·I_s
 
 ### 2.6 QP μ 和质心高度（当前硬件的硬限制）
 
-- `APP_CHASSIS_QP_MU`：摩擦圆系数，不是“摩擦前馈 dry/viscous”。需要轮胎力/滑移/法向力信息；当前没有称重/轮力，只有 8 电机 + IMU，单独辨识不可靠。建议暂时保持手动，或做专门滑移/极限工况试验；不要和整车广义摩擦混在一起。
+- `APP_CHASSIS_QP_MU`：摩擦圆系数，不是整车广义摩擦模型 dry/viscous。需要轮胎力/滑移/法向力信息；当前没有称重/轮力，只有 8 电机 + IMU，单独辨识不可靠。建议暂时保持手动，或做专门滑移/极限工况试验；不要和整车广义摩擦混在一起。
 - `CHASSIS_CG_HEIGHT`：当前来源标为 `辨识`，但只有 IMU+电机反馈时，载荷转移所需的各轮法向力不可测；建议机械实测/称重或加称重传感器后再辨识。当前 `APP_CHASSIS_QP_LOAD_TRANSFER=1` 用的仍是 0.10 名义值。
 
 ## 2.7 三个 RLS 简单封装（已落地）

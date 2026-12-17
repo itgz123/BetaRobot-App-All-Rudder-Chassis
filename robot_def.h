@@ -178,8 +178,9 @@
 /* 绕 z 轴转动惯量 (kg·m²)：先给 0，后续辨识/称重后填。 */
 #define APP_CHASSIS_YAW_INERTIA 0.0f
 
-/* 广义摩擦前馈：dry = 库仑项 (N / N·m)，viscous = 粘滞项 (N/(m/s) / N·m/(rad/s))。
- * 先全部给 0；辨识后只改这里。 */
+/* 整车广义摩擦模型参数：dry = 库仑项 (N / N·m)，viscous = 粘滞项 (N/(m/s) / N·m/(rad/s))。
+ * 只作为整车 RLS 模型/初值；已从整车姿态/力控 PID 前馈中移除。
+ * 先全部给 0；RLS 辨识后仅用于诊断/模型，不直接进 PID。 */
 #define APP_CHASSIS_FRIC_X_DRY_N 0.0f
 #define APP_CHASSIS_FRIC_Y_DRY_N 0.0f
 #define APP_CHASSIS_FRIC_MZ_DRY_NM 0.0f
