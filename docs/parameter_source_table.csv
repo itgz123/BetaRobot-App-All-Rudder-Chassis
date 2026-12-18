@@ -12,9 +12,9 @@
 12,robot_def.h,CHASSIS_IMU_Z_AXIS_X,(0.0f),,SW,SW
 13,robot_def.h,CHASSIS_IMU_Z_AXIS_Y,(0.0f),,SW,SW
 14,robot_def.h,CHASSIS_IMU_Z_AXIS_Z,(-1.0f),,SW,SW
-15,robot_def.h,CHASSIS_IMU_POS_X,(-0.047f),,辨识,主表
-16,robot_def.h,CHASSIS_IMU_POS_Y,(+0.147f),,辨识,主表
-17,robot_def.h,CHASSIS_IMU_POS_Z,(+0.093f),,辨识,主表
+15,robot_def.h,CHASSIS_IMU_POS_X,(+0.049623f),SW 机械读数 (mm→m),SW,SW
+16,robot_def.h,CHASSIS_IMU_POS_Y,(+0.133199f),SW 机械读数 (mm→m),SW,SW
+17,robot_def.h,CHASSIS_IMU_POS_Z,(0.0f),z=0 暂定；SW 机械读数 (mm->m),SW,SW
 18,robot_def.h,yaw_hole_encoder_max,(-2.28993287f),过洞右（正）最远单圈读数,标定零点,标定零点
 19,robot_def.h,yaw_hole_encoder_min,(-2.72376823f),过洞左（负）最远单圈读数,标定零点,标定零点
 20,robot_def.h,ROBOT_WRAP_PI(x),(((x) > M_PI) ? ((x) - M_2PI) : (((x) < -M_PI) ? ((x) + M_2PI) : (x))),,常量计算量,常量计算量

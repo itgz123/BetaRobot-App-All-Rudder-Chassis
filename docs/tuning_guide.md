@@ -219,11 +219,11 @@ python3 betarobot_all_rudder_chassis/lib/lib_imu_preproc/tools/bmi088_mount_cali
 - 如果安装矩阵被改过，先用机械基准/已知朝向核对 yaw，再用脚本核对 roll/pitch。
 - 完成后把 IMU 标定块关掉（`APP_IMU_VOFA_ENABLE=0`、`BASE_CH` 和 `VOFA_CHANNELS` 恢复），避免影响正常 VOFA 帧。
 
-### 3.3 IMU 杆臂（辨识）
+### 3.3 IMU 杆臂（SW 机械数据；z 暂 0）
 
-参数：`CHASSIS_IMU_POS_X/Y/Z`。
+参数：`CHASSIS_IMU_POS_X/Y/Z`。当前按 2026-12-18 SW 机械读数 (mm→m)：`x=+0.049623, y=+0.133199, z=0`；z=0 是暂定值（旧拟合 z≈0.093m）。
 
-**激励**：车在平地上原地自转（`w` 命令正/反各一段，建议 10~20 s，角速度覆盖约 ±2~4 rad/s），轮胎不能打滑；不要同时大幅平动。`data/1` 的经验是纯偏航转动对 x/y 约束好，z 约束弱；z 最好机械量一下。
+**激励/说明**：车在平地上原地自转（`w` 命令正/反各一段，建议 10~20 s，角速度覆盖约 ±2~4 rad/s），轮胎不能打滑；不要同时大幅平动。`data/1` 的经验是纯偏航转动对 x/y 约束好，z 约束弱；当前 z=0 只是暂定收尾，后续最好量一下 IMU 相对底盘系原点 O 的高度。
 
 **数据/脚本**：`data/1/analysis/lever_arm_fit.py` 是当前杆臂拟合算法参考，但它按旧 25ch 帧写死通道。当前固件可以用两种方式：
 
@@ -234,7 +234,7 @@ python3 betarobot_all_rudder_chassis/lib/lib_imu_preproc/tools/bmi088_mount_cali
    - fwd vx/vy/w：CH15~17
    - 姿态/euler：CH11~13 或 CH1~3（按脚本用的参考系选）
 
-**通过标准**：x/y 在正反转动、不同时间段结果一致；残差 RMS 合理；z 在机械测量值附近。若轮速/陀螺尺度差（data/6 约 9%）还没解决，先做 3.4，不要用有尺度偏差的速度量去定杆臂。
+**通过标准**：x/y 已按 SW 机械数据，正反转动拟合仅作为校验；z=0 时注意 roll/pitch 动态下会有高度误差，后续有实测再补。若轮速/陀螺尺度差（data/6 约 9%）还没解决，先做 3.4。
 
 ### 3.4 陀螺/轮速尺度一致性（当前已知风险）
 
@@ -679,7 +679,7 @@ python3 analyze_rls.py
 
 - [ ] 陀螺零偏（静止 5 min）；需要温漂时 30~60 min 自热
 - [ ] 安装矩阵 roll/pitch 复核，yaw 机械核对
-- [ ] 杆臂：原地正反自转，x/y 拟合，z 机械确认
+- [ ] 杆臂：SW 机械值 x=0.049623,y=0.133199,z=0；z 高度待实测
 - [ ] 陀螺 z / 轮速正解 w 尺度核对（历史 7%，data/6 约 9%）
 - [ ] ESKF 静态+动态数据，`analyze_chassis_eskf.py` 无发散/持续低置信
 - [ ] 恢复 `APP_IMU_VOFA_ENABLE=0`、VOFA 通道配置

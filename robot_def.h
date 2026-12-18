@@ -39,7 +39,7 @@
 /* 车辆物理参数（保留；10 维 ESKF 本身的传播/量测不使用）：
  *   - 质心高度 h：以后独立载荷转移/摩擦圆/支持力模型用；当前 Fn_static 由 4 个称重
  *     直接给，动态支持力只做 Fn_static × conf，所以 ESKF 不需要它。 */
-#define CHASSIS_CG_HEIGHT 0.10f        // TODO 实测质心高度
+#define CHASSIS_CG_HEIGHT 0.10f // TODO 实测质心高度
 
 /*============================================
  *              IMU 安装
@@ -61,12 +61,13 @@
 #define CHASSIS_IMU_Z_AXIS_Y (0.0f)
 #define CHASSIS_IMU_Z_AXIS_Z (-1.0f)
 
-/* IMU 中心在底盘系的位置 (m)，轮速正解 + IMU 拟合（data/1/analysis/lever_arm_2026-12-14.md）：
- * x/y 段间稳定；z 靠 roll/pitch 小角速度激励，纯偏航下较弱（约 ±0.02m）。
- * 只影响加速度计的杆臂补偿，不影响姿态/角速度。 */
-#define CHASSIS_IMU_POS_X (-0.047f)
-#define CHASSIS_IMU_POS_Y (+0.147f)
-#define CHASSIS_IMU_POS_Z (+0.093f)
+/* IMU 中心在底盘系的位置 (m)，SW 机械数据（机械读数 mm: x=49.623, y=133.199, z=0）。
+ * 车体系为前 x / 左 y / 上 z；只影响加速度计的杆臂补偿，不影响姿态/角速度。
+ * z=0 是当前按机械数据的暂定值（旧 data/1 拟合 z≈0.093m）；后续有 IMU 高度实测再改。 */
+// 2026-12-12 版本的pcb对应的imu偏置
+#define CHASSIS_IMU_POS_X (+0.049623f)
+#define CHASSIS_IMU_POS_Y (+0.133199f)
+#define CHASSIS_IMU_POS_Z (0.0f)
 
 /*============================================
  *              机械零位（yaw 对正）
@@ -177,6 +178,5 @@
 
 /* 绕 z 轴转动惯量 (kg·m²)：先给 0，后续辨识/称重后填。 */
 #define APP_CHASSIS_YAW_INERTIA 0.0f
-
 
 #endif // !__ROBOT_DEF_H

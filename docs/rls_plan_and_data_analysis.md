@@ -11,13 +11,13 @@
 | 计划类型 | 当前表来源 | 当前项数 | 说明 |
 |---|---|---:|---|
 | 调参 | `调参` | 116 | 已单独开 `## 调参` 标题；PID、滤波、ESKF 噪声、限幅、阈值等 |
-| 辨识 | `辨识` | 11 | 离线实验 + VOFA + PC 脚本；包括 IMU 零偏/杆臂/温漂、`CHASSIS_CG_HEIGHT` 等 |
+| 辨识 | `辨识` | 8 | 离线实验 + VOFA + PC 脚本；包括 IMU 零偏/杆臂/温漂、`CHASSIS_CG_HEIGHT` 等 |
 | 功率 RLS | `调参`（`APP_RLS_POWER_*`） | 16 | `lib_rls_power` 已建；宏在 app_rls_parameter.h，当前仍归调参；数据/4 已收敛 |
 | 整车 RLS（已删除） | — | 0 | `lib_rls_chassis`、`APP_RLS_CHASSIS_*`、`APP_CHASSIS_FRIC_*` 已删除；整车 Jz 改离线辨识 |
 | 舵向 RLS | `舵向rls` | 6 | `lib_rls_steer` 已建；6 个 `APP_STEER_PREDICT_*` 已从 `调参`/`优化算法设置` 移入；J/B/Fc 在模块配置中，尚未写成 robot/app 宏 |
 | 官方手册 | `官方手册` | 2 | 轮向 Kt=0.02、舵向 Kt=0.741；按你的计划先用手册值 |
 
-当前 `## 参数主表` 为 21 项：`辨识` 11、`rls` 2、`舵向rls` 6、`官方手册` 2；来源列已全部填写。
+当前 `## 参数主表` 为 18 项：`辨识` 8、`rls` 2、`舵向rls` 6、`官方手册` 2；来源列已全部填写。
 
 > 当前 `rls` 只剩 `APP_CHASSIS_YAW_INERTIA` 和 `APP_CHASSIS_QP_MU` 两项；整车 RLS 代码/参数已删除。
 
@@ -152,7 +152,7 @@ J_s·alpha + B_s·omega + Fc_s·sign(omega) + T_load ≈ Kt_s·I_s
 | 整车摩擦/惯量/质量 | 实际 W + 车体响应 + 姿态 | 可离线做一次，作为整车 RLS 初值；但需要实际 W |
 | `CHASSIS_CG_HEIGHT` | 无称重/无法测法向力 | **当前硬件不可可靠辨识**；需机械实测/称重或加传感器 |
 
-> 你写的“辨识”是离线实验；当前表里的 `辨识` 11 项中，IMU 相关项方便；`CHASSIS_CG_HEIGHT` 是唯一明显受硬件限制的项。`APP_STEER_PREDICT_*` 6 项现在标为 `舵向rls`（其中 3 个开关原先在 `优化算法设置`）；它们与 J/B/Fc 的在线 RLS 是同一模块的前置/观测配置。
+> 你写的“辨识”是离线实验；当前表里的 `辨识` 8 项中，IMU 相关项方便；`CHASSIS_CG_HEIGHT` 是唯一明显受硬件限制的项。`APP_STEER_PREDICT_*` 6 项现在标为 `舵向rls`（其中 3 个开关原先在 `优化算法设置`）；它们与 J/B/Fc 的在线 RLS 是同一模块的前置/观测配置。
 
 ### 2.5 官方手册
 

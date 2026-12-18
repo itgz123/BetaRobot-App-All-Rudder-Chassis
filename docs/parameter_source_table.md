@@ -2,7 +2,7 @@
 
 > 范围：三个头文件中的全部参数（不含 include guard），按源文件序号排列，共 239 项。
 
-> 主表保留 21 项；单独标题：`调参` 116、`优化算法设置` 3、`SW` 14、`标定零点` 14、`测量` 4、`常量计算量` 14、`不重要` 53。
+> 主表保留 18 项；单独标题：`调参` 116、`优化算法设置` 3、`SW` 17、`标定零点` 14、`测量` 4、`常量计算量` 14、`不重要` 53。
 
 > 序号沿用原表，各分区内按原序号排序；主表序号不连续是因为其他来源已移到对应标题。新增的 RLS 帧宏编号 221，RLS 专用参数头编号 222~249（整车 RLS 相关 224、235~240 已删除）；舵向调试帧/激励宏编号 250~255；整车变速旋转激励宏编号 256~258。
 
@@ -23,10 +23,10 @@
 |---|---:|---:|---|
 | `调参` | 116 | 是 | ## 调参 |
 | `不重要` | 53 | 是 | ## 不重要 |
-| `SW` | 14 | 是 | ## SW |
+| `SW` | 17 | 是 | ## SW |
 | `标定零点` | 14 | 是 | ## 标定零点 |
 | `常量计算量` | 13 | 是 | ## 常量计算量 |
-| `辨识` | 11 | 否 | 主表 |
+| `辨识` | 8 | 否 | 主表 |
 | `rls` | 2 | 否 | 主表 |
 | `舵向rls` | 6 | 否 | 主表 |
 | `测量` | 4 | 是 | ## 测量 |
@@ -41,9 +41,6 @@
 | # | 文件 | 参数 | 当前值 | 代码注释/备注 | 来源 |
 |---:|---|---|---|---|---|
 | 4 | robot_def.h | `CHASSIS_CG_HEIGHT` | `0.10f` | TODO 实测质心高度 | 辨识 |
-| 15 | robot_def.h | `CHASSIS_IMU_POS_X` | `(-0.047f)` |  | 辨识 |
-| 16 | robot_def.h | `CHASSIS_IMU_POS_Y` | `(+0.147f)` |  | 辨识 |
-| 17 | robot_def.h | `CHASSIS_IMU_POS_Z` | `(+0.093f)` |  | 辨识 |
 | 35 | robot_def.h | `CHASSIS_IMU_GYRO_BIAS_X` | `(-0.000864f)` |  | 辨识 |
 | 36 | robot_def.h | `CHASSIS_IMU_GYRO_BIAS_Y` | `(+0.005120f)` |  | 辨识 |
 | 37 | robot_def.h | `CHASSIS_IMU_GYRO_BIAS_Z` | `(-0.001384f)` |  | 辨识 |
@@ -207,6 +204,9 @@
 | 12 | robot_def.h | `CHASSIS_IMU_Z_AXIS_X` | `(0.0f)` |  | SW |
 | 13 | robot_def.h | `CHASSIS_IMU_Z_AXIS_Y` | `(0.0f)` |  | SW |
 | 14 | robot_def.h | `CHASSIS_IMU_Z_AXIS_Z` | `(-1.0f)` |  | SW |
+| 15 | robot_def.h | `CHASSIS_IMU_POS_X` | `(+0.049623f)` | SW 机械读数 (mm→m) | SW |
+| 16 | robot_def.h | `CHASSIS_IMU_POS_Y` | `(+0.133199f)` | SW 机械读数 (mm→m) | SW |
+| 17 | robot_def.h | `CHASSIS_IMU_POS_Z` | `(0.0f)` | z=0 暂定；SW 机械读数 (mm→m) | SW |
 | 61 | robot_def.h | `APP_WHEEL_GEAR_RATIO` | `(268.0f / 17.0f)` | 自研减速箱 | SW |
 | 62 | robot_def.h | `APP_STEER_GEAR_RATIO` | `1.0f` | GM6020 直驱 | SW |
 

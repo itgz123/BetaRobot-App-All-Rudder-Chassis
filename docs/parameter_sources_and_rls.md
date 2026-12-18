@@ -35,7 +35,7 @@
 
 用户已确认以下参数来源为 SolidWorks：`CHASSIS_HALF_LEN`、`CHASSIS_HALF_WIDTH`、`CHASSIS_WHEEL_RADIUS`、`APP_WHEEL_GEAR_RATIO`、`APP_STEER_GEAR_RATIO`、`CHASSIS_IMU_*_AXIS`、`APP_CHASSIS_MASS_*`。
 
-来源确认：`CHASSIS_CG_HEIGHT` 已按你的要求标为 `辨识`（不是 SW；当前无称重，不能可靠辨识，见数据可用性分析）；`CHASSIS_IMU_POS_*` 不是 SW，已有 `data/1` 杆臂拟合值。下表列出确认结果和剩余数值问题。
+来源确认：`CHASSIS_CG_HEIGHT` 已按你的要求标为 `辨识`（不是 SW；当前无称重，不能可靠辨识，见数据可用性分析）；`CHASSIS_IMU_POS_*` 已按 2026-12-18 机械读数标为 `SW`（mm→m），`CHASSIS_IMU_*_AXIS_*` 也是 `SW` 机械安装数据。
 
 | 参数 | 当前值 | 现有证据/备注 | 确认结果/剩余问题 |
 |---|---:|---|---|
@@ -43,7 +43,7 @@
 | `CHASSIS_WHEEL_RADIUS` | 0.05025 m | 注释 TODO 实测轮径；历史备份写机械外径 105 mm（半径 0.0525），又曾按 7% 尺度试过 0.053846 | SW 已确认；当前 0.05025；历史备份的 105mm/0.0525 与 0.053846 是旧记录，仅作 7% 尺度排查线索 |
 | `CHASSIS_CG_HEIGHT` | 0.10 m | 注释 TODO 实测质心高度；当前用于 QP 载荷转移 | 非 SW；已改标 `辨识`；当前无称重不能可靠辨识，仍暂按 0.10 |
 | `CHASSIS_IMU_X_AXIS_X`、`CHASSIS_IMU_X_AXIS_Y`、`CHASSIS_IMU_X_AXIS_Z`、`CHASSIS_IMU_Y_AXIS_X`、`CHASSIS_IMU_Y_AXIS_Y`、`CHASSIS_IMU_Y_AXIS_Z`、`CHASSIS_IMU_Z_AXIS_X`、`CHASSIS_IMU_Z_AXIS_Y`、`CHASSIS_IMU_Z_AXIS_Z` | x=(1,0,0)，y=(0,-1,0)，z=(0,0,-1) | 注释为 IMU 相对底盘绕 x 转 180°；安装矩阵口径 | SW 已确认 |
-| `CHASSIS_IMU_POS_X`、`CHASSIS_IMU_POS_Y`、`CHASSIS_IMU_POS_Z` | -0.047 / +0.147 / +0.093 m | 注释为轮速正解 + IMU 杆臂拟合；`data/1/analysis/lever_arm_2026-12-14.md`；z 段间波动大 | 非 SW（未选）；X/Y 为杆臂拟合；Z 建议实测 |
+| `CHASSIS_IMU_POS_X`、`CHASSIS_IMU_POS_Y`、`CHASSIS_IMU_POS_Z` | +0.049623 / +0.133199 / 0 m | 2026-12-18 SW 机械读数 (mm→m)；车体系前x左y上z；z=0 暂定 | SW 已确认；z 高度待实测 |
 | `APP_WHEEL_GEAR_RATIO` | 268/17 ≈ 15.7647 | 注释“自研减速箱” | SW 已确认 |
 | `APP_STEER_GEAR_RATIO` | 1.0 | 注释“GM6020 直驱” | SW 已确认 |
 | `APP_CHASSIS_MASS_LF`、`APP_CHASSIS_MASS_LB`、`APP_CHASSIS_MASS_RB`、`APP_CHASSIS_MASS_RF`、`APP_CHASSIS_MASS_ALL` | 每轮 3.5 kg，总 14 kg | 注释“四轮静态质量分布，总质量 14kg”；当前用于质量前馈和静态 N 回退 | SW 已确认；3.5 kg/轮、总 14 kg 来自 SW 质量属性；称重尚未接入 |
@@ -79,7 +79,7 @@
 | `CHASSIS_IMU_GYRO_BIAS_TEMPCO_X`、`CHASSIS_IMU_GYRO_BIAS_TEMPCO_Y`、`CHASSIS_IMU_GYRO_BIAS_TEMPCO_Z` | 0 | 陀螺零偏温漂 `b(T)=b0+tc·(T-Tref)`；可与 `CHASSIS_IMU_GYRO_BIAS_*`、`APP_IMU_TEMP_REF_C` 配套 | 静止/准静态陀螺原始值 + IMU 温度，长时自热（建议 30~60 min，温差 >3 ℃）；或在线 ESKF 估计 | 当前 `APP_IMU_BIAS_EST_DISABLE=1` 冻结零偏；现有标定仅 1.88 ℃ 温差，报告明确未拟合 tempco；IMU 温度在 BMI088 驱动中可得但当前未上控制 VOFA |
 | `APP_CHASSIS_ESKF_ACC_SCALE` | 1.0 | 加速度计量测尺度；当前未标，静态 `abs(acc)` 约 9.60~9.63，约为 1g 的 0.98 | 静止已知重力（多姿态）、加速度计零偏/尺度；或和 RLS 一起做尺度校正 | 当前没有标定值；`data/1` 记录未标；它会影响载荷转移/质量/力 RLS；建议先做静态加速度标定 |
 | `APP_CHASSIS_IMU_GYRO_BIAS_X/Y/Z` | 静标值 | 陀螺常零偏；当前 `APP_IMU_BIAS_EST_DISABLE=1` 使用离线值 | 静止段陀螺均值 + 温度；数据/1 已有 | 已有标定；不是 RLS；若打开在线零偏估计则变成 ESKF 状态，不是 RLS |
-| `CHASSIS_IMU_POS_X`、`CHASSIS_IMU_POS_Y`、`CHASSIS_IMU_POS_Z` | 杆臂拟合 | 加速度计杆臂补偿；不是 RLS，是数据最小二乘拟合 | 机体系加速度、陀螺、轮速正解/原点加速度、roll/pitch 激励 | 已有 `data/1/analysis/lever_arm_2026-12-14.md`；z 不稳定、建议实测高度；和轮速/陀螺尺度问题耦合 |
+| `CHASSIS_IMU_POS_X`、`CHASSIS_IMU_POS_Y`、`CHASSIS_IMU_POS_Z` | SW 机械坐标 | 加速度计杆臂补偿；不是 RLS | 机体系加速度、陀螺 | 当前 SW 值 (0.049623,0.133199,0)；z=0 暂定，旧 data/1 拟合 z≈0.093m；后续实测高度再改 |
 | `APP_STEER_PREDICT_DELAY_S` | 0.004 s | 舵向预测延迟；代码注释 TODO“用新数据拟合” | 舵角指令/反馈、轮速/舵速、时间戳、CAN/控制周期、阶跃响应 | 系统辨识/时延测量，不是 RLS；当前数据没有专门用于它的阶跃试验 |
 | `APP_STEER_PREDICT_ACCEL_GAIN` | 1.0 | 舵向加速度预测模型系数 | 舵角/角速度/角加速度、时间戳、阶跃/正弦激励 | 目前手动初值；可做系统辨识，不是当前 RLS |
 | `APP_CHASSIS_QP_LOAD_TRANSFER` | 1 | 是否用加速度做载荷转移；依赖 `CHASSIS_CG_HEIGHT` 和 `mass` | 见 CG/质量项 | 纯开关；当前打开；质量已确认 SW，CG/称重仍待确认 |
@@ -141,7 +141,7 @@
 | `CHASSIS_WHEEL_RADIUS` | 0.05025 | `SW` | 来源 SW 已确认；历史备份的机械外径 105 mm=0.0525、试验 0.053846 是旧记录；轮速/陀螺尺度未解（data/6 约 9%） | 来源已确认；约 9% 尺度仍需标定 |
 | `CHASSIS_CG_HEIGHT` | 0.10 | `辨识`/`RLS?` | 注释 TODO 实测；`ControlNormalForceUpdate` 载荷转移使用；用户已改标辨识 | 非 SW；无称重时当前硬件不能可靠辨识，仍暂按 0.10 |
 | `CHASSIS_IMU_X_AXIS_X`、`CHASSIS_IMU_X_AXIS_Y`、`CHASSIS_IMU_X_AXIS_Z`、`CHASSIS_IMU_Y_AXIS_X`、`CHASSIS_IMU_Y_AXIS_Y`、`CHASSIS_IMU_Y_AXIS_Z`、`CHASSIS_IMU_Z_AXIS_X`、`CHASSIS_IMU_Z_AXIS_Y`、`CHASSIS_IMU_Z_AXIS_Z` | (1,0,0),(0,-1,0),(0,0,-1) | `SW` | 注释：IMU 相对底盘绕 x 180°，z 朝下；SW 已确认 | 来源已确认 |
-| `CHASSIS_IMU_POS_X`、`CHASSIS_IMU_POS_Y`、`CHASSIS_IMU_POS_Z` | -0.047 / +0.147 / +0.093 | `MEAS`（拟合） | `data/1/analysis/lever_arm_2026-12-14.md`；z 段间波动大，建议实测高度；用户未选 SW | 非 RLS；非 SW；z 是否实测待定 |
+| `CHASSIS_IMU_POS_X`、`CHASSIS_IMU_POS_Y`、`CHASSIS_IMU_POS_Z` | +0.049623 / +0.133199 / 0 | `SW`（机械） | 2026-12-18 机械读数 (mm→m)；z=0 暂定，旧 data/1 拟合 z≈0.093m | 非 RLS；z 高度待实测 |
 | `yaw_hole_encoder_max`、`yaw_hole_encoder_min` | -2.28993287 / -2.72376823 | `MEAS`（标定） | 与云台共用的过洞最远点读数；`ROBOT_WRAP_PI`/`YAW_HOLE_MID` 计算 | 标定值，非 SW |
 | `ROBOT_WRAP_PI`、`YAW_HOLE_MID`、`chassis_gimbal_offset` | 宏/约 -2.50685 | `CONST`/`MEAS` | 由 yaw 读数派生；`chassis_gimbal_offset = YAW_HOLE_MID` | 派生；非 RLS |
 | `MOTOR_STEER_LF_OFFSET`、`MOTOR_STEER_LB_OFFSET`、`MOTOR_STEER_RB_OFFSET`、`MOTOR_STEER_RF_OFFSET` | 2.63921404 / 0.685689449 / 4.6947484 / 1.55929148 | `MEAS`（标定） | 舵向机械零位；装配/标定 | 标定值，非 SW |
@@ -247,7 +247,7 @@
 1. `CHASSIS_HALF_LEN/WIDTH`：SW 已确认；当前 0.1535；历史机械值 0.15351，是否要按更高精度更新。
 2. `CHASSIS_WHEEL_RADIUS`：SW 已确认；当前 0.05025；历史备份 105mm/0.0525 和 0.053846 是旧记录；轮速/陀螺尺度仍需用标定确认（data/6 约 9%）。
 3. `CHASSIS_CG_HEIGHT`：已标 `辨识`；当前无称重，不能可靠辨识；需机械实测/称重或加称重传感器；仍暂按 0.10。
-4. `CHASSIS_IMU_POS_Z`：非 SW；X/Y 是杆臂拟合；Z 是否机械实测？
+4. `CHASSIS_IMU_POS_*`：已按 2026-12-18 机械读数标 SW；z=0 为暂定，后续是否需要实测高度？
 5. `APP_WHEEL_TORQUE_CONSTANT`：非 SW；当前手册值 0.02；是否准备做功率 RLS？
 6. `APP_CHASSIS_QP_MU`：0.7 是手动假设还是后续 RLS 辨识？
 7. 下一步 RLS 做“车体广义摩擦”还是“逐轮滚动阻力”，或者两者分开做？
