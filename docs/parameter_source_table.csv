@@ -115,10 +115,10 @@
 121,app_parameter.h,APP_CHASSIS_ESKF_ACC_GATE_ON_MPS2,0.8f,,调参,调参
 122,app_parameter.h,APP_CHASSIS_ESKF_ACC_GATE_OFF_MPS2,0.3f,,调参,调参
 123,app_parameter.h,APP_CHASSIS_VOFA_CH_NUM,67u,,不重要,不重要
-124,app_parameter.h,APP_CHASSIS_VOFA_SEND_DIV,2u,,不重要,不重要
+124,app_parameter.h,APP_CHASSIS_VOFA_SEND_DIV,2u,uint8_t；单任务 500/2=250Hz,不重要,不重要
 125,app_parameter.h,APP_CHASSIS_VOFA_FRAME_OBSERVER,0,,不重要,不重要
 126,app_parameter.h,APP_CHASSIS_VOFA_FRAME_CONTROL,1,,不重要,不重要
-127,app_parameter.h,APP_CHASSIS_VOFA_FRAME_SELECT,APP_CHASSIS_VOFA_FRAME_OBSERVER,当前观测器帧；调 3 PID 切 CONTROL,不重要,不重要
+127,app_parameter.h,APP_CHASSIS_VOFA_FRAME_SELECT,APP_CHASSIS_VOFA_FRAME_TASK,当前任务耗时/栈诊断帧；采完切回 OBSERVER/CONTROL/STEER,不重要,不重要
 128,app_parameter.h,APP_IMU_VOFA_BASE_CH,26u,,不重要,不重要
 129,app_parameter.h,APP_IMU_VOFA_ENABLE,0u,,不重要,不重要
 130,app_parameter.h,APP_CHASSIS_YAW_DM_CAN_ID,0x001u,,不重要,不重要
@@ -200,13 +200,13 @@
 211,app_parameter.h,APP_CHASSIS_MZ_MAX,109.0f,N·m,调参,调参
 212,app_parameter.h,APP_CHASSIS_YAW_FB_TIMEOUT_US,100000u,yaw DM4310 反馈新鲜度窗口,不重要,不重要
 213,app_parameter.h,CHASSIS_ALLOCATOR_COMPUTE_MIN_NORM,1,,常量计算量,常量计算量
-214,app_parameter.h,CHASSIS_ALLOCATOR_COMPUTE_QP,1,,常量计算量,常量计算量
+214,app_parameter.h,CHASSIS_ALLOCATOR_COMPUTE_SOCP,1,力控分频拍计算 SOCP，仅诊断,常量计算量,常量计算量
 215,app_parameter.h,CHASSIS_ALLOCATOR_OUTPUT_MIN_NORM,0,,常量计算量,常量计算量
-216,app_parameter.h,CHASSIS_ALLOCATOR_OUTPUT_QP,1,,常量计算量,常量计算量
+216,app_parameter.h,CHASSIS_ALLOCATOR_OUTPUT_SOCP,1,,常量计算量,常量计算量
 217,app_parameter.h,CHASSIS_ALLOCATOR_OUTPUT_SELECT,CHASSIS_ALLOCATOR_OUTPUT_MIN_NORM,,优化算法设置,优化算法设置
-218,app_parameter.h,APP_CHASSIS_QP_MU,0.7f,,rls,主表
-219,app_parameter.h,APP_CHASSIS_QP_WHEEL_FORCE_MAX_N,(M3508_MAX_CURRENT_A * APP_WHEEL_TORQUE_CONSTANT * APP_WHEEL_GEAR_RATIO / CHASSIS_WHEEL_RADIUS),约 125.5N；M3508 20A × Kt × gear / R,参数计算量,常量计算量
-220,app_parameter.h,APP_CHASSIS_QP_LOAD_TRANSFER,1u,,优化算法设置,优化算法设置
+218,app_parameter.h,APP_CHASSIS_ALLOC_MU,0.7f,,rls,主表
+219,app_parameter.h,APP_CHASSIS_ALLOC_WHEEL_FORCE_MAX_N,(M3508_MAX_CURRENT_A * APP_WHEEL_TORQUE_CONSTANT * APP_WHEEL_GEAR_RATIO / CHASSIS_WHEEL_RADIUS),约 125.5N；M3508 20A × Kt × gear / R,参数计算量,常量计算量
+220,app_parameter.h,APP_CHASSIS_ALLOC_LOAD_TRANSFER,1u,,优化算法设置,优化算法设置
 221,app_parameter.h,APP_CHASSIS_VOFA_FRAME_RLS,2,RLS 专用帧,不重要,不重要
 222,app_rls_parameter.h,APP_RLS_UPDATE_PERIOD_S,0.02f,20 ms 更新周期,调参,调参
 223,app_rls_parameter.h,APP_RLS_POWER_UPDATE_ENABLE,1u,功率 RLS 更新使能,调参,调参
@@ -248,3 +248,7 @@
 266,robot_def.h,GM6020_NO_LOAD_RADPS,(RPM_TO_RADPS(GM6020_NO_LOAD_SPEED_RPM) / APP_STEER_GEAR_RATIO),约 33.5 rad/s,参数计算量,常量计算量
 267,app_parameter.h,APP_CHASSIS_GYRO_W_MAX,"MIN(APP_CHASSIS_WHEEL_SPEED_LIMIT_SCALE * CHASSIS_WHEEL_RADIUS * CHASSIS_WHEEL_RATED_RADPS / CHASSIS_CORNER_RADIUS, GM6020_NO_LOAD_RADPS)",约 11.18 rad/s；0.8 余量后 v=0 小陀螺上限；运行时按 v 动态限幅,参数计算量,常量计算量
 268,app_parameter.h,APP_CHASSIS_WHEEL_SPEED_LIMIT_SCALE,0.8f,轮速限幅余量系数：w*r_corner+v <= scale*R*w_3508,调参,调参
+269,app_parameter.h,APP_CHASSIS_VOFA_FRAME_TASK,4,每任务耗时/CPU/栈诊断帧,不重要,不重要
+270,app_parameter.h,APP_CHASSIS_TASK_FREQ_MS,2u,uint32_t；单任务周期 (ms)，500Hz,调参,调参
+271,app_parameter.h,APP_CHASSIS_FORCE_DIV,5u,uint8_t；力控/指令/超级电容分频，100Hz,调参,调参
+272,app_parameter.h,APP_CHASSIS_FORCE_DIV_INIT,1u,uint8_t；首拍相位，首次 100Hz 分支在第 5 拍（10ms）,调参,调参

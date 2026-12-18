@@ -1,9 +1,11 @@
-# 两个 RLS 简单封装（功率/舵向）
+# RLS 简单封装（功率/舵向）与底盘专用 SOCP 模型
 
 > 位置：`app/all_rudder_chassis/lib/`。基于根目录 `lib/lib_rls` 的通用 RLS。
 > 两个模块已接入 500 Hz 控制任务：每 20ms 调用一次 Update；功率 RLS 当前更新并输出预测，舵向 RLS 的 `update_enable` 暂为 0（搁置）。二者**都不写回控制参数、不进入控制链路**。
 > RLS 调度、更新/预测开关、静态功率标定阈值和归一化尺度统一在 `app_rls_parameter.h`。
 > 原 `lib_rls_chassis`（整车质量/惯量/摩擦 RLS）及 `APP_RLS_CHASSIS_*`、`APP_CHASSIS_FRIC_*` 已删除；整车 Jz 改为离线辨识。
+>
+> 同目录的 `lib_chassis_torque_alloc.c/.h` 是四轮底盘专用 SOCP 模型（10 变量、单次联合目标或三级字典序、摩擦圆/轮端力矩/功率约束）；其通用 IPM 内核在仓库 `lib/lib_ipm`，本文件只保留底盘建模、等式降秩、快路径和阶段调度。说明见 [lib_chassis_torque_alloc.md](lib_chassis_torque_alloc.md)。
 
 | 模块 | RLS 辨识 | 先手填/不参与 RLS | 需要的数据 |
 |---|---|---|---|

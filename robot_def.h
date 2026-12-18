@@ -14,7 +14,7 @@
  *   - 来源及分区以表格“来源种类”表为准：已单独开标题的来源放入对应标题区，
  *     其余放主表；
  *   - 常量/计算项归入“常量计算量”区；其中
- *     APP_CHASSIS_QP_WHEEL_FORCE_MAX_N 标记为“参数计算量”，仍放在该区；
+ *     APP_CHASSIS_ALLOC_WHEEL_FORCE_MAX_N 标记为“参数计算量”，仍放在该区；
  *   - 不重要项归入“不重要”区。
  *   - RLS 专用调参统一放在 app_rls_parameter.h，不要继续塞进本文件。 */
 
@@ -68,9 +68,10 @@
  * 车体系为前 x / 左 y / 上 z；只影响加速度计的杆臂补偿，不影响姿态/角速度。
  * z=0 是当前按机械数据的暂定值（旧 data/1 拟合 z≈0.093m）；后续有 IMU 高度实测再改。 */
 // 2026-12-12 版本的pcb对应的imu偏置
-#define CHASSIS_IMU_POS_X (+0.049623f)
-#define CHASSIS_IMU_POS_Y (+0.133199f)
-#define CHASSIS_IMU_POS_Z (0.0f)
+// 临时改回
+#define CHASSIS_IMU_POS_X (-0.047f)
+#define CHASSIS_IMU_POS_Y (+0.147f)
+#define CHASSIS_IMU_POS_Z (+0.093f)
 
 /*============================================
  *              机械零位（yaw 对正）

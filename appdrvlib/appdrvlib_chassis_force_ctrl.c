@@ -2,7 +2,7 @@
  * @file appdrvlib_chassis_force_ctrl.c
  * @brief 全舵底盘 control.md §3 闭环力控：指令 → 广义力 W=(Fx,Fy,Mz)
  *
- * 本文件只做闭环控制，不含力分配（分配在 appdrvlib_chassis_qp_alloc）：
+ * 本文件只做闭环控制，不含力分配（分配在 appdrvlib_chassis_torque_alloc）：
  *   - 云台指令 → 车体系 vx/vy/w + yaw 双环（外环角度 PID、内环 w PID）；
  *   - 质量/惯量/重力前馈（整车广义摩擦不再作为 PID 前馈）；
  *   - vx/vy 速度误差矢量：模长单 PID 出修正力模长，方向取速度误差方向；
@@ -265,7 +265,7 @@ static void ControlForcePidUpdate(AppDrvLibChassisForceCtrlInstance_s *inst,
  *             每轮变化 = m·a·h/(2·轴距)、m·a·h/(2·轮距)（与 wheel_friction_cone
  *             的 4 轮公式一致；质心高度用 CHASSIS_CG_HEIGHT，轴距/轮距由几何取）。
  *   置信度：摩擦圆半径按 N_i·conf_i 收缩（打滑/掉线轮少出力）。
- * 某轮 N_i=0 时 QP 摩擦圆闭合，该轮只能出 0 力（这是有意的）。 */
+ * 某轮 N_i=0 时 分配器摩擦圆闭合，该轮只能出 0 力（这是有意的）。 */
 static void ControlNormalForceUpdate(AppDrvLibChassisForceCtrlInstance_s *inst,
                                      const AppDrvLibChassisEskfData_s *obs)
 {
@@ -316,7 +316,7 @@ static void ControlNormalForceUpdate(AppDrvLibChassisForceCtrlInstance_s *inst,
         fn[i] = base[i];
     }
 
-#if (APP_CHASSIS_QP_LOAD_TRANSFER != 0u)
+#if (APP_CHASSIS_ALLOC_LOAD_TRANSFER != 0u)
     float ax = obs->acc_filt[0];
     float ay = obs->acc_filt[1];
     if (!isfinite(ax))

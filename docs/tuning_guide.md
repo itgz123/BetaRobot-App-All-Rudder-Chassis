@@ -40,7 +40,7 @@
       ↓
 8 整车 Jz 离线辨识（整车 RLS 已删除，用自动正弦旋转 + RLS 帧诊断）
       ↓
-9 QP μ / 质心高度 / QP 接入（当前 QP 不送电机，放最后）
+9 分配器 μ / 质心高度 / SOCP 接入（当前新 SOCP 不送电机，放最后）
 ```
 
 ### 0.3 为什么是这个顺序
@@ -51,7 +51,7 @@
 4. **先内环后外环**：舵向 `电流 → 速度 → 角度`；底盘 `w 内环 → yaw 角度外环`；`vx/vy` 是并行速度环，但要在 `w=0` 的低耦合工况下单独调。
 5. **先前馈后 PID**：质量/坡度/惯量前馈先把模型项吃掉，PID 只修残差；前馈符号、尺度没确认就上大增益，容易把问题掩盖成积分饱和/振荡。整车广义摩擦前馈和摩擦模型参数已移除。
 6. **RLS 放后面**：当前保留的功率/舵向 RLS 输出**都还没有写回控制**；它们不会让车立刻变好，但需要干净、稳定的工况数据。功率 RLS 最简单，可先做；舵向 RLS 要抬轮。整车 RLS 已删除，整车 Jz 改为离线辨识。
-7. **QP/μ/CG 放最后**：当前 `CHASSIS_ALLOCATOR_OUTPUT_SELECT=MIN_NORM`，QP 只上 VOFA；`APP_CHASSIS_QP_MU`、`CHASSIS_CG_HEIGHT`、`APP_CHASSIS_QP_LOAD_TRANSFER` 现在不影响电机输出。不要先花时间调它们。
+7. **新 SOCP/μ/CG 放最后**：当前 `CHASSIS_ALLOCATOR_OUTPUT_SELECT=MIN_NORM`，新 SOCP 只上 VOFA；`APP_CHASSIS_ALLOC_MU`、`CHASSIS_CG_HEIGHT`、`APP_CHASSIS_ALLOC_LOAD_TRANSFER` 现在不影响电机输出。不要先花时间调它们。
 
 > 当前已知的尺度风险：`data/1` 的转动试验中 IMU 陀螺 z 比轮速正解 w 高约 7%；`data/6` 干净变速旋转/原位小陀螺仍见约 9%。在调 `w`/`vx`/`vy` 之前，先做第 2.5 节的“尺度一致性核对”，否则反馈尺度误差会直接变成速度环稳态误差或 yaw 漂移。
 
@@ -63,14 +63,17 @@
 
 | 开关 | 当前值 | 含义 |
 |---|---|---|
-| `APP_CHASSIS_VOFA_FRAME_SELECT` | `OBSERVER` | 当前切到观测器帧；调舵向用 STEER、调 3 PID 用 CONTROL |
+| `APP_CHASSIS_VOFA_FRAME_SELECT` | `TASK` | 当前临时切到任务耗时/栈诊断帧；采完切回 OBSERVER/CONTROL/STEER |
+| 任务频率（app_parameter.h） | 单任务 500Hz；力控/指令/超级电容 100Hz；舵向/观测 500Hz | `APP_CHASSIS_TASK_FREQ_MS=2u`（uint32_t）；`APP_CHASSIS_FORCE_DIV=5u`、`APP_CHASSIS_FORCE_DIV_INIT=1u`（uint8_t）分频力控/指令/超级电容；舵向三级 PID 保持 500Hz；类型表见 parameter_source_table.md |
+| `CHASSIS_ALLOCATOR_COMPUTE_SOCP` | `1` | Chassis 任务复用力控五分频，100Hz 同步计算 SOCP，用于对照采集 |
+| `APP_CHASSIS_SOCP_MAX_ITER` | `16u` | 联合目标单次 IPM 的 Newton 步数上限 |
 | `APP_STEER_TEST_ENABLE` | `0` | 舵向调试自动激励；当前调完关闭 |
 | `APP_IMU_VOFA_ENABLE` | `0` | IMU 标定块关闭；做零偏/安装角标定时临时打开 |
 | `APP_CHASSIS_VOFA_CH_NUM` | `67` | 控制/观测器/RLS/STEER 帧通道数 |
 | `APP_RLS_POWER_UPDATE_ENABLE` | `1` | 功率 RLS 在跑 |
 | `APP_RLS_STEER_UPDATE_ENABLE` | `0` | 舵向 RLS 暂停 |
 | `APP_CHASSIS_CONTROL_OBS_SOURCE` | `FUSED` | 控制反馈用 6+n 融合 ESKF |
-| `CHASSIS_ALLOCATOR_OUTPUT_SELECT` | `MIN_NORM` | 送电机的是最小范数；QP 只诊断 |
+| `CHASSIS_ALLOCATOR_OUTPUT_SELECT` | `MIN_NORM` | 送电机的是最小范数；SOCP 不参与控制 |
 | `APP_STEER_PREDICT_IN_CONTROL` | `1` | 力分配用匀速预测舵角（CV）；加速度模型只观测 |
 
 ### 1.2 VOFA 帧怎么选
@@ -81,9 +84,26 @@
 |---|---|---|
 | IMU 零偏/安装角标定 | `CONTROL` 或 `OBSERVER`（**不能用 RLS**） | 另开 IMU 标定块，见 2.1 |
 | 观测器/ESKF 调参 | `OBSERVER` | ESKF A/B 对照、置信度、加速度、轮速正解、舵角 |
-| 力控 PID/前馈 | `CONTROL` | W、命令/反馈、yaw 环、N、舵角、最小范数/ QP 输出、前馈、w/yaw PID |
+| 力控 PID/前馈 | `CONTROL` | W、命令/反馈、yaw 环、N、舵角、最小范数/ SOCP 输出、前馈、w/yaw PID |
 | 功率/舵向 RLS + Jz 诊断 | `RLS` | 参数、更新计数、valid/frozen、功率静态标定、功率预测；CH5~12 Jz 诊断数据 |
 | 舵向三级 PID | `STEER` | 4 舵的 target/actual/三级 PID 输出/误差/电流/电压 + 测试激励状态 |
+| 每任务耗时/栈诊断 | `TASK` | 每个 task 的 last_exec_us、1s CPU%、栈高水位 used/total/%、系统忙 |
+
+**TASK 帧通道（当前为任务耗时/栈诊断）**
+
+- CH1 `task_count`，CH2 `task_skip_cnt`，CH3 系统忙%，CH4 `stack_free_min_words`
+- CH5~9 chassis_task（500Hz；力控和 SOCP 100Hz），CH10~14 daemon_task，CH20~24 IDLE，CH27~31 defaultTask：每组依次 `last_exec_us` / 最近 1s CPU% / 栈已用字节 / 栈总字数 / 栈已用%。栈为历史高水位；IDLE 和 defaultTask 不测 `last_exec_us`。
+- CH15/16 本次和历史最大 IPM 耗时 µs，只计 `LibIpmSolve`，快路径本次为 0。CH17/18 最近已结束求解拍的求解序号和 Chassis 整拍耗时 µs（含 VOFA）。CH19 第一阶段迭代数达到上限的累计次数，含最后一步收敛的情况。
+- CH25 `stack_overflow_cnt`，CH26 统计窗口 ms；CH65~67 为 chassis last_exec_us / chassis CPU% / system busy%。SOCP 关闭时 CH15~19、CH32~59、CH61~63 全 0。
+- CH32 完成求解的累计次数（含快路径和回退），CH33 本次是否快路径，CH34 最近一次求解耗时 µs，CH35/36 快路径/回退累计次数。
+- CH37~39 本次 stage1~3 迭代数（含重试），CH40 重试次数，CH41 回退（0 无、1 用 stage1、2 用 stage2、3 零力、4 解析缩放），CH42 已发布结果有效，CH43/44 `k_xy` / `k_z`，CH45 功率约束启用。
+- CH46/47 求解耗时超过 10/40 ms 的累计次数，CH48~50 各阶段累计迭代数，CH51 累计重试次数。
+- CH52 最小范数候选解超限位掩码：0 快路径，转矩 1、摩擦圆 2、功率 4 按位或，7 三类同时超限，8 其他原因无法评估。CH57~59 分别累计三类超限次数（可重叠），CH62 累计三类同时超限次数。
+- CH53 本次预算中止阶段（0 未中止，1~3 对应各阶段），CH54~56 分阶段累计预算中止次数。CH61 累计零力回退次数，已计入 CH36。
+- CH60 所有 Chassis 拍执行超过周期（当前 2 ms）的累计次数。CH63/64 分别为启动以来 SOCP 和 Chassis 整拍的最大耗时 µs。CH60/64 由任务框架每拍更新，不依赖 VOFA 是否发出。
+- `APP_CHASSIS_SOCP_JOINT_YAW_WEIGHT=0.5f` 时单次联合求解，CH37/48/54 对应本次迭代、累计迭代和累计预算中止；后两阶段及重试计数应为 0。解析缩放回退次数为 `ΔCH36 - ΔCH61`。权重设为 0 切回三级字典序。
+
+> 力控有效时每 5 拍在轮向输出之后求解一次，无独立任务。VOFA 250Hz，按 CH42=1、CH32 去重。VOFA 在整拍结束前发送，CH18 按 CH17 与 CH32 配对，不能直接使用同一行。DWT 测的是经过时间（含中断），CH34 包括建模、IPM 和回退，CPU 占用计入 CH6。先台架检查 CH60 是否增长；100Hz 的调用间隔为 10 ms，但必须和其他工作一起在 2 ms 内完成，原 8 ms 软预算不能保证这一点。
 
 > 注意：`ChassisVofaRlsSend` 会把 `1..VOFA_CHANNELS` 全部清零后再填参数；如果临时把 IMU 标定块放在 68 通道以后，**必须选 CONTROL 或 OBSERVER 帧**，否则 IMU 块会被 RLS 帧清零。
 
@@ -102,8 +122,8 @@
 | 力控前馈 | `APP_CHASSIS_FF_ACC_LPF_RC/ACC_MAX`、`FF_ALPHA_*`、`SLOPE_LPF_RC`、`SLOPE_ACC_GATE` | 质量/坡度/惯量前馈 | 5.2 |
 | 力控闭环 | `APP_CHASSIS_VXY_KP/KI/I_LIMIT/KD`、`W_KP/KI/I_LIMIT/KD`、`VXY_DEADBAND`、`VXY_OUT_LPF_RC`、`W_OUT_LPF_RC`、`W_PID_DEADBAND`、`YAW_ANGLE_*`、`GYRO_W`、`WHEEL_SPEED_LIMIT_SCALE`、`GYRO_W_MAX`、`FVXY_MAX`、`MZ_MAX`、`YAW_FB_TIMEOUT_US` | W=(Fx,Fy,Mz) | 5.3~5.6 |
 | 功率/舵向 RLS | `APP_RLS_UPDATE_PERIOD_S`、`APP_RLS_POWER_*`、`APP_RLS_STEER_*`、`APP_RLS_*_SCALE/INIT` | RLS/VOFA 观测 | 6~8 |
-| 整车惯量/离线辨识 | `APP_CHASSIS_YAW_INERTIA`、`APP_CHASSIS_QP_MU` | 惯量前馈/离线 Jz/QP | 9 |
-| 分配/QP 开关 | `CHASSIS_ALLOCATOR_*`、`APP_CHASSIS_QP_*`、`APP_CHASSIS_QP_WHEEL_FORCE_MAX_N` | 分配/QP | 9 |
+| 整车惯量/离线辨识 | `APP_CHASSIS_YAW_INERTIA`、`APP_CHASSIS_ALLOC_MU` | 惯量前馈/离线 Jz/新分配器 | 9 |
+| 分配/SOCP 开关 | `CHASSIS_ALLOCATOR_*`、`APP_CHASSIS_ALLOC_*`、`APP_CHASSIS_ALLOC_WHEEL_FORCE_MAX_N` | 分配/SOCP | 9 |
 | 零值项/保护 | `APP_CHASSIS_VXY_KD`、`W_KD`、`W_PID_DEADBAND`、`YAW_ANGLE_PID_DEADBAND` | PID/诊断 | 5 |
 
 > 参数表里的 `APP_CHASSIS_*` 数值修改后，记得同步更新 `parameter_source_table.md/.csv` 的当前值与来源（新增/改名必须更新）。
@@ -121,7 +141,7 @@
 | 三路 RLS 综合分析 | RLS 帧 | `data/4/analyze_rls.py` | 假设三路计数/valid 一致；单路测试需改脚本 |
 | 力控/yaw 诊断 | CONTROL 帧 | 暂无通用脚本 | 可参考 `data/3/analysis_after_force_limit/analyze_yaw.py`（旧 64ch 布局） |
 | 舵向三级 PID | STEER 帧 | `appdrvlib/tools/analyze_chassis_steer.py` | 4 舵三级环统计 + 图；支持 `--only-test` |
-| 运动学/分配主机自检 | 无需日志 | `lib/lib_chassis/tools/verify_kinematics.py`、`appdrvlib/tools/test_chassis_qp_alloc.sh`、`test_chassis_eskf.sh` | 换车后先跑 |
+| 运动学/分配主机自检 | 无需日志 | `lib/lib_chassis/tools/verify_kinematics.py`、`app/all_rudder_chassis/lib/tools/test_chassis_torque_alloc.sh`、`test_chassis_eskf.sh` | 换车后先跑 |
 
 **脚本缺口（后续新车建议优先补）**
 
@@ -170,7 +190,7 @@ data/<YYYYMMDD>_<测试名>/
 | `APP_CHASSIS_MASS_ALL` | 自动求和 | 四个质量相加，核对总质量 |
 | `CHASSIS_HALF_LEN/WIDTH`、`CHASSIS_WHEEL_RADIUS` | 逆解/正解、轮缘力矩换算 | 机械图纸/卡尺；换车必须复核 |
 | `APP_WHEEL_GEAR_RATIO`、`APP_WHEEL_TORQUE_CONSTANT` | 轮向力矩 ↔ 电流、功率 RLS、Jz 离线辨识 | 手册/实物；先用手册值，不改再谈辨识 |
-| `CHASSIS_CG_HEIGHT` | 载荷转移/法向力（目前主要影响 QP 诊断） | 机械量或四秤倾斜法；没有条件就保留名义值并标 TODO |
+| `CHASSIS_CG_HEIGHT` | 载荷转移/法向力（目前主要影响新 SOCP 诊断） | 机械量或四秤倾斜法；没有条件就保留名义值并标 TODO |
 
 ### 2.2 四轮静态载荷
 
@@ -204,7 +224,7 @@ data/<YYYYMMDD>_<测试名>/
    - `APP_IMU_VOFA_BASE_CH = 68u`
 2. `app_cfg.h`：
    - `VOFA_CHANNELS = 86u`（覆盖 CH1..CH86；CH68..CH86 为 19 通道 IMU 块）
-   - 建议 `APP_CHASSIS_VOFA_SEND_DIV = 4u`（125Hz，避免 250Hz 86ch 串口余量太紧）
+   - 当前单任务 500Hz，`APP_CHASSIS_VOFA_SEND_DIV=2` 对应 250Hz；若扩到 86ch 再按带宽加大分频
 3. `APP_CHASSIS_VOFA_FRAME_SELECT` 选 `OBSERVER` 或 `CONTROL`（**不要选 RLS**）。
 4. 重新编译烧录，车静止、电机不输出，录制 5 分钟（只标零偏）或 30~60 分钟自热（想拟合温漂，温差需 >3℃）。
 
@@ -314,12 +334,12 @@ python3 betarobot_all_rudder_chassis/app/all_rudder_chassis/appdrvlib/tools/anal
 cd betarobot_all_rudder_chassis
 python3 lib/lib_chassis/tools/verify_kinematics.py \
   --half-len 0.1535 --half-width 0.1535 --radius 0.05025
-./app/all_rudder_chassis/appdrvlib/tools/test_chassis_qp_alloc.sh
+./app/all_rudder_chassis/lib/tools/test_chassis_torque_alloc.sh
 ./app/all_rudder_chassis/appdrvlib/tools/test_chassis_eskf.sh /tmp/chassis_eskf_sim
 ```
 
 - `verify_kinematics.py`：逆解/正解往返、力分配 $J^Tf=W$、最小范数性；换车要传新几何。
-- `test_chassis_qp_alloc.sh`：低层 QP 的等式/摩擦圆/驱动上限/无解回退；测试里几何是写死的，换车要改测试几何。
+- `test_chassis_torque_alloc.sh`：新 SOCP 分配器的主机自检（三级字典序、摩擦圆、轮端力矩、功率、优先级、退化/随机工况）；测试里几何是写死的，换车要改测试几何。
 - `test_chassis_eskf.sh`：观测器主机仿真；可用第二个参数模拟轮速尺度。
 - 这些通过后再上车，否则上车后很难区分“控制问题”还是“模型/符号问题”。
 
@@ -348,7 +368,7 @@ python3 lib/lib_chassis/tools/verify_kinematics.py \
 
 当前已经增加舵向专用 VOFA 帧：
 
-- `app_parameter.h`：调舵向时把 `APP_CHASSIS_VOFA_FRAME_SELECT` 设为 `APP_CHASSIS_VOFA_FRAME_STEER`（当前已切回 OBSERVER）；
+- `app_parameter.h`：调舵向时把 `APP_CHASSIS_VOFA_FRAME_SELECT` 设为 `APP_CHASSIS_VOFA_FRAME_STEER`（当前临时为 TASK，采完切回 OBSERVER/CONTROL/STEER）；
 - 67 通道帧，4 舵各 12 通道，外加公共状态；完整映射见 `app_chassis.c` 的 `ChassisVofaSteerSend` 头注释；
 - 分析脚本：`appdrvlib/tools/analyze_chassis_steer.py`，可输出每舵误差 RMS/最大值、输出最大值和图。
 
@@ -435,7 +455,7 @@ W_mz = PID_w(w_cmd, w_fb, ff_mz)
 
 - **vx/vy 不是两个独立 PID**，不要按 x/y 各自调；调的是误差模长 PID 和方向。
 - 前馈在 PID 外叠加；修正力方向与速度误差方向一致。
-- 默认 `CHASSIS_ALLOCATOR_OUTPUT_SELECT=MIN_NORM`，所以 W 交给最小范数分配；QP 只做诊断。
+- 默认 `CHASSIS_ALLOCATOR_OUTPUT_SELECT=MIN_NORM`，所以 W 交给最小范数分配；新 SOCP 只做诊断。
 - 当前 CONTROL 帧没有 vx/vy 模长 PID 的 `vel_err_mag`/`force_corr_mag` 通道；可用 CH4~9 算误差、CH1~2 减 CH58~59 算修正力，或 Live Watch 看 `s_chassis_force_ctrl.data`。
 
 ### 6.2 前馈参数（先做）
@@ -487,7 +507,7 @@ W_mz = PID_w(w_cmd, w_fb, ff_mz)
 ### 6.6 限幅与回归
 
 - `APP_CHASSIS_FVXY_MAX`、`APP_CHASSIS_MZ_MAX`：当前 502 N / 109 N·m 是理论电机能力；首次调参建议用较低指令幅值，不要靠改大限幅来解决响应慢。
-- `APP_CHASSIS_QP_WHEEL_FORCE_MAX_N` 是 QP 用单轮力上限（由 `M3508_MAX_CURRENT_A × APP_WHEEL_TORQUE_CONSTANT × APP_WHEEL_GEAR_RATIO / CHASSIS_WHEEL_RADIUS` 计算，约 125.5 N），不影响最小范数；换 Kt/半径/减速比/电流上限后自动跟随宏。
+- `APP_CHASSIS_ALLOC_WHEEL_FORCE_MAX_N` 是新 SOCP 用单轮力上限（由 `M3508_MAX_CURRENT_A × APP_WHEEL_TORQUE_CONSTANT × APP_WHEEL_GEAR_RATIO / CHASSIS_WHEEL_RADIUS` 计算，约 125.5 N），不影响最小范数；换 Kt/半径/减速比/电流上限后自动跟随宏。
 - 小陀螺速度：`APP_CHASSIS_GYRO_W` 当前指令 10.0；物理上限 `APP_CHASSIS_GYRO_W_MAX`≈11.18 rad/s（3508 额定 9085rpm 减速后约 60.35rad/s，r_corner≈0.21708m，轮径 0.05025m，再乘 `APP_CHASSIS_WHEEL_SPEED_LIMIT_SCALE=0.8` 留 20% 余量；空载 9400rpm≈62.44rad/s 仅作参考）；运行时按 `w*r_corner+v <= 0.8*R*w_3508` 用指令平动速度动态限幅，6020 空载 33.5rad/s 不是瓶颈。
 - 调完每个环都跑一次回归：低速直线、加减速、左右转、原地旋转、斜行；记录 CONTROL 帧和 CPU 占用（CH65~67）。
 
@@ -610,12 +630,12 @@ Kt_s·I - bias = J·alpha + B·omega + Fc·sign(omega)
 
 ---
 
-## 10. 阶段 9：QP μ、质心高度、QP 接入（当前低优先级）
+## 10. 阶段 9：分配器 μ、质心高度、SOCP 接入（当前低优先级）
 
-- `APP_CHASSIS_QP_MU=0.7`：轮胎附着摩擦圆，不是整车广义摩擦模型；整车广义摩擦参数已删除。需要滑移/轮力/称重数据，当前没有可靠传感器，建议保持手动值或做专门滑移试验。
+- `APP_CHASSIS_ALLOC_MU=0.7`：轮胎附着摩擦圆，不是整车广义摩擦模型；整车广义摩擦参数已删除。需要滑移/轮力/称重数据，当前没有可靠传感器，建议保持手动值或做专门滑移试验。
 - `CHASSIS_CG_HEIGHT=0.10`：当前无称重，靠 IMU+电机不可可靠辨识；可用四秤+倾斜法/机械量，或保持名义值。
-- `APP_CHASSIS_QP_LOAD_TRANSFER`、`APP_CHASSIS_ESKF_ACC_SCALE`、`APP_CHASSIS_ESKF_ACC_GATE_*` 影响法向力/摩擦圆诊断；当前 QP 不送电机，不影响最小范数控制。
-- 只有在准备把 `CHASSIS_ALLOCATOR_OUTPUT_SELECT` 切到 QP 时，才需要把 μ/CG/法向力/摩擦圆这套验证完；先用主机端 QP 测试和台架，确认无解回退策略再上车。
+- `APP_CHASSIS_ALLOC_LOAD_TRANSFER`、`APP_CHASSIS_ESKF_ACC_SCALE`、`APP_CHASSIS_ESKF_ACC_GATE_*` 影响法向力/摩擦圆诊断；当前新 SOCP 不送电机，不影响最小范数控制。
+- 只有在准备把 `CHASSIS_ALLOCATOR_OUTPUT_SELECT` 切到 SOCP 时，才需要把 μ/CG/法向力/摩擦圆/功率预算这套验证完；先用主机端新 SOCP 测试和台架，确认降级/回退策略后再上车。
 
 ---
 
@@ -629,7 +649,7 @@ cd betarobot_all_rudder_chassis
 python3 lib/lib_chassis/tools/verify_kinematics.py \
   --half-len 0.1535 --half-width 0.1535 --radius 0.05025
 
-./app/all_rudder_chassis/appdrvlib/tools/test_chassis_qp_alloc.sh
+./app/all_rudder_chassis/lib/tools/test_chassis_torque_alloc.sh
 ./app/all_rudder_chassis/appdrvlib/tools/test_chassis_eskf.sh /tmp/chassis_eskf_sim
 ```
 
@@ -701,7 +721,7 @@ python3 analyze_rls.py
 
 ### D. 运动学/舵向
 
-- [ ] `verify_kinematics.py`、`test_chassis_qp_alloc.sh`、`test_chassis_eskf.sh` 通过
+- [ ] `verify_kinematics.py`、`test_chassis_torque_alloc.sh`、`test_chassis_eskf.sh` 通过
 - [ ] 架空核对舵零位/方向/theta/vx vy w 符号
 - [ ] 抬轮调舵向：电流 → 速度 → 角度；4 舵一致
 - [ ] 使用 STEER 帧 + `APP_STEER_TEST_ENABLE`，检查 4 舵目标/实际/三级输出/误差
@@ -732,15 +752,15 @@ python3 analyze_rls.py
 
 ## 13. 已知坑和注意事项
 
-1. **帧选错**：当前默认 `OBSERVER`（下一步 IMU/观测器），看不到控制/RLS/舵向调试；每次测试前确认 `APP_CHASSIS_VOFA_FRAME_SELECT`。
+1. **帧选错**：当前默认 `TASK`（任务耗时/栈诊断），看不到控制/观测器/RLS/舵向；每次测试前确认 `APP_CHASSIS_VOFA_FRAME_SELECT`，采完切回需要的帧。
 2. **IMU 标定块与 67ch 帧重叠**：启用时把 `APP_IMU_VOFA_BASE_CH` 移到 68，`VOFA_CHANNELS` 加到 86，并选 CONTROL/OBSERVER；不要用 RLS 帧（会清零 68~86）。
 3. **杆臂脚本是旧 25ch 布局**：当前代码保留的 `ChassisVofaImuMountCalibSend` 是 25ch；不要直接对 67ch 帧用旧通道索引。
 4. **RLS `valid` 不是质量认证**：当前没有激励/条件数门控；历史数据出现过质量不一致、B 贴上限、四路舵向 B 相差 22 倍。
 5. **RLS 不写回控制**：功率/舵向 RLS 输出目前只上 VOFA；改 `APP_RLS_*` 不会改变当前 PID。真正影响控制的是手动填写的 `APP_CHASSIS_YAW_INERTIA`、`APP_CHASSIS_MASS_*`、`APP_CHASSIS_FF_*`。整车 RLS 和 `APP_CHASSIS_FRIC_*` 已删除。
 6. **功率 RLS 只含 4 轮向**：不要把舵向电流/速度加进模型；`chassis_power_w` 不含舵向功率。
 7. **功率 RLS 的 Kt/k1/k2 可能共线**：当前代码三参数同时拟合；没有“固定 Kt”开关。先看残差和限幅，不要用大激励硬压。
-8. **QP 不送电机**：`APP_CHASSIS_QP_MU`、CG 高度、`QP_LOAD_TRANSFER` 现在只影响 QP 诊断；不要用它们解释当前最小范数控制的变化。
-9. **最小范数没有 QP 摩擦圆/驱动上限**：`APP_CHASSIS_FVXY_MAX`/`MZ_MAX` 是当前控制实际约束；QP 的 `QP_WHEEL_FORCE_MAX_N` 只在 QP 中使用。
+8. **新 SOCP 不送电机**：`APP_CHASSIS_ALLOC_MU`、CG 高度、`APP_CHASSIS_ALLOC_LOAD_TRANSFER` 现在只影响新 SOCP 诊断；不要用它们解释当前最小范数控制的变化。
+9. **最小范数没有分配器摩擦圆/驱动上限**：`APP_CHASSIS_FVXY_MAX`/`MZ_MAX` 是当前控制实际约束；新 SOCP 的 `APP_CHASSIS_ALLOC_WHEEL_FORCE_MAX_N` 只在 SOCP 中使用（当前不送电机）。
 10. **舵向三级环在 STEER 帧，vx/vy 模长 PID 没有 VOFA 通道**：舵向调参用 STEER 帧；vx/vy 模长 PID 仍用 Live Watch（`s_chassis_force_ctrl.data`）或 CONTROL 帧的输入/前馈推算。当前 CONTROL 帧的 yaw/w PID 通道只覆盖 w 和 yaw 外环。
 11. **当前 `vx/vy` 是模长单 PID**：不要按旧经验分别调 x/y；方向一致性/多方向幅值对称性比单轴阶跃更重要。
 12. **改变 RLS 初值会同时改变归一化尺度**：功率 RLS 的 `APP_RLS_POWER_*_INIT` 与 `*_SCALE` 当前是别名；改一个必须同步检查另一个和 `PARAM_MIN/MAX`。

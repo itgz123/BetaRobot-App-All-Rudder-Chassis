@@ -8,7 +8,7 @@
  *   - vx/vy 速度误差矢量 → 模长单 PID → 修正力矢量（方向与速度误差一致）；
  *   - w 速度 PID → Mz；
  *   - 4 轮法向支持力（静态支持力 + 加速度载荷转移，再乘 ESKF 置信度）。
- * 输出 W 和 normal_force 交给 appdrvlib_chassis_qp_alloc 做广义力 → 4 轮力矩分配。
+ * 输出 W 和 normal_force 交给 appdrvlib_chassis_torque_alloc 做广义力 → 4 轮力矩分配。
  *
  * @note vx/vy 闭环不是 x/y 两个独立 PID：
  *   e = (vx_cmd - vx_fb, vy_cmd - vy_fb)
@@ -52,7 +52,7 @@ typedef struct
 
 /**
  * @brief 闭环力控配置
- * @note mu：轮地摩擦系数，只用于法向力/摩擦圆诊断；QP 分配侧另有同名配置
+ * @note mu：轮地摩擦系数，只用于法向力/摩擦圆诊断；新 SOCP 分配侧另有同名配置
  */
 typedef struct
 {
@@ -185,7 +185,7 @@ void AppDrvLibChassisForceCtrlUpdateCommands(AppDrvLibChassisForceCtrlInstance_s
  * @param in   链路/模式状态（与 UpdateCommands 同一个输入）
  * @param obs  观测器输出（反馈、姿态、加速度、置信度、称重支持力）
  * @note 内部顺序：法向力 → block 检查 → 前馈 → vx/vy 矢量速度误差 PID + w PID
- *       → 输出广义力 W 与 normal_force；分配由 appdrvlib_chassis_qp_alloc 完成。
+ *       → 输出广义力 W 与 normal_force；分配由 appdrvlib_chassis_torque_alloc 完成。
  */
 void AppDrvLibChassisForceCtrlUpdateForce(AppDrvLibChassisForceCtrlInstance_s *inst,
                                           const AppDrvLibChassisForceCtrlInput_s *in,

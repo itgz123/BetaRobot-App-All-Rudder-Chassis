@@ -8,6 +8,10 @@
  *============================================*/
 void function_in_main_c(void);
 
+/* TASK VOFA 帧：把每个任务上一拍执行耗时、1s CPU%、栈高水位发到 67ch 串口流。
+ * 由 AppChassisRun 在 APP_CHASSIS_VOFA_FRAME_SELECT==TASK 时调用。 */
+void AppTaskStatsVofaSend(void);
+
 /*============================================
  *            底盘-云台 CAN 通信数据结构
  *   （CAN1 / idseq / PROTO_EXT：payload 即业务结构体，先过扩展缩短汉明码

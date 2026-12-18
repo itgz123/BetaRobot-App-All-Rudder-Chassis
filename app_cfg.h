@@ -9,7 +9,7 @@
 #define __APP_CFG_H
 
 /* 锁定 BetaRobot 主仓库版本；未定义或版本不匹配时 BetaRobot_version.h 会 #error */
-#define APP_LOCKED_BETAROBOT_VERSION 20261216171736
+#define APP_LOCKED_BETAROBOT_VERSION 20261218190542
 #include "BetaRobot_version.h"
 
 #include "bsp_map.h"
@@ -32,8 +32,6 @@
 #define LIB_CRC_USED              // 软件 CRC 计算
 #define LIB_CRC_TABLES_USED       // 软件 CRC 常用算法 Flash 表
 #define LIB_HAMMING_USED          // 汉明码纠错（扩展缩短 SECDED）
-#define LIB_MALLOC_USED        // 静态内存池版 malloc（umm_malloc；QP 分配器 DAQP 的 malloc 落在这里）
-#define LIB_MALLOC_POOL_SIZE 8192u // 静态池大小（字节，8 的倍数；DAQP workspace 约 2.6 KB，留余量）
 
 /* ---- 外设 ---- */
 #define BSP_SPI_USED          // SPI（BMI088 / LCD）

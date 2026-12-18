@@ -7,7 +7,8 @@
  *   - BMI088 / ESKF 配置、云台 yaw DM4310 配置；
  *   - ESKF VOFA 块 base/enable（参考 axis 的 vofa_base_ch/vofa_enable）；
  *   - 舵向 3 级 PID、LibMotor 配置；
- *   - vx/vy/yaw 双环 PID、前馈滤波/限幅、广义力限幅、分配器选择。
+ *   - vx/vy/yaw 双环 PID、前馈滤波/限幅、广义力限幅、分配器选择；
+ *   - 控制任务周期、力控/指令/超级电容分频、VOFA 分频。
  *
  * 机械/硬件相关量（CAN 总线分配、电机 ID、转矩常数、减速比、质量/惯量/
  * 摩擦、几何、零位、安装与电机方向）统一在 robot_def.h。
@@ -33,7 +34,7 @@
  *   - 来源及分区以表格“来源种类”表为准：已单独开标题的来源放入对应标题区，
  *     其余放主表；
  *   - 常量/计算项归入“常量计算量”区；其中
- *     APP_CHASSIS_QP_WHEEL_FORCE_MAX_N 标记为“参数计算量”，仍放在该区；
+ *     APP_CHASSIS_ALLOC_WHEEL_FORCE_MAX_N 标记为“参数计算量”，仍放在该区；
  *   - 不重要项归入“不重要”区。 */
 
 /*============================================
@@ -41,6 +42,22 @@
  *============================================*/
 #define APP_CHASSIS_LOG_BUF_SIZE 20u
 #define APP_CHASSIS_MS_TO_S 0.001f // 任务 dt (ms) → 控制 dt (s)
+
+/*============================================
+ *              控制任务调度 / 分频
+ *============================================*/
+/* 单任务 500Hz；力控/指令/超级电容 5 分频到 100Hz；舵向三级 PID 和观测保持 500Hz。
+ * 类型约定（宏本身是无类型整型常量，下面是使用该宏的变量类型）：
+ *   APP_CHASSIS_TASK_FREQ_MS  -> 任务周期，uint32_t（ms）
+ *   APP_CHASSIS_FORCE_DIV     -> 力控分频值/计数器，uint8_t
+ *   APP_CHASSIS_FORCE_DIV_INIT-> 首拍相位/计数器初值，uint8_t（必须 < FORCE_DIV）
+ *   APP_CHASSIS_VOFA_SEND_DIV -> VOFA 分频值/计数器，uint8_t
+ * 约束：TASK_FREQ_MS >= 1；FORCE_DIV 在 [1,255]；FORCE_DIV_INIT < FORCE_DIV；
+ *       VOFA_SEND_DIV 在 [1,255]。详细类型表见
+ *       docs/parameter_source_table.md 的“控制任务调度/分频参数（类型）”。 */
+#define APP_CHASSIS_TASK_FREQ_MS 2u
+#define APP_CHASSIS_FORCE_DIV 5u
+#define APP_CHASSIS_FORCE_DIV_INIT 1u
 
 /*============================================
  *              BMI088 / ESKF
@@ -118,25 +135,43 @@
 /*============================================
  *              观测器 VOFA 帧
  *============================================*/
-/* 67 通道 JustFloat：500Hz 任务每 2 拍发一次 = 250Hz（67ch 在 921600 8N1 下
- * 仍有余量；500Hz 超带宽）。通道表见 app_chassis.c 的 ChassisVofaControlSend /
- * ChassisVofaEstimateSend / ChassisVofaRlsSend。CH65~67 是 CPU 占用：控制任务上一拍耗时、
- * Chassis 任务最近窗口 CPU%、全系统忙%（100 - IDLE 任务）。 */
+/* 67 通道 JustFloat：单任务 500Hz 每 2 拍发一次 = 250Hz（所有帧同一任务）。
+ * 通道表见 app_chassis.c 的 ChassisVofaControlSend / ChassisVofaEstimateSend /
+ * ChassisVofaRlsSend。CH65~67 是 CPU 占用：任务上一拍耗时、
+ * Chassis 任务最近窗口 CPU%、全系统忙%（100 - IDLE 任务）。TASK 帧包含
+ * chassis/daemon/default/IDLE 的 exec/CPU/栈；力控/指令/超级电容 5 分频到 100Hz，
+ * 观测和舵向三级 PID 保持 500Hz。 */
 #define APP_CHASSIS_VOFA_CH_NUM 67u
-#define APP_CHASSIS_VOFA_SEND_DIV 2u
+#define APP_CHASSIS_VOFA_SEND_DIV 2u /* uint8_t 分频值/计数器；单任务 500/2=250Hz */
 
 /* VOFA 帧选择（同一个 67ch 串口流，一次只发一帧）：
  *   OBSERVER = ESKF/观测器 67ch 帧
  *   CONTROL  = §3 力控/QP 诊断 67ch 帧
  *   RLS      = 功率/舵向 RLS 的拟合参数/计数/标志 + Jz 离线诊断帧（不发预测）
  *   STEER    = 舵向三级 PID 调试帧（4 舵 × 12 通道 + 公共状态）
- * 舵向调参用 STEER；当前舵向调完切到 OBSERVER（下一阶段 IMU/观测器）；
- * 调车体 3 PID 时再切 CONTROL。 */
+ *   TASK     = 每任务耗时/CPU/栈诊断帧（IDLE/default/daemon/chassis）
+ * 当前为采集每任务耗时/栈切到 TASK；采完切回 OBSERVER/CONTROL/STEER。
+ * 单任务 500Hz；力控/指令/超级电容 5 分频到 100Hz；舵向三级 PID 和观测保持 500Hz；SOCP 是否启用由 COMPUTE_SOCP 控制。
+ * 舵向调参用 STEER；调车体 3 PID 用 CONTROL；RLS 只发拟合参数/计数。 */
 #define APP_CHASSIS_VOFA_FRAME_OBSERVER 0
 #define APP_CHASSIS_VOFA_FRAME_CONTROL 1
 #define APP_CHASSIS_VOFA_FRAME_RLS 2
 #define APP_CHASSIS_VOFA_FRAME_STEER 3
-#define APP_CHASSIS_VOFA_FRAME_SELECT APP_CHASSIS_VOFA_FRAME_OBSERVER
+#define APP_CHASSIS_VOFA_FRAME_TASK 4
+#define APP_CHASSIS_VOFA_FRAME_SELECT APP_CHASSIS_VOFA_FRAME_TASK
+
+#if (APP_CHASSIS_TASK_FREQ_MS == 0u)
+#error "APP_CHASSIS_TASK_FREQ_MS must be >= 1"
+#endif
+#if (APP_CHASSIS_FORCE_DIV == 0u) || (APP_CHASSIS_FORCE_DIV > 255u)
+#error "APP_CHASSIS_FORCE_DIV must be in [1, 255]"
+#endif
+#if (APP_CHASSIS_FORCE_DIV_INIT >= APP_CHASSIS_FORCE_DIV)
+#error "APP_CHASSIS_FORCE_DIV_INIT must be < APP_CHASSIS_FORCE_DIV"
+#endif
+#if (APP_CHASSIS_VOFA_SEND_DIV == 0u) || (APP_CHASSIS_VOFA_SEND_DIV > 255u)
+#error "APP_CHASSIS_VOFA_SEND_DIV must be in [1, 255]"
+#endif
 
 /*============================================
  *              ESKF VOFA 块（参考 axis 的 vofa_base_ch/vofa_enable）
@@ -361,24 +396,30 @@
 
 /* 分配器能力/输出宏：
  *   COMPUTE_MIN_NORM = 每拍计算最小范数分解（lib_chassis 的 (J⁺)ᵀ·W）
- *   COMPUTE_QP       = 每拍计算 QP 分解（DAQP：摩擦圆 + 驱动电机力上限，无功率上限；
- *                      需要 third_party/daqp 子模块 + LIB_MALLOC_USED 静态池）
- *   OUTPUT_SELECT    = 送给电机使用哪一路结果：MIN_NORM / QP
- * 当前第一步测试：两路都算、给电机最小范数，QP 只上 VOFA 判断有效性；
- * OUTPUT_SELECT=QP 的送电机分支在模块内直接 #error，等回退方案确定后再打开。 */
+ *   COMPUTE_SOCP     = 在力控分频拍计算新分配器 app/lib/lib_chassis_torque_alloc
+ *                      （内部调用仓库 lib/lib_ipm 的通用原对偶内点法）
+ *                      单次联合目标或三级字典序 SOCP，含摩擦圆、
+ *                      轮端力矩上限和功率上限；静态工作区、无堆依赖
+ *   OUTPUT_SELECT    = 送给电机使用哪一路结果：MIN_NORM / SOCP
+ * 当前为单任务 500Hz（力控/指令 100Hz、舵向/观测 500Hz）；SOCP 是否计算由 COMPUTE_SOCP 控制；
+ * OUTPUT_SELECT=SOCP 的送电机分支在模块内直接 #error，等回退方案确定后再打开。 */
 #define CHASSIS_ALLOCATOR_COMPUTE_MIN_NORM 1
-#define CHASSIS_ALLOCATOR_COMPUTE_QP 1
+#define CHASSIS_ALLOCATOR_COMPUTE_SOCP 1
 #define CHASSIS_ALLOCATOR_OUTPUT_MIN_NORM 0
-#define CHASSIS_ALLOCATOR_OUTPUT_QP 1
+#define CHASSIS_ALLOCATOR_OUTPUT_SOCP 1
 #define CHASSIS_ALLOCATOR_OUTPUT_SELECT CHASSIS_ALLOCATOR_OUTPUT_MIN_NORM
+#define APP_CHASSIS_SOCP_MAX_ITER 16u
+#define APP_CHASSIS_SOCP_BUDGET_US 8000u
+#define APP_CHASSIS_SOCP_JOINT_YAW_WEIGHT 0.5f
+#define APP_CHASSIS_SOCP_RETRY_STAGE_MAX_ITER 12u
 
-/* ---- QP 力分配 ---- */
+/* ---- 力分配（最小范数/新 SOCP 共用） ---- */
 /* 摩擦圆半径 μ·N；N 由静态质量分布 + 加速度载荷转移、再乘 ESKF 置信度得到。 */
-#define APP_CHASSIS_QP_MU 0.7f
+#define APP_CHASSIS_ALLOC_MU 0.7f
 /* 单轮驱动行力上限：M3508 20A × Kt × gear / R ≈ 125.5N */
-#define APP_CHASSIS_QP_WHEEL_FORCE_MAX_N \
+#define APP_CHASSIS_ALLOC_WHEEL_FORCE_MAX_N \
     (M3508_MAX_CURRENT_A * APP_WHEEL_TORQUE_CONSTANT * APP_WHEEL_GEAR_RATIO / CHASSIS_WHEEL_RADIUS)
 /* 1 = 用 ESKF 滤波后的车体系加速度做载荷转移；0 = 只用静态支持力 */
-#define APP_CHASSIS_QP_LOAD_TRANSFER 1u
+#define APP_CHASSIS_ALLOC_LOAD_TRANSFER 1u
 
 #endif // !__APP_PARAMETER_H

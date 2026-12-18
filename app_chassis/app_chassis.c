@@ -49,10 +49,7 @@
 #include "lib_rls_steer.h"             // 舵向 RLS（只拟合参数，不接控制）
 #include "appdrvlib_chassis_eskf.h"      // BMI088+preproc+IMU ESKF+6+n 融合 ESKF 封装
 #include "appdrvlib_chassis_force_ctrl.h" // §3 闭环力控：指令 → 广义力 W
-#include "appdrvlib_chassis_qp_alloc.h"   // 广义力 W → 4 轮轮缘力矩（最小范数/QP）
-#if (CHASSIS_ALLOCATOR_COMPUTE_QP != 0)
-#include "lib_malloc.h"                 // 静态内存池（DAQP 的 malloc 落在这里）
-#endif
+#include "appdrvlib_chassis_torque_alloc.h" // 广义力 W → 4 轮轮缘力矩（最小范数/SOCP）
 // bsp
 #include "bsp_dwt.h"        // DWT_GetTimeUs（yaw 反馈新鲜度）
 #include "bsp_log.h"        // 日志（LOG_UART 未开时为空实现）
@@ -64,9 +61,6 @@
 #if (APP_IMU_VOFA_ENABLE != 0u) && ((APP_IMU_VOFA_BASE_CH) + 18u) > VOFA_CHANNELS
 #error "APP_IMU_VOFA_BASE_CH + 18 exceeds VOFA_CHANNELS"
 #endif
-#if (APP_CHASSIS_VOFA_SEND_DIV == 0u)
-#error "APP_CHASSIS_VOFA_SEND_DIV must be >= 1"
-#endif
 #if (APP_CHASSIS_VOFA_CH_NUM > VOFA_CHANNELS)
 #error "APP_CHASSIS_VOFA_CH_NUM exceeds VOFA_CHANNELS"
 #endif
@@ -75,9 +69,6 @@
 #endif
 #if (APP_STEER_PREDICT_IN_CONTROL != 0u) && (APP_STEER_PREDICT_ENABLE == 0u)
 #error "APP_STEER_PREDICT_IN_CONTROL requires APP_STEER_PREDICT_ENABLE=1"
-#endif
-#if (CHASSIS_ALLOCATOR_COMPUTE_QP != 0) && !defined(LIB_MALLOC_USED)
-#error "CHASSIS_ALLOCATOR_COMPUTE_QP 需要静态内存池：请在 app_cfg.h 定义 LIB_MALLOC_USED"
 #endif
 
 /* 日志实例：初始化失败只由 BSP_ASSERT_APP_CALL 计数，这里保留给后续阶段。
@@ -257,9 +248,36 @@ static LibChassisState_s s_chassis_state;
 
 /* §3 闭环力控（云台指令/yaw 双环/前馈/vx/vy 矢量速度误差 PID/法向力）在
  * appdrvlib_chassis_force_ctrl；广义力 → 4 轮轮缘力矩的分配在
- * appdrvlib_chassis_qp_alloc。app 只负责按固定顺序调用并传递 W/normal_force。 */
+ * appdrvlib_chassis_torque_alloc。app 只负责按固定顺序调用并传递输入。 */
 static AppDrvLibChassisForceCtrlInstance_s s_chassis_force_ctrl;
-static AppDrvLibChassisAllocatorInstance_s s_chassis_allocator;
+static AppDrvLibChassisTorqueAllocInstance_s s_chassis_allocator;
+
+static LibChassisTorqueAllocOutput_s s_socp_out_latest;
+#if (CHASSIS_ALLOCATOR_COMPUTE_SOCP != 0)
+static void ChassisSocpSolve(const LibChassisTorqueAllocInput_s *input);
+static struct
+{
+    uint32_t completed;
+    uint32_t last_us;
+    uint32_t max_ipm_us;
+    uint32_t frame_solve_id;
+    uint32_t frame_us;
+    uint32_t iter_limit_hits;
+    uint32_t fast_paths;
+    uint32_t fallbacks;
+    uint32_t over_10ms;
+    uint32_t over_40ms;
+    uint32_t iterations[LIB_CHASSIS_TORQUE_ALLOC_STAGE_NUM];
+    uint32_t retries;
+    uint32_t budget_stops[LIB_CHASSIS_TORQUE_ALLOC_STAGE_NUM];
+    uint32_t torque_violations;
+    uint32_t friction_violations;
+    uint32_t power_violations;
+    uint32_t zero_fallbacks;
+    uint32_t triple_violations;
+    uint32_t max_solve_us;
+} s_socp_stats;
+#endif
 
 /*============================================
  *              舵向目标 / 中间量
@@ -327,8 +345,8 @@ static uint8_t s_steer_pred_primed[APP_STEER_NUM];
  *   g_chassis_wheel_torque     控制器输出：轮缘力矩 (N·m，沿当前舵向)
  *   g_chassis_wheel_motor_torque 换到电机侧并乘方向后的下发值 (N·m)
  * §3 的命令/yaw 双环/前馈/速度力 PID/法向力在 appdrvlib_chassis_force_ctrl 的
- * ForceCtrlData，最小范数/QP 分配结果在 appdrvlib_chassis_qp_alloc 的
- * AllocatorData（每拍更新，VOFA 控制帧可见）。 */
+ * ForceCtrlData，最小范数结果在 appdrvlib_chassis_torque_alloc 的
+ * TorqueAllocData（每个力控拍更新，VOFA 控制帧可见）。 */
 static float g_chassis_theta;
 static uint8_t g_chassis_theta_valid;
 static float g_chassis_vx_fwd;
@@ -346,7 +364,7 @@ static float g_chassis_wheel_motor_torque[APP_WHEEL_NUM];
 /* 底盘总使能：comm 在线 + θ 有效 + 非 STOP；失能时所有电机 0 力矩 */
 static uint8_t g_chassis_enabled;
 
-/* 控制任务上一拍执行耗时（DWT，µs，VOFA CH65）；包含本轮控制/观测/力控/VOFA 发送。
+/* 本任务上一拍执行耗时（DWT，µs，VOFA CH65）；含观测/舵向/力控/VOFA。
  * 由 AppChassisRun 末尾更新，下一拍 VOFA 发出（一拍延迟）。 */
 static volatile uint32_t s_chassis_task_exec_us;
 
@@ -355,7 +373,7 @@ static DrvDJIMotorBroadcastData_s g_chassis_wheel_data[APP_WHEEL_NUM];
 static DrvDJIMotorBroadcastData_s g_chassis_steer_data[APP_STEER_NUM];
 
 /* 2 个 RLS（功率/舵向）只做参数拟合和 VOFA 观测：不写回控制参数、不使用预测值。
- * 500Hz 控制任务中每 20ms 更新一次，VOFA RLS 帧默认 250Hz 发送。 */
+ * 在 500Hz 任务中每 20ms 更新一次，VOFA RLS 帧默认 250Hz 发送。 */
 static LibRlsPowerOutput_s s_rls_power_out;
 static LibRlsSteerOutput_s s_rls_steer_out;
 static float s_rls_accum_s;
@@ -923,14 +941,19 @@ static void ChassisWheelOutput(uint8_t enable)
 
 /* 力控/分配输出入口：
  *   1) force_ctrl：指令 + 观测 → 广义力 W 和 4 轮法向力；
- *   2) qp_alloc ：W + 舵角 + 法向力 → 最小范数/QP 分配 → selected；
+ *   2) torque_alloc：最小范数 → selected；
  *   3) 把 selected 轮缘力矩送轮向电机（力控 block 时清结果并 0 力矩）。 */
 static void ChassisForceControl(float dt_s, const AppDrvLibChassisForceCtrlInput_s *ctrl_in)
 {
+#if (CHASSIS_ALLOCATOR_COMPUTE_SOCP != 0)
+    s_socp_out_latest.valid = 0u;
+#endif
     if (ctrl_in == NULL)
     {
         return;
     }
+
+    const AppDrvLibChassisEskfData_s obs = AppDrvLibChassisEskfGetData(&g_chassis_eskf);
 
     /* 分配用舵角：默认实测；APP_STEER_PREDICT_IN_CONTROL=1 用预测舵角 */
     float steer_angle[APP_STEER_NUM];
@@ -945,7 +968,6 @@ static void ChassisForceControl(float dt_s, const AppDrvLibChassisForceCtrlInput
     }
 #endif
 
-    const AppDrvLibChassisEskfData_s obs = AppDrvLibChassisEskfGetData(&g_chassis_eskf);
     AppDrvLibChassisForceCtrlUpdateForce(&s_chassis_force_ctrl, ctrl_in, &obs, dt_s);
 
     const AppDrvLibChassisForceCtrlData_s *ctrl = AppDrvLibChassisForceCtrlGetData(&s_chassis_force_ctrl);
@@ -956,7 +978,7 @@ static void ChassisForceControl(float dt_s, const AppDrvLibChassisForceCtrlInput
     }
     if (ctrl->force_run == 0u)
     {
-        AppDrvLibChassisAllocatorClear(&s_chassis_allocator);
+        AppDrvLibChassisTorqueAllocClear(&s_chassis_allocator);
         ChassisWheelOutput(0u);
         return;
     }
@@ -965,25 +987,56 @@ static void ChassisForceControl(float dt_s, const AppDrvLibChassisForceCtrlInput
     /* 舵向 PID 调试：只转舵，不让力控同时驱动轮子（抬轮或落地都更安全）。 */
     if (s_steer_test_active != 0u)
     {
-        AppDrvLibChassisAllocatorClear(&s_chassis_allocator);
+        AppDrvLibChassisTorqueAllocClear(&s_chassis_allocator);
         ChassisWheelOutput(0u);
         return;
     }
 #endif
 
-    LibChassisState_s st = s_chassis_state;
-    for (uint8_t i = 0u; i < (uint8_t)APP_STEER_NUM; i++)
+    LibChassisTorqueAllocInput_s alloc_in = {0};
+    for (uint8_t i = 0u; i < (uint8_t)APP_WHEEL_NUM; i++)
     {
-        st.steer_angle[i] = steer_angle[i];
+        alloc_in.steer_angle_rad[i] = steer_angle[i];
+        alloc_in.normal_force_n[i] = ctrl->normal_force[i];
+        alloc_in.omega_radps[i] = s_chassis_state.wheel_speed[i];
     }
-    const vector3_t wrench = {
-        .x = ctrl->wrench_fx,
-        .y = ctrl->wrench_fy,
-        .z = ctrl->wrench_mz,
-    };
-    AppDrvLibChassisAllocatorSolve(&s_chassis_allocator, &st, ctrl->normal_force, wrench);
+    alloc_in.wrench_fx_n = ctrl->wrench_fx;
+    alloc_in.wrench_fy_n = ctrl->wrench_fy;
+    alloc_in.wrench_mz_nm = ctrl->wrench_mz;
 
-    const AppDrvLibChassisAllocatorData_s *alloc = AppDrvLibChassisAllocatorGetData(&s_chassis_allocator);
+#if (CHASSIS_ALLOCATOR_COMPUTE_SOCP != 0)
+    /* 并行测试的功率模型：把现有 4 轮向功率 RLS 映射到新分配器的凸功率约束。
+     *   P = Kt·I·ω + k1·|ω_motor| + k2·I² + k3_idle
+     * 用轮侧速度 ω_w、轮缘力 F_r=R·F 改写：
+     *   I = R·F/(gear·Kt)， mechanical = R·ω_w·F_r；
+     *   p_F² = k2/(gear·Kt)² · R²；k4·ω_w = k1·gear·|ω_w|。
+     * P_tot 暂用裁判限幅宏占位；接入闭环时应改为超电/裁判的实时预算。 */
+    const float kt_w = s_rls_power_out.kt_wheel_nm_per_a;
+    const float k2_rls = s_rls_power_out.k2_w_per_a2;
+    const float k1_rls = s_rls_power_out.k1_w_per_radps;
+    const float idle_w = s_rls_power_out.k3_idle_w;
+    const float gear = APP_WHEEL_GEAR_RATIO;
+    if ((kt_w > 1.0e-6f) && (k2_rls >= 0.0f) && (k1_rls >= 0.0f) && (idle_w >= 0.0f))
+    {
+        const float denom = gear * kt_w;
+        const float k3_alloc = k2_rls / (denom * denom);
+        alloc_in.power_enable = 1u;
+        alloc_in.power_limit_w = (float)APP_CHASSIS_SUPER_CAP_REFEREE_POWER_LIMIT_W;
+        for (uint8_t i = 0u; i < (uint8_t)APP_WHEEL_NUM; i++)
+        {
+            const float w = s_chassis_state.wheel_speed[i];
+            alloc_in.k1_w[i] = idle_w * 0.25f;
+            alloc_in.k2_w_per_radps2[i] = 0.0f;
+            alloc_in.k3_w_per_nm2[i] = k3_alloc;
+            alloc_in.k4_w_per_radps[i] = (w > 1.0e-6f) ? (k1_rls * gear) :
+                                         ((w < -1.0e-6f) ? (-k1_rls * gear) : 0.0f);
+            alloc_in.k_mech_w_per_n[i] = s_chassis_ik.cfg.wheel[i].radius * w;
+        }
+    }
+#endif
+    AppDrvLibChassisTorqueAllocSolveMinNorm(&s_chassis_allocator, &alloc_in);
+
+    const AppDrvLibChassisTorqueAllocData_s *alloc = AppDrvLibChassisTorqueAllocGetData(&s_chassis_allocator);
     if (alloc == NULL)
     {
         ChassisWheelOutput(0u);
@@ -994,6 +1047,9 @@ static void ChassisForceControl(float dt_s, const AppDrvLibChassisForceCtrlInput
         g_chassis_wheel_torque[i] = alloc->selected.wheel_torque[i];
     }
     ChassisWheelOutput(alloc->alloc_ok);
+#if (CHASSIS_ALLOCATOR_COMPUTE_SOCP != 0)
+    ChassisSocpSolve(&alloc_in);
+#endif
 }
 
 /* ---- 回传底盘反馈：vx/vy/w 用控制选中源（独立或融合） ---- */
@@ -1007,7 +1063,7 @@ static void ChassisSendFeedback(void)
 }
 
 /* ---- CPU 占用 VOFA 辅助：Chassis 任务 / 全系统 -------------------------
- * CH65 = 控制任务上一拍执行时间（µs，DWT，含本轮全部控制+Vofa 发送）
+ * CH65 = 本任务上一拍执行时间（µs，DWT，含本轮全部控制+Vofa 发送）
  * CH66 = Chassis 任务最近 1s 窗口 CPU 占用（%，FreeRTOS 运行时间统计）
  * CH67 = 全系统忙%（100 - IDLE 任务最近 1s 窗口占用，含其它任务/中断）
  * CH66/67 来自 bsp_freertos_status（空闲钩子每 1s 刷新）；未就绪时发 -1。 */
@@ -1046,6 +1102,98 @@ static void ChassisVofaSetCpuChannels(void)
     VofaSetChannel(67, (idle_pct >= 0.0f) ? (100.0f - idle_pct) : -1.0f);
 }
 
+#if (CHASSIS_ALLOCATOR_COMPUTE_SOCP != 0)
+static void ChassisSocpSolve(const LibChassisTorqueAllocInput_s *input)
+{
+    LibChassisTorqueAllocOutput_s *out = &s_socp_out_latest;
+    const uint64_t solve_start_us = DWT_GetTimeUs();
+    const int8_t ret = AppDrvLibChassisTorqueAllocSolveSocp(&s_chassis_allocator, input, out);
+    const uint32_t solve_us = (uint32_t)(DWT_GetTimeUs() - solve_start_us);
+    if (ret != 0)
+    {
+        return;
+    }
+    const uint8_t mask = out->min_norm_violation_mask;
+
+    s_socp_stats.completed++;
+    s_socp_stats.last_us = solve_us;
+    s_socp_stats.fast_paths += out->min_norm_fast_path;
+    s_socp_stats.fallbacks += (out->fallback != LIB_CHASSIS_TORQUE_ALLOC_FALLBACK_NONE) ? 1u : 0u;
+    s_socp_stats.over_10ms += (solve_us > 10000u) ? 1u : 0u;
+    s_socp_stats.over_40ms += (solve_us > 40000u) ? 1u : 0u;
+    s_socp_stats.retries += out->retry_count;
+    s_socp_stats.iter_limit_hits += (out->iterations[0] >= APP_CHASSIS_SOCP_MAX_ITER) ? 1u : 0u;
+    if (out->ipm_us > s_socp_stats.max_ipm_us)
+    {
+        s_socp_stats.max_ipm_us = out->ipm_us;
+    }
+    if (solve_us > s_socp_stats.max_solve_us)
+    {
+        s_socp_stats.max_solve_us = solve_us;
+    }
+    s_socp_stats.zero_fallbacks += (out->fallback == LIB_CHASSIS_TORQUE_ALLOC_FALLBACK_ZERO) ? 1u : 0u;
+    s_socp_stats.torque_violations += ((mask & LIB_CHASSIS_TORQUE_ALLOC_VIOL_TORQUE) != 0u) ? 1u : 0u;
+    s_socp_stats.friction_violations += ((mask & LIB_CHASSIS_TORQUE_ALLOC_VIOL_FRICTION) != 0u) ? 1u : 0u;
+    s_socp_stats.power_violations += ((mask & LIB_CHASSIS_TORQUE_ALLOC_VIOL_POWER) != 0u) ? 1u : 0u;
+    s_socp_stats.triple_violations += (mask == (LIB_CHASSIS_TORQUE_ALLOC_VIOL_TORQUE |
+                                              LIB_CHASSIS_TORQUE_ALLOC_VIOL_FRICTION |
+                                              LIB_CHASSIS_TORQUE_ALLOC_VIOL_POWER)) ? 1u : 0u;
+    for (uint8_t stage = 0u; stage < LIB_CHASSIS_TORQUE_ALLOC_STAGE_NUM; stage++)
+    {
+        s_socp_stats.iterations[stage] += out->iterations[stage];
+        s_socp_stats.budget_stops[stage] += (out->budget_stop_stage == (stage + 1u)) ? 1u : 0u;
+    }
+}
+#endif
+
+void AppChassisSocpVofaWrite(void)
+{
+#if (CHASSIS_ALLOCATOR_COMPUTE_SOCP != 0)
+    VofaSetChannel(15, (float)s_socp_out_latest.ipm_us);
+    VofaSetChannel(16, (float)s_socp_stats.max_ipm_us);
+    VofaSetChannel(17, (float)s_socp_stats.frame_solve_id);
+    VofaSetChannel(18, (float)s_socp_stats.frame_us);
+    VofaSetChannel(19, (float)s_socp_stats.iter_limit_hits);
+    VofaSetChannel(32, (float)s_socp_stats.completed);
+    VofaSetChannel(33, (float)s_socp_out_latest.min_norm_fast_path);
+    VofaSetChannel(34, (float)s_socp_stats.last_us);
+    VofaSetChannel(35, (float)s_socp_stats.fast_paths);
+    VofaSetChannel(36, (float)s_socp_stats.fallbacks);
+    for (uint8_t stage = 0u; stage < LIB_CHASSIS_TORQUE_ALLOC_STAGE_NUM; stage++)
+    {
+        VofaSetChannel((uint8_t)(37u + stage), (float)s_socp_out_latest.iterations[stage]);
+        VofaSetChannel((uint8_t)(48u + stage), (float)s_socp_stats.iterations[stage]);
+        VofaSetChannel((uint8_t)(54u + stage), (float)s_socp_stats.budget_stops[stage]);
+    }
+    VofaSetChannel(40, (float)s_socp_out_latest.retry_count);
+    VofaSetChannel(41, (float)s_socp_out_latest.fallback);
+    VofaSetChannel(42, (float)s_socp_out_latest.valid);
+    VofaSetChannel(43, s_socp_out_latest.k_xy);
+    VofaSetChannel(44, s_socp_out_latest.k_z);
+    VofaSetChannel(45, (float)s_socp_out_latest.power_constraint_active);
+    VofaSetChannel(46, (float)s_socp_stats.over_10ms);
+    VofaSetChannel(47, (float)s_socp_stats.over_40ms);
+    VofaSetChannel(51, (float)s_socp_stats.retries);
+    VofaSetChannel(52, (float)s_socp_out_latest.min_norm_violation_mask);
+    VofaSetChannel(53, (float)s_socp_out_latest.budget_stop_stage);
+    VofaSetChannel(57, (float)s_socp_stats.torque_violations);
+    VofaSetChannel(58, (float)s_socp_stats.friction_violations);
+    VofaSetChannel(59, (float)s_socp_stats.power_violations);
+    VofaSetChannel(61, (float)s_socp_stats.zero_fallbacks);
+    VofaSetChannel(62, (float)s_socp_stats.triple_violations);
+    VofaSetChannel(63, (float)s_socp_stats.max_solve_us);
+#else
+    for (uint8_t ch = 15u; ch <= 19u; ch++)
+    {
+        VofaSetChannel(ch, 0.0f);
+    }
+    for (uint8_t ch = 32u; ch <= 63u; ch++)
+    {
+        VofaSetChannel(ch, 0.0f);
+    }
+#endif
+}
+
 /* ---- 10 维底盘 ESKF + 方案 B 对照 VOFA（JustFloat，67ch，250Hz）----
  * 仅在 APP_CHASSIS_VOFA_FRAME_SELECT=OBSERVER 时发送；CONTROL 帧见 ChassisVofaControlSend。
  * 发送节拍：APP_TASK 500Hz / APP_CHASSIS_VOFA_SEND_DIV=2 → 250Hz。
@@ -1077,7 +1225,7 @@ static void ChassisVofaSetCpuChannels(void)
  *   CH58~60  IMU 预处理后机体系 gyro x/y/z（rad/s）
  *   CH61~63  IMU 预处理后机体系 acc x/y/z（m/s²）
  *   CH64     预处理量测放大倍数 r_inflate
- *   CH65     控制任务上一拍执行耗时（µs，DWT，含本轮控制+Vofa 发送）
+ *   CH65     本任务上一拍执行耗时（µs，DWT，含本轮全部+Vofa 发送）
  *   CH66     Chassis 任务最近 1s 窗口 CPU 占用（%，FreeRTOS 运行时间统计）
  *   CH67     全系统忙%（%，1s；100 - IDLE 任务占用，含其它任务/中断）
  * 方案 B 是 IMU 独立姿态 + B4 轮速正解；方案 A 是 6+n 融合观测。
@@ -1186,7 +1334,7 @@ static void __attribute__((unused)) ChassisVofaEstimateSend(void)
     VofaSend();
 }
 
-/* 第一阶段 QP 并行测试：控制 VOFA 帧（67ch，250Hz；APP_CHASSIS_VOFA_FRAME_SELECT=CONTROL）
+/* 第一阶段 SOCP 并行测试：控制 VOFA 帧（67ch，单任务 500Hz/2 = 250Hz；APP_CHASSIS_VOFA_FRAME_SELECT=CONTROL）
  *   CH1~3    W=(Fx,Fy,Mz)（N/N/N·m）
  *   CH4~6    车体系命令 vx_cmd / vy_cmd / w_cmd
  *   CH7~9    控制反馈 vx_fb / vy_fb / w_fb
@@ -1197,32 +1345,32 @@ static void __attribute__((unused)) ChassisVofaEstimateSend(void)
  *   CH17~20  4 轮摩擦圆半径 μN（N）
  *   CH21~24  本拍分配用 4 个舵角（rad）
  *   CH25~28  最小范数解 4 轮轮缘力矩（N·m）
- *   CH29~32  QP 解 4 轮轮缘力矩（N·m）
+ *   CH29~32  SOCP 分配器 4 轮轮缘力矩（N·m，100Hz 更新）
  *   CH33~36  最小范数解 4 轮侧向力（N）
- *   CH37~40  QP 解 4 轮侧向力（N）
- *   CH41     qp_ready（1=QP 分配器初始化成功）
- *   CH42     qp_valid（1=本拍算出了 QP 结果/无解回退）
- *   CH43     qp_feasible（1=QP 有可行解；0=无解，QP 行是 s·x0）
- *   CH44     qp_wrench_scale（无解时请求 W 的统一缩放 s）
- *   CH45     qp_exit_flag（DAQP 退出码；-100=更新/求解未成功）
+ *   CH37~40  SOCP 分配器 4 轮侧向力（N，100Hz 更新）
+ *   CH41     socp_ready（1=新分配器初始化成功）
+ *   CH42     socp_valid（1=本力控拍算出了 SOCP 结果，含降级解）
+ *   CH43     k_xy（第一阶段降额系数，最终 stage2 使用的固定值）
+ *   CH44     k_z（第二阶段降额系数）
+ *   CH45     power_w（分配结果对应的 4 驱动轮功率，W）
  *   CH46     min_norm_valid
  *   CH47     alloc_ok（送电机的 selected 是否有效）
  *   CH48     force_block（bit0 comm / bit1 θ / bit2 STOP）
  *   CH49     force_run（1=本拍进了力控）
  *   CH50     cmd_valid
- *   CH51     output_is_qp（0=当前送电机的是 min_norm）
+ *   CH51     socp_status：0=无结果，1=成功，2=stage1 回退，3=stage2 回退，4=零力回退，5=解析缩放回退
  *   CH52~55  ESKF 4 轮置信度 conf
  *   CH56~57  ESKF 滤波加速度 ax/ay (m/s²)
  *   CH58~60  前馈 ff_fx / ff_fy / ff_mz
  *   CH61~64  w PID P/I、yaw 角度环 PID P/I
- *   CH65     控制任务上一拍执行耗时（µs，DWT，含本轮控制+Vofa 发送）
+ *   CH65     本任务上一拍执行耗时（µs，DWT，含本轮全部+Vofa 发送）
  *   CH66     Chassis 任务最近 1s 窗口 CPU 占用（%，FreeRTOS 运行时间统计）
  *   CH67     全系统忙%（%，1s；100 - IDLE 任务占用，含其它任务/中断）
- * 当前 QP 不接入电机：给电机的是 min_norm；这两路只在 VOFA 里对比。 */
+ * 力控 100Hz，新 SOCP 不接入电机：给电机的是 min_norm。 */
 static void __attribute__((unused)) ChassisVofaControlSend(void)
 {
     const AppDrvLibChassisForceCtrlData_s *ctrl = AppDrvLibChassisForceCtrlGetData(&s_chassis_force_ctrl);
-    const AppDrvLibChassisAllocatorData_s *alloc = AppDrvLibChassisAllocatorGetData(&s_chassis_allocator);
+    const AppDrvLibChassisTorqueAllocData_s *alloc = AppDrvLibChassisTorqueAllocGetData(&s_chassis_allocator);
     if ((ctrl == NULL) || (alloc == NULL))
     {
         return;
@@ -1248,22 +1396,22 @@ static void __attribute__((unused)) ChassisVofaControlSend(void)
         VofaSetChannel((uint8_t)(17u + i), ctrl->friction_radius[i]);
         VofaSetChannel((uint8_t)(21u + i), alloc->steer_angle[i]);
         VofaSetChannel((uint8_t)(25u + i), alloc->min_norm.wheel_torque[i]);
-        VofaSetChannel((uint8_t)(29u + i), alloc->qp.wheel_torque[i]);
+        VofaSetChannel((uint8_t)(29u + i), s_socp_out_latest.wheel_torque_nm[i]);
         VofaSetChannel((uint8_t)(33u + i), alloc->min_norm.lateral_force[i]);
-        VofaSetChannel((uint8_t)(37u + i), alloc->qp.lateral_force[i]);
+        VofaSetChannel((uint8_t)(37u + i), s_socp_out_latest.lateral_force_n[i]);
     }
 
-    VofaSetChannel(41, (float)alloc->qp_ready);
-    VofaSetChannel(42, (float)alloc->qp_valid);
-    VofaSetChannel(43, (float)alloc->qp_feasible);
-    VofaSetChannel(44, alloc->qp_wrench_scale);
-    VofaSetChannel(45, (float)alloc->qp_exit_flag);
+    VofaSetChannel(41, (float)alloc->socp_ready);
+    VofaSetChannel(42, (float)s_socp_out_latest.valid);
+    VofaSetChannel(43, s_socp_out_latest.k_xy);
+    VofaSetChannel(44, s_socp_out_latest.k_z);
+    VofaSetChannel(45, s_socp_out_latest.power_w);
     VofaSetChannel(46, (float)alloc->min_norm_valid);
     VofaSetChannel(47, (float)alloc->alloc_ok);
     VofaSetChannel(48, (float)ctrl->force_block);
     VofaSetChannel(49, (float)ctrl->force_run);
     VofaSetChannel(50, (float)ctrl->cmd_valid);
-    VofaSetChannel(51, (float)alloc->output_is_qp);
+    VofaSetChannel(51, (float)((s_socp_out_latest.valid != 0u) ? (1u + (uint8_t)s_socp_out_latest.fallback) : 0u));
 
     for (uint8_t i = 0u; i < (uint8_t)APP_WHEEL_NUM; i++)
     {
@@ -1283,7 +1431,7 @@ static void __attribute__((unused)) ChassisVofaControlSend(void)
     VofaSend();
 }
 
-/* 舵向三级 PID 调试 VOFA 帧（67ch，250Hz；APP_CHASSIS_VOFA_FRAME_SELECT=STEER）
+/* 舵向三级 PID 调试 VOFA 帧（67ch，单任务 500Hz/2 = 250Hz；APP_CHASSIS_VOFA_FRAME_SELECT=STEER）
  * 4 个舵顺序 LF/LB/RB/RF，每舵 12 通道（基址 base = 1 + i*12）：
  *   base+0  target_motor (rad，含 ±180° 反向解，位置环实际给定)
  *   base+1  target_rad   (rad，舵轮侧逆解/测试目标)
@@ -1363,7 +1511,9 @@ static void __attribute__((unused)) ChassisVofaSteerSend(void)
     VofaSend();
 }
 
-/* 250Hz 分频计数（500Hz 任务每 2 拍发一次） */
+/* 单任务 500Hz：力控/命令/超级电容用 APP_CHASSIS_FORCE_DIV 分频；舵向三级、观测保持 500Hz。
+ * 分频系数和首拍相位在 app_parameter.h；VOFA 单任务 500Hz/APP_CHASSIS_VOFA_SEND_DIV。 */
+static uint8_t s_force_div_cnt = APP_CHASSIS_FORCE_DIV_INIT; /* 首拍相位；默认让第一次 100Hz 分支在第 5 拍（10ms） */
 static uint8_t s_vofa_send_div_cnt;
 
 /* ---- 保留：IMU 安装位置（杆臂）标定 VOFA（JustFloat，25ch；当前不调用）----
@@ -1900,25 +2050,22 @@ void AppChassisInit(void)
     // 5. 云台 yaw 只读 + 全舵运动学内核 + §3 力控/分配实例
     ChassisYawInit();
     ChassisKinematicsInit();
-#if (CHASSIS_ALLOCATOR_COMPUTE_QP != 0)
-    /* QP 的 setup 会 malloc，先起静态内存池（DAQP 的 malloc 落到 lib_malloc 的池） */
-    LibMallocInit();
-#endif
-    const AppDrvLibChassisQpAllocConfig_s qp_cfg = {
-        .mu = APP_CHASSIS_QP_MU,
-        .wheel_force_max_n = APP_CHASSIS_QP_WHEEL_FORCE_MAX_N,
+    const AppDrvLibChassisTorqueAllocConfig_s alloc_cfg = {
+        .mu = APP_CHASSIS_ALLOC_MU,
+        .wheel_force_max_n = APP_CHASSIS_ALLOC_WHEEL_FORCE_MAX_N,
+        .now_us = DWT_GetTimeUs,
     };
     const AppDrvLibChassisForceCtrlConfig_s force_cfg = {
-        .mu = APP_CHASSIS_QP_MU,
+        .mu = APP_CHASSIS_ALLOC_MU,
     };
     BSP_ASSERT_APP_CALL(AppDrvLibChassisForceCtrlInit(&s_chassis_force_ctrl, &force_cfg));
-    BSP_ASSERT_APP_CALL(AppDrvLibChassisAllocatorInit(&s_chassis_allocator, &s_chassis_ik.cfg, &qp_cfg));
-#if (CHASSIS_ALLOCATOR_COMPUTE_QP != 0)
+    BSP_ASSERT_APP_CALL(AppDrvLibChassisTorqueAllocInit(&s_chassis_allocator, &s_chassis_ik.cfg, &alloc_cfg));
+#if (CHASSIS_ALLOCATOR_COMPUTE_SOCP != 0)
     {
-        const AppDrvLibChassisAllocatorData_s *alloc = AppDrvLibChassisAllocatorGetData(&s_chassis_allocator);
-        if ((alloc == NULL) || (alloc->qp_ready == 0u))
+        const AppDrvLibChassisTorqueAllocData_s *alloc = AppDrvLibChassisTorqueAllocGetData(&s_chassis_allocator);
+        if ((alloc == NULL) || (alloc->socp_ready == 0u))
         {
-            BSPLOG(&g_chassis_log, LOG_LEVEL_ERROR, "QP alloc init failed; min-norm still active");
+            BSPLOG(&g_chassis_log, LOG_LEVEL_ERROR, "SOCP alloc init failed; min-norm still active");
         }
     }
 #endif
@@ -1934,16 +2081,23 @@ void AppChassisRun(float dt, uint64_t time_stamp)
 {
     (void)time_stamp;
     const float dt_s = dt * APP_CHASSIS_MS_TO_S; // APP_TASK_DEF 的 dt 是 ms，控制核要秒
-    const uint64_t t_start_us = DWT_GetTimeUs(); // 控制任务耗时起点（VOFA CH65，下一拍发）
+    const uint64_t t_start_us = DWT_GetTimeUs(); // 本任务耗时起点（VOFA CH65，下一拍发）
+    const uint8_t force_tick = (s_force_div_cnt == 0u) ? 1u : 0u;
+    const float dt_force_s = dt_s * (float)APP_CHASSIS_FORCE_DIV;
 
     // 1. 云台链路在线状态（收帧在 ISR 里完成）
     g_chassis_comm_online = ChassisCommIsOnline();
 
-    // 3. 8 路电机反馈快照
+    // 2. 8 路电机反馈快照
     ChassisMotorFeedbackUpdate();
 
-    // 4. 云台 yaw → θ；§3 命令更新（云台指令→车体系 + yaw 双环）；运动学逆解出 4 个舵角目标
+    // 3. 云台 yaw → θ
     ChassisYawUpdate();
+
+    /* 4. 总使能每拍更新，保证舵向 500Hz 安全；力控在 100Hz 分频里使用。 */
+    g_chassis_enabled =
+        (uint8_t)((g_chassis_comm_online != 0u) && (g_chassis_theta_valid != 0u) && (CHASSIS_COMM_GET_MODE(g_gimbal2chassis_data) != CHASSIS_MODE_STOP));
+
     const AppDrvLibChassisForceCtrlInput_s ctrl_in = {
         .vx = g_gimbal2chassis_data.vx,
         .vy = g_gimbal2chassis_data.vy,
@@ -1953,43 +2107,42 @@ void AppChassisRun(float dt, uint64_t time_stamp)
         .comm_online = g_chassis_comm_online,
         .theta_valid = g_chassis_theta_valid,
     };
-    AppDrvLibChassisForceCtrlUpdateCommands(&s_chassis_force_ctrl, &ctrl_in, dt_s);
-    ChassisKinematicsInverseUpdate();
 
-    /* 失能条件与力控一致：comm 在线 + θ 有效 + 非 STOP。
-     * 失能时轮向 0 力矩、舵向 disable/0V，全部自由，不做位置保持。 */
-    g_chassis_enabled =
-        (uint8_t)((g_chassis_comm_online != 0u) && (g_chassis_theta_valid != 0u) && (CHASSIS_COMM_GET_MODE(g_gimbal2chassis_data) != CHASSIS_MODE_STOP));
+    // 5. 100Hz：指令/yaw 双环 + 运动学逆解（舵向目标每 5 拍更新一次）
+    if (force_tick != 0u)
+    {
+        AppDrvLibChassisForceCtrlUpdateCommands(&s_chassis_force_ctrl, &ctrl_in, dt_force_s);
+        ChassisKinematicsInverseUpdate();
+    }
 
-    // 4.5 舵向 PID 调试激励（宏开关；使能后才覆盖逆解目标）
+    // 6. 500Hz 舵向：测试激励 + 三级 PID（位置/速度/电流）+ 角度预测
     ChassisSteerTestUpdate(dt_s);
-
-    // 5. 舵向 3 级 PID（最短路径 ±180°），内部每拍发一次 steer 广播组
     ChassisSteerControl(dt_s);
-    // 5.5 舵向角度预测（CV 供力分配使用，CA 只观测）
     ChassisSteerPredictionUpdate();
 
-    // 5.6 独立轮速正解（B4）；同时作为观测器输入和 VOFA B 对照
+    // 7. 500Hz 观测：轮速正解 + IMU/ESKF + 状态（供 100Hz 力控使用）
     ChassisKinematicsForwardUpdate();
-
-    // 5.7 appdrvlib：内部更新 BMI088→preproc→IMU ESKF，再更新 6+n 融合 ESKF；
-    //     同时按 APP_CHASSIS_CONTROL_OBS_SOURCE 选出控制反馈（独立/融合）。
     ChassisObserverUpdate(dt_s);
     ChassisStateUpdate();
 
-    // 6. §3 闭环力控（前馈/速度误差模长 PID/法向力）→ 最小范数/QP 分配 → 轮向电机输出
-    ChassisForceControl(dt_s, &ctrl_in);
+    // 8. 100Hz：力控/分配/轮向输出 + 超级电容
+    if (force_tick != 0u)
+    {
+        ChassisForceControl(dt_force_s, &ctrl_in);
+#if (CHASSIS_ALLOCATOR_COMPUTE_SOCP != 0)
+        if (s_socp_out_latest.valid == 0u)
+        {
+            memset(&s_socp_out_latest, 0, sizeof(s_socp_out_latest));
+        }
+#endif
+        ChassisSuperCapUpdate(dt_force_s);
+    }
 
-    // 7. 回传底盘反馈（vx/vy/w 为控制选中源）
+    // 9. 500Hz：回传 gimbal 反馈 + RLS（RLS 内部每 20ms 更新）
     ChassisSendFeedback();
-
-    // 8. 超级电容：反馈快照 + 20ms 周期命令（RLS 需要最新反馈）
-    ChassisSuperCapUpdate(dt_s);
-
-    // 9. 2 个 RLS（功率/舵向）：只拟合参数，不写回控制参数、不使用预测值
     ChassisRlsUpdate(dt_s);
 
-    // 10. VOFA：67ch 帧，250Hz（500Hz/2，921600 8N1 带宽限制）
+    // 10. VOFA：单任务 500Hz/2 = 250Hz
     s_vofa_send_div_cnt++;
     if (s_vofa_send_div_cnt >= APP_CHASSIS_VOFA_SEND_DIV)
     {
@@ -2000,12 +2153,27 @@ void AppChassisRun(float dt, uint64_t time_stamp)
         ChassisVofaEstimateSend();
 #elif (APP_CHASSIS_VOFA_FRAME_SELECT == APP_CHASSIS_VOFA_FRAME_STEER)
         ChassisVofaSteerSend();
+#elif (APP_CHASSIS_VOFA_FRAME_SELECT == APP_CHASSIS_VOFA_FRAME_TASK)
+        AppTaskStatsVofaSend();
 #else
         ChassisVofaRlsSend();
 #endif
     }
 
-    /* 记录本拍控制任务总耗时（含上面的 VOFA 发送/超级电容/RLS）；下一拍 CH65 发出。
+    s_force_div_cnt++;
+    if (s_force_div_cnt >= (uint8_t)APP_CHASSIS_FORCE_DIV)
+    {
+        s_force_div_cnt = 0u;
+    }
+
+    /* 记录本拍任务总耗时（含上面的 VOFA 发送/力控/观测）；下一拍 CH65 发出。
      * 与 APP_TASK_DEF 的超时监控互补：这里是每拍都在的观测值。 */
     s_chassis_task_exec_us = (uint32_t)(DWT_GetTimeUs() - t_start_us);
+#if (CHASSIS_ALLOCATOR_COMPUTE_SOCP != 0)
+    if ((force_tick != 0u) && (s_socp_out_latest.valid != 0u))
+    {
+        s_socp_stats.frame_solve_id = s_socp_stats.completed;
+        s_socp_stats.frame_us = s_chassis_task_exec_us;
+    }
+#endif
 }

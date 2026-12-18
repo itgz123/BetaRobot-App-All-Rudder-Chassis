@@ -4,6 +4,8 @@
 #include <stdint.h>
 
 void AppChassisInit(void);
+
+/* 单任务 500Hz：观测、IMU/ESKF、舵向三级 PID 每拍运行；力控/指令/超级电容 5 分频到 100Hz。 */
 void AppChassisRun(float dt, uint64_t time_stamp);
 
 /* 状态快照：只读，供 app 层（daemon 任务）做蜂鸣器提示等边沿判断；
@@ -21,5 +23,7 @@ uint8_t AppChassisIsCommOnline(void);
 #define APP_CHASSIS_ONLINE_BIT_IMU (1u << 8)
 #define APP_CHASSIS_ONLINE_BIT_COMM (1u << 9)
 uint16_t AppChassisGetDeviceOnlineMask(void);
+
+void AppChassisSocpVofaWrite(void);
 
 #endif // !__APP_CHASSIS_H

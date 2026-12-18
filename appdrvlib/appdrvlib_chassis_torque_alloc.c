@@ -1,0 +1,169 @@
+/**
+ * @file appdrvlib_chassis_torque_alloc.c
+ * @brief 全舵底盘广义力分配适配层（最小范数；SOCP 可编译期开关）
+ */
+
+#include "appdrvlib_chassis_torque_alloc.h"
+
+#include <string.h>
+
+#include "app_parameter.h"
+#include "lib_chassis.h"
+
+/*============================================
+ *              编译期配置检查
+ *============================================*/
+#if (CHASSIS_ALLOCATOR_COMPUTE_MIN_NORM == 0) && (CHASSIS_ALLOCATOR_COMPUTE_SOCP == 0)
+#error "CHASSIS_ALLOCATOR: 至少计算 min-norm 或 SOCP 一种分解"
+#endif
+#if (CHASSIS_ALLOCATOR_OUTPUT_SELECT == CHASSIS_ALLOCATOR_OUTPUT_SOCP)
+#error "新 SOCP 分配结果暂不接入电机：先完成并行测试并确定回退策略，再打开输出 SOCP 分支"
+#endif
+#if (CHASSIS_ALLOCATOR_OUTPUT_SELECT == CHASSIS_ALLOCATOR_OUTPUT_MIN_NORM) && \
+    (CHASSIS_ALLOCATOR_COMPUTE_MIN_NORM == 0)
+#error "CHASSIS_ALLOCATOR_OUTPUT_SELECT=MIN_NORM，但 CHASSIS_ALLOCATOR_COMPUTE_MIN_NORM=0"
+#endif
+#if (CHASSIS_ALLOCATOR_OUTPUT_SELECT != CHASSIS_ALLOCATOR_OUTPUT_MIN_NORM) && \
+    (CHASSIS_ALLOCATOR_OUTPUT_SELECT != CHASSIS_ALLOCATOR_OUTPUT_SOCP)
+#error "未知的 CHASSIS_ALLOCATOR_OUTPUT_SELECT"
+#endif
+
+/*============================================
+ *              对外接口
+ *============================================*/
+int8_t AppDrvLibChassisTorqueAllocInit(AppDrvLibChassisTorqueAllocInstance_s *inst,
+                                       const LibChassisConfig_s *chassis_cfg,
+                                       const AppDrvLibChassisTorqueAllocConfig_s *cfg)
+{
+    if ((inst == NULL) || (chassis_cfg == NULL) || (cfg == NULL))
+    {
+        return -1;
+    }
+    if ((chassis_cfg->num != (uint8_t)APP_DRVLIB_CHASSIS_TORQUE_ALLOC_WHEEL_NUM) ||
+        !(cfg->mu > 0.0f) || !(cfg->wheel_force_max_n > 0.0f))
+    {
+        return -1;
+    }
+
+    memset(inst, 0, sizeof(*inst));
+    if (LibChassisInit(&inst->chassis, chassis_cfg) != 0)
+    {
+        return -2;
+    }
+
+#if (CHASSIS_ALLOCATOR_COMPUTE_SOCP != 0)
+    LibChassisTorqueAllocConfig_s lib_cfg;
+    LibChassisTorqueAllocDefaultConfig(&lib_cfg);
+    for (uint8_t i = 0u; i < (uint8_t)APP_DRVLIB_CHASSIS_TORQUE_ALLOC_WHEEL_NUM; i++)
+    {
+        lib_cfg.x_m[i] = chassis_cfg->wheel[i].x;
+        lib_cfg.y_m[i] = chassis_cfg->wheel[i].y;
+        lib_cfg.radius_m[i] = chassis_cfg->wheel[i].radius;
+        lib_cfg.torque_max_nm[i] = cfg->wheel_force_max_n * chassis_cfg->wheel[i].radius;
+    }
+    lib_cfg.mu = cfg->mu;
+    lib_cfg.now_us = cfg->now_us;
+    lib_cfg.max_iter = APP_CHASSIS_SOCP_MAX_ITER;
+    lib_cfg.solve_budget_us = APP_CHASSIS_SOCP_BUDGET_US;
+    lib_cfg.joint_yaw_weight = APP_CHASSIS_SOCP_JOINT_YAW_WEIGHT;
+    lib_cfg.retry_stage_max_iter = APP_CHASSIS_SOCP_RETRY_STAGE_MAX_ITER;
+
+    inst->data.socp_ready =
+        (uint8_t)((LibChassisTorqueAllocInit(&lib_cfg) == 0) ? 1u : 0u);
+#else
+    (void)cfg->wheel_force_max_n; /* SOCP 关闭时不用该参数，保留配置结构兼容 */
+    inst->data.socp_ready = 0u;
+#endif
+    return 0;
+}
+
+void AppDrvLibChassisTorqueAllocSolveMinNorm(AppDrvLibChassisTorqueAllocInstance_s *inst,
+                                             const LibChassisTorqueAllocInput_s *in)
+{
+    if ((inst == NULL) || (in == NULL))
+    {
+        return;
+    }
+
+    AppDrvLibChassisTorqueAllocData_s *d = &inst->data;
+    AppDrvLibChassisTorqueAllocClear(inst);
+
+    LibChassisState_s st = {0};
+    for (uint8_t i = 0u; i < (uint8_t)APP_DRVLIB_CHASSIS_TORQUE_ALLOC_WHEEL_NUM; i++)
+    {
+        st.steer_angle[i] = in->steer_angle_rad[i];
+        d->steer_angle[i] = in->steer_angle_rad[i];
+    }
+    const vector3_t wrench = {
+        .x = in->wrench_fx_n,
+        .y = in->wrench_fy_n,
+        .z = in->wrench_mz_nm,
+    };
+
+#if (CHASSIS_ALLOCATOR_COMPUTE_MIN_NORM != 0)
+    if (LibChassisAllocateTorque(&inst->chassis, &st, wrench, &d->min_norm) == 0)
+    {
+        d->min_norm_valid = 1u;
+    }
+#else
+    (void)st;
+    (void)wrench;
+#endif
+
+#if (CHASSIS_ALLOCATOR_OUTPUT_SELECT == CHASSIS_ALLOCATOR_OUTPUT_MIN_NORM)
+    d->selected = d->min_norm;
+    d->output_is_socp = 0u;
+    d->alloc_ok = d->min_norm_valid;
+#elif (CHASSIS_ALLOCATOR_OUTPUT_SELECT == CHASSIS_ALLOCATOR_OUTPUT_SOCP)
+#error "新 SOCP 分配结果暂不接入电机：先完成并行测试并确定回退策略，再打开输出 SOCP 分支"
+#else
+#error "未知的 CHASSIS_ALLOCATOR_OUTPUT_SELECT"
+#endif
+}
+
+int8_t AppDrvLibChassisTorqueAllocSolveSocp(AppDrvLibChassisTorqueAllocInstance_s *inst,
+                                            const LibChassisTorqueAllocInput_s *in,
+                                            LibChassisTorqueAllocOutput_s *out)
+{
+    if (out == NULL)
+    {
+        return -1;
+    }
+    memset(out, 0, sizeof(*out));
+    if ((inst == NULL) || (in == NULL))
+    {
+        return -1;
+    }
+#if (CHASSIS_ALLOCATOR_COMPUTE_SOCP != 0)
+    if (inst->data.socp_ready == 0u)
+    {
+        return -1;
+    }
+    const int8_t ret = LibChassisTorqueAllocSolve(in, out);
+    return ((ret == 0) && (out->valid != 0u)) ? 0 : -1;
+#else
+    (void)in;
+    return -1;
+#endif
+}
+
+void AppDrvLibChassisTorqueAllocClear(AppDrvLibChassisTorqueAllocInstance_s *inst)
+{
+    if (inst == NULL)
+    {
+        return;
+    }
+    const uint8_t socp_ready = inst->data.socp_ready;
+    memset(&inst->data, 0, sizeof(inst->data));
+    inst->data.socp_ready = socp_ready;
+}
+
+const AppDrvLibChassisTorqueAllocData_s *AppDrvLibChassisTorqueAllocGetData(
+    const AppDrvLibChassisTorqueAllocInstance_s *inst)
+{
+    if (inst == NULL)
+    {
+        return NULL;
+    }
+    return &inst->data;
+}

@@ -1,0 +1,795 @@
+/**
+ * @file test_chassis_torque_alloc.c
+ * @brief lib_chassis_torque_alloc 主机端自检
+ *
+ * 覆盖：
+ *   1) 名义工况：k_xy=k_z=1，结果与 lib_chassis 最小范数解一致；
+ *   2) 摩擦限制：k_xy<1，摩擦圆/转矩/功率/等式约束满足；
+ *   3) 功率限制：目标 k 由 p·F_r² 约束决定；
+ *   4) 字典序优先级：先保 k_xy，再在固定 k_xy 下最大 k_z；
+ *   5) 零法向力、单轮/双轮可用、全不可用、零需求等退化；
+ *   6) 纯横摆、Mz=0、带机械功率线性项的功率约束；
+ *   7) 随机工况压力测试。
+ *
+ * 编译见同目录 test_chassis_torque_alloc.sh。
+ */
+
+#include <math.h>
+#include <stdio.h>
+#include <string.h>
+
+#include "lib_chassis.h"
+#include "lib_chassis_torque_alloc.h"
+
+#define TEST_PI 3.14159265358979323846f
+#define TEST_RADIUS 0.05025f
+#define TEST_MU 0.7f
+#define TEST_FMAX 125.5f
+#define TEST_TORQUE_MAX (TEST_FMAX * TEST_RADIUS)
+#define TEST_HALF 0.1535f
+#ifndef TEST_TOL
+#define TEST_TOL 1e-4f
+#endif
+#ifndef TEST_MAX_ITER
+#define TEST_MAX_ITER 40u
+#endif
+#define TEST_JOINT_MAX_ITER 16u
+#ifndef TEST_K_MARGIN
+#define TEST_K_MARGIN 1e-3f
+#endif
+#ifndef TEST_K_REL_MARGIN
+#define TEST_K_REL_MARGIN 1e-2f
+#endif
+#ifndef TEST_RANDOM_CASES
+#define TEST_RANDOM_CASES 1000
+#endif
+
+static int g_checks = 0;
+static int g_fails = 0;
+static LibChassisInstance_s s_lib_chassis;
+
+#define CHECK(cond, msg)                                                     \
+    do                                                                       \
+    {                                                                        \
+        g_checks++;                                                          \
+        if (!(cond))                                                         \
+        {                                                                    \
+            g_fails++;                                                       \
+            fprintf(stderr, "FAIL [line %d]: %s\n", __LINE__, (msg));        \
+        }                                                                    \
+    } while (0)
+
+static void TestBuildChassis(void)
+{
+    LibChassisConfig_s cfg = {0};
+    const float px[4] = {TEST_HALF, -TEST_HALF, -TEST_HALF, TEST_HALF};
+    const float py[4] = {TEST_HALF, TEST_HALF, -TEST_HALF, -TEST_HALF};
+
+    cfg.num = 4u;
+    for (uint8_t i = 0u; i < 4u; i++)
+    {
+        cfg.wheel[i].x = px[i];
+        cfg.wheel[i].y = py[i];
+        cfg.wheel[i].mount_angle = 0.0f;
+        cfg.wheel[i].roller_angle = TEST_PI * 0.5f;
+        cfg.wheel[i].radius = TEST_RADIUS;
+        cfg.wheel[i].kind = LIB_CHASSIS_WHEEL_RUDDER;
+    }
+    if (LibChassisInit(&s_lib_chassis, &cfg) != 0)
+    {
+        fprintf(stderr, "FAIL: LibChassisInit\n");
+        g_fails++;
+    }
+}
+
+static void TestConfig(LibChassisTorqueAllocConfig_s *cfg)
+{
+    LibChassisTorqueAllocDefaultConfig(cfg);
+    for (uint8_t i = 0u; i < 4u; i++)
+    {
+        const float px[4] = {TEST_HALF, -TEST_HALF, -TEST_HALF, TEST_HALF};
+        const float py[4] = {TEST_HALF, TEST_HALF, -TEST_HALF, -TEST_HALF};
+        cfg->x_m[i] = px[i];
+        cfg->y_m[i] = py[i];
+        cfg->radius_m[i] = TEST_RADIUS;
+        cfg->torque_max_nm[i] = TEST_TORQUE_MAX;
+    }
+    cfg->mu = TEST_MU;
+    cfg->tol = (float)TEST_TOL;
+    cfg->k_fix_margin = (float)TEST_K_MARGIN;
+    cfg->k_fix_rel_margin = (float)TEST_K_REL_MARGIN;
+    cfg->max_iter = (uint16_t)TEST_MAX_ITER;
+}
+
+static void TestInput(LibChassisTorqueAllocInput_s *in,
+                      const float n[4],
+                      float fx,
+                      float fy,
+                      float mz)
+{
+    memset(in, 0, sizeof(*in));
+    for (uint8_t i = 0u; i < 4u; i++)
+    {
+        in->steer_angle_rad[i] = 0.0f;
+        in->normal_force_n[i] = n[i];
+    }
+    in->wrench_fx_n = fx;
+    in->wrench_fy_n = fy;
+    in->wrench_mz_nm = mz;
+    in->power_enable = 0u;
+    in->power_limit_w = 1.0e9f;
+}
+
+static void CheckConstraints(const char *name,
+                             const LibChassisTorqueAllocInput_s *in,
+                             const LibChassisTorqueAllocOutput_s *out,
+                             float eq_tol,
+                             float ineq_tol)
+{
+    const float px[4] = {TEST_HALF, -TEST_HALF, -TEST_HALF, TEST_HALF};
+    const float py[4] = {TEST_HALF, TEST_HALF, -TEST_HALF, -TEST_HALF};
+    float fx = 0.0f;
+    float fy = 0.0f;
+    float mz = 0.0f;
+    float power = 0.0f;
+
+    for (uint8_t i = 0u; i < 4u; i++)
+    {
+        const float theta = in->steer_angle_rad[i];
+        const float c = cosf(theta);
+        const float s = sinf(theta);
+        const float fr = out->radial_force_n[i];
+        const float ft = out->lateral_force_n[i];
+        fx += fr * c - ft * s;
+        fy += fr * s + ft * c;
+        mz += px[i] * (fr * s + ft * c) - py[i] * (fr * c - ft * s);
+        if ((in->power_enable != 0u) && (out->power_model_valid != 0u))
+        {
+            const float w = in->omega_radps[i];
+            power += in->k1_w[i] + in->k2_w_per_radps2[i] * w * w +
+                     in->k4_w_per_radps[i] * w +
+                     in->k3_w_per_nm2[i] * (TEST_RADIUS * TEST_RADIUS) * fr * fr +
+                     in->k_mech_w_per_n[i] * fr;
+        }
+    }
+
+    const float want_fx = out->k_xy * in->wrench_fx_n;
+    const float want_fy = out->k_xy * in->wrench_fy_n;
+    const float want_mz = out->k_z * in->wrench_mz_nm;
+    if (fabsf(fx - want_fx) > eq_tol || fabsf(fy - want_fy) > eq_tol ||
+        fabsf(mz - want_mz) > eq_tol)
+    {
+        fprintf(stderr, "FAIL %-20s eq out=(%.4f,%.4f,%.4f) want=(%.4f,%.4f,%.4f)\n",
+                name, (double)fx, (double)fy, (double)mz,
+                (double)want_fx, (double)want_fy, (double)want_mz);
+        g_fails++;
+    }
+    g_checks++;
+
+    for (uint8_t i = 0u; i < 4u; i++)
+    {
+        const float n = (in->normal_force_n[i] > 0.0f) ? in->normal_force_n[i] : 0.0f;
+        const float fric = TEST_MU * n;
+        const float force = hypotf(out->radial_force_n[i], out->lateral_force_n[i]);
+        if (force > fric + ineq_tol)
+        {
+            fprintf(stderr, "FAIL %-20s wheel %u force %.4f > muN %.4f\n",
+                    name, (unsigned)i, (double)force, (double)fric);
+            g_fails++;
+        }
+        if (fabsf(out->radial_force_n[i] * TEST_RADIUS) > TEST_TORQUE_MAX + ineq_tol)
+        {
+            fprintf(stderr, "FAIL %-20s wheel %u torque > limit\n", name, (unsigned)i);
+            g_fails++;
+        }
+        if (n <= 0.0f)
+        {
+            if (hypotf(out->radial_force_n[i], out->lateral_force_n[i]) > ineq_tol)
+            {
+                fprintf(stderr, "FAIL %-20s wheel %u nonzero force at N=0\n",
+                        name, (unsigned)i);
+                g_fails++;
+            }
+        }
+    }
+    g_checks++;
+
+    if ((in->power_enable != 0u) && (out->power_model_valid != 0u))
+    {
+        if (power > in->power_limit_w + ineq_tol)
+        {
+            fprintf(stderr, "FAIL %-20s power %.4f > %.4f\n",
+                    name, (double)power, (double)in->power_limit_w);
+            g_fails++;
+        }
+    }
+    if (out->k_xy < -1.0e-4f || out->k_xy > 1.0f + 1.0e-4f ||
+        out->k_z < -1.0e-4f || out->k_z > 1.0f + 1.0e-4f)
+    {
+        fprintf(stderr, "FAIL %-20s k out of range (%.4f,%.4f)\n",
+                name, (double)out->k_xy, (double)out->k_z);
+        g_fails++;
+    }
+    g_checks++;
+}
+
+static void TestNominal(void)
+{
+    LibChassisTorqueAllocConfig_s cfg;
+    LibChassisTorqueAllocInput_s in;
+    LibChassisTorqueAllocOutput_s out;
+    const float n[4] = {34.3f, 34.3f, 34.3f, 34.3f};
+
+    TestConfig(&cfg);
+    CHECK(LibChassisTorqueAllocInit(&cfg) == 0, "init nominal");
+    TestInput(&in, n, 20.0f, 0.0f, 3.0f);
+    CHECK(LibChassisTorqueAllocSolve(&in, &out) == 0, "solve nominal");
+    CHECK(out.valid == 1u && out.converged == 1u, "nominal valid/converged");
+    CHECK(fabsf(out.k_xy - 1.0f) < 1e-4f && fabsf(out.k_z - 1.0f) < 1e-4f,
+          "nominal kxy=kz=1");
+    CHECK(fabsf(out.wrench_fx_n - 20.0f) < 1e-3f &&
+              fabsf(out.wrench_fy_n - 0.0f) < 1e-3f &&
+              fabsf(out.wrench_mz_nm - 3.0f) < 1e-3f,
+          "nominal wrench restored");
+    CHECK(out.fallback == (uint8_t)LIB_CHASSIS_TORQUE_ALLOC_FALLBACK_NONE,
+          "nominal no fallback");
+    CHECK(out.min_norm_fast_path == 1u, "nominal min-norm fast path");
+
+    /* 无约束最小范数应与 lib_chassis 的 (J^+)ᵀW 一致 */
+    LibChassisState_s st = {0};
+    LibChassisTorque_s mn;
+    const vector3_t w = {.x = 20.0f, .y = 0.0f, .z = 3.0f};
+    CHECK(LibChassisAllocateTorque(&s_lib_chassis, &st, w, &mn) == 0,
+          "lib_chassis min-norm solve");
+    for (uint8_t i = 0u; i < 4u; i++)
+    {
+        CHECK(fabsf(out.wheel_torque_nm[i] - mn.wheel_torque[i]) < 2e-3f,
+              "nominal matches min-norm torque");
+        CHECK(fabsf(out.lateral_force_n[i] - mn.lateral_force[i]) < 2e-3f,
+              "nominal matches min-norm lateral");
+    }
+    CheckConstraints("nominal", &in, &out, 1e-3f, 1e-3f);
+}
+
+static void TestFrictionLimited(void)
+{
+    LibChassisTorqueAllocConfig_s cfg;
+    LibChassisTorqueAllocInput_s in;
+    LibChassisTorqueAllocOutput_s out;
+    const float n[4] = {34.3f, 34.3f, 34.3f, 34.3f};
+
+    TestConfig(&cfg);
+    CHECK(LibChassisTorqueAllocInit(&cfg) == 0, "init friction");
+    TestInput(&in, n, 200.0f, 0.0f, 0.0f);
+    CHECK(LibChassisTorqueAllocSolve(&in, &out) == 0, "solve friction");
+    CHECK(out.valid == 1u && out.converged == 1u, "friction valid/converged");
+    CHECK(out.min_norm_violation_mask == LIB_CHASSIS_TORQUE_ALLOC_VIOL_FRICTION,
+          "fast path rejected by friction alone");
+    CHECK(out.k_xy > 0.47f && out.k_xy < 0.481f, "friction kxy limited");
+    CHECK(fabsf(out.k_z - 1.0f) < 1e-3f, "friction kz=1");
+    CheckConstraints("friction", &in, &out, 1e-2f, 2e-2f);
+}
+
+static uint64_t s_mock_us;
+
+static uint64_t TestNowUs(void)
+{
+    return s_mock_us++;
+}
+
+static void TestSolveBudget(void)
+{
+    LibChassisTorqueAllocConfig_s cfg;
+    LibChassisTorqueAllocInput_s input;
+    LibChassisTorqueAllocOutput_s reference;
+    LibChassisTorqueAllocOutput_s output;
+    const float loads[4] = {34.3f, 34.3f, 34.3f, 34.3f};
+    TestConfig(&cfg);
+    TestInput(&input, loads, 200.0f, 0.0f, 0.0f);
+    input.power_enable = 1u;
+    input.power_limit_w = 5.0f;
+    for (uint8_t wheel = 0u; wheel < 4u; wheel++)
+    {
+        input.k3_w_per_nm2[wheel] = 0.004f / (TEST_RADIUS * TEST_RADIUS);
+    }
+    cfg.retry_stage_max_iter = 12u;
+    CHECK(LibChassisTorqueAllocInit(&cfg) == 0, "init budget reference");
+    CHECK(LibChassisTorqueAllocSolve(&input, &reference) == 0 && reference.converged &&
+          reference.retry_count == 0u, "budget reference converges");
+    cfg.solve_budget_us = 1u;
+    CHECK(LibChassisTorqueAllocInit(&cfg) < 0, "time budget requires clock");
+    cfg.now_us = TestNowUs;
+    cfg.solve_budget_us = 2u;
+    const uint8_t fallback[] = {LIB_CHASSIS_TORQUE_ALLOC_FALLBACK_ZERO,
+                                LIB_CHASSIS_TORQUE_ALLOC_FALLBACK_STAGE1,
+                                LIB_CHASSIS_TORQUE_ALLOC_FALLBACK_STAGE2};
+    for (uint8_t stage = 0u; stage < 3u; stage++)
+    {
+        CHECK(LibChassisTorqueAllocInit(&cfg) == 0, "init budget");
+        CHECK(LibChassisTorqueAllocSolve(&input, &output) == 0, "budget returns a fallback");
+        CHECK(output.budget_stop_stage == stage + 1u && output.converged == 0u &&
+              output.fallback == fallback[stage] && output.valid != 0u, "budget keeps last successful stage");
+        CHECK(output.iterations[stage] == 0u && output.retry_count == 0u, "no Newton step or retry after cancellation");
+        CheckConstraints("budget", &input, &output, input.wrench_fx_n * cfg.tol, 2e-2f);
+        cfg.solve_budget_us++;
+        CHECK(LibChassisTorqueAllocInit(&cfg) == 0, "init mid-stage budget");
+        CHECK(LibChassisTorqueAllocSolve(&input, &output) == 0 && output.iterations[stage] == 1u &&
+              output.budget_stop_stage == stage + 1u && output.fallback == fallback[stage] &&
+              output.retry_count == 0u && output.converged == 0u, "cancel after one Newton step");
+        CheckConstraints("mid-stage budget", &input, &output, input.wrench_fx_n * cfg.tol, 2e-2f);
+        cfg.solve_budget_us--;
+        cfg.solve_budget_us += reference.iterations[stage] + 2u;
+    }
+    CHECK(LibChassisTorqueAllocInit(&cfg) == 0, "init sufficient budget");
+    CHECK(LibChassisTorqueAllocSolve(&input, &output) == 0 && output.converged,
+          "sufficient budget converges");
+    CHECK(LibChassisTorqueAllocSolve(&input, &output) == 0 && output.converged &&
+          output.budget_stop_stage == 0u, "budget resets each solve");
+    cfg.retry_stage_max_iter = 1u;
+    CHECK(LibChassisTorqueAllocInit(&cfg) == 0, "init short retries");
+    CHECK(LibChassisTorqueAllocSolve(&input, &output) == 0 && output.iterations[1] == 3u &&
+          output.retry_count == 2u && output.budget_stop_stage == 0u, "per-attempt limit is not a timeout");
+    cfg.solve_budget_us = 1u;
+    for (uint8_t wheel = 0u; wheel < 4u; wheel++)
+    {
+        cfg.torque_max_nm[wheel] = TEST_RADIUS * 25.0f;
+    }
+    CHECK(LibChassisTorqueAllocInit(&cfg) == 0, "init triple violation");
+    CHECK(LibChassisTorqueAllocSolve(&input, &output) == 0 && output.min_norm_violation_mask == 7u,
+          "record all three constraint violations");
+}
+
+static void TestJoint(void)
+{
+    LibChassisTorqueAllocConfig_s cfg;
+    LibChassisTorqueAllocInput_s input;
+    LibChassisTorqueAllocOutput_s output;
+    const float loads[4] = {34.3f, 34.3f, 34.3f, 34.3f};
+    TestConfig(&cfg);
+    cfg.joint_yaw_weight = -1.0f;
+    CHECK(LibChassisTorqueAllocInit(&cfg) < 0, "reject negative yaw weight");
+    cfg.joint_yaw_weight = 0.5f;
+    cfg.max_iter = TEST_JOINT_MAX_ITER;
+    cfg.now_us = TestNowUs;
+    CHECK(LibChassisTorqueAllocInit(&cfg) == 0, "init joint objective");
+    TestInput(&input, loads, 20.0f, 0.0f, 3.0f);
+    CHECK(LibChassisTorqueAllocSolve(&input, &output) == 0 && output.min_norm_fast_path &&
+          output.converged && output.iterations[0] == 0u && output.ipm_us == 0u, "joint preserves fast path");
+    TestInput(&input, loads, 200.0f, 0.0f, 50.0f);
+    CHECK(LibChassisTorqueAllocSolve(&input, &output) == 0 && output.converged &&
+          output.iterations[0] > 0u && output.iterations[1] == 0u && output.iterations[2] == 0u &&
+          output.retry_count == 0u && output.ipm_us == 1u, "joint times one solve");
+    CHECK(output.k_xy > 0.3f && output.k_xy < 0.48f && output.k_z > 0.05f &&
+          output.k_xy_raw == output.k_xy && output.k_z_raw == output.k_z, "joint trades translation for yaw");
+    CheckConstraints("joint", &input, &output, 2e-2f, 2e-2f);
+    TestInput(&input, loads, 60.0f, 0.0f, 0.0f);
+    input.power_enable = 1u;
+    input.power_limit_w = 20.0f;
+    for (uint8_t wheel = 0u; wheel < 4u; wheel++)
+    {
+        input.k_mech_w_per_n[wheel] = 1.0f;
+    }
+    CHECK(LibChassisTorqueAllocSolve(&input, &output) == 0 && output.converged &&
+          output.min_norm_violation_mask == LIB_CHASSIS_TORQUE_ALLOC_VIOL_POWER &&
+          fabsf(output.k_xy - 1.0f / 3.0f) < 1e-3f && output.k_z > 0.999f, "joint power-only limit");
+    CheckConstraints("joint power", &input, &output, 2e-2f, 2e-2f);
+
+    cfg.solve_budget_us = 3u;
+    CHECK(LibChassisTorqueAllocInit(&cfg) == 0, "init joint cancellation");
+    CHECK(LibChassisTorqueAllocSolve(&input, &output) == 0 && output.valid && !output.converged &&
+          output.fallback == LIB_CHASSIS_TORQUE_ALLOC_FALLBACK_SCALED && output.budget_stop_stage == 1u &&
+          output.iterations[0] == 1u && output.ipm_us == 3u && output.k_xy == output.k_z &&
+          fabsf(output.k_xy - 1.0f / 3.0f) < 1e-3f,
+          "cancelled joint solve keeps scaled linear power candidate");
+    CheckConstraints("scaled linear", &input, &output, 2e-2f, 2e-2f);
+    for (uint8_t wheel = 0u; wheel < 4u; wheel++)
+    {
+        input.k_mech_w_per_n[wheel] = -1.0f;
+        input.k3_w_per_nm2[wheel] = 0.2f / (TEST_RADIUS * TEST_RADIUS);
+    }
+    CHECK(LibChassisTorqueAllocSolve(&input, &output) == 0 &&
+          output.fallback == LIB_CHASSIS_TORQUE_ALLOC_FALLBACK_SCALED &&
+          fabsf(output.k_xy - (60.0f + sqrtf(18000.0f)) / 360.0f) < 1e-3f,
+          "scaled quadratic power with negative linear term");
+    CheckConstraints("scaled quadratic", &input, &output, 2e-2f, 2e-2f);
+    TestInput(&input, loads, 200.0f, 0.0f, 0.0f);
+    CHECK(LibChassisTorqueAllocSolve(&input, &output) == 0 &&
+          fabsf(output.k_xy - 0.4802f) < 1e-3f, "scaled friction limit");
+    CheckConstraints("scaled friction", &input, &output, 2e-2f, 2e-2f);
+    cfg.torque_max_nm[0] = TEST_RADIUS * 10.0f;
+    CHECK(LibChassisTorqueAllocInit(&cfg) == 0, "init joint torque limit");
+    CHECK(LibChassisTorqueAllocSolve(&input, &output) == 0 &&
+          fabsf(output.k_xy - 0.2f) < 1e-3f && fabsf(output.radial_force_n[0]) <= 10.0f,
+          "scaled torque and friction limit");
+    const float unloaded[4] = {0.0f};
+    TestInput(&input, unloaded, 200.0f, 0.0f, 0.0f);
+    CHECK(LibChassisTorqueAllocSolve(&input, &output) == 0 && !output.converged &&
+          output.fallback == LIB_CHASSIS_TORQUE_ALLOC_FALLBACK_ZERO && output.k_xy == 0.0f,
+          "no compatible min-norm direction uses zero fallback");
+}
+
+static void TestPowerLimited(void)
+{
+    LibChassisTorqueAllocConfig_s cfg;
+    LibChassisTorqueAllocInput_s in;
+    LibChassisTorqueAllocOutput_s out;
+    const float n[4] = {34.3f, 34.3f, 34.3f, 34.3f};
+
+    TestConfig(&cfg);
+    CHECK(LibChassisTorqueAllocInit(&cfg) == 0, "init power");
+    TestInput(&in, n, 200.0f, 0.0f, 0.0f);
+    in.power_enable = 1u;
+    in.power_limit_w = 5.0f;
+    for (uint8_t i = 0u; i < 4u; i++)
+    {
+        in.k3_w_per_nm2[i] = 0.004f / (TEST_RADIUS * TEST_RADIUS);
+    }
+    in.k_mech_w_per_n[0] = 0.0f;
+    CHECK(LibChassisTorqueAllocSolve(&in, &out) == 0, "solve power");
+    CHECK(out.valid == 1u && out.converged == 1u, "power valid/converged");
+    CHECK(out.power_constraint_active == 1u, "power active");
+    CHECK(out.k_xy > 0.35f && out.k_xy < 0.36f, "power limits kxy");
+    CHECK(out.power_w <= 5.0f + 2e-2f, "power within limit");
+    CheckConstraints("power", &in, &out, 1e-2f, 2e-2f);
+
+    /* 加机械功率线性项后，同样功率预算下 k_xy 应更小 */
+    in.k_mech_w_per_n[0] = 0.05f;
+    CHECK(LibChassisTorqueAllocSolve(&in, &out) == 0, "solve power+mech");
+    CHECK(out.valid == 1u, "power+mech valid");
+    CHECK(out.power_w <= 5.0f + 2e-2f, "power+mech within limit");
+    CheckConstraints("power+mech", &in, &out, 1e-2f, 2e-2f);
+}
+
+static void TestDegenerate(void)
+{
+    LibChassisTorqueAllocConfig_s cfg;
+    LibChassisTorqueAllocInput_s in;
+    LibChassisTorqueAllocOutput_s out;
+    const float n_all[4] = {34.3f, 34.3f, 34.3f, 34.3f};
+    const float n_zero[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+    const float n_one[4] = {34.3f, 0.0f, 0.0f, 0.0f};
+
+    TestConfig(&cfg);
+    CHECK(LibChassisTorqueAllocInit(&cfg) == 0, "init degenerate");
+
+    /* 全零法向力：所有轮力=0，kxy=0 */
+    TestInput(&in, n_zero, 20.0f, 0.0f, 0.0f);
+    CHECK(LibChassisTorqueAllocSolve(&in, &out) == 0, "solve all-zero N");
+    CHECK(out.valid == 1u, "all-zero N valid");
+    CHECK(fabsf(out.k_xy) < 1e-4f && fabsf(out.k_z - 1.0f) < 1e-3f,
+          "all-zero N kxy=0 kz=1");
+    for (uint8_t i = 0u; i < 4u; i++)
+    {
+        CHECK(fabsf(out.radial_force_n[i]) < 1e-4f &&
+                  fabsf(out.lateral_force_n[i]) < 1e-4f,
+              "all-zero N forces zero");
+    }
+
+    /* 零需求：k 取满，力为 0 */
+    TestInput(&in, n_all, 0.0f, 0.0f, 0.0f);
+    CHECK(LibChassisTorqueAllocSolve(&in, &out) == 0, "solve zero demand");
+    CHECK(fabsf(out.k_xy - 1.0f) < 1e-4f && fabsf(out.k_z - 1.0f) < 1e-4f,
+          "zero demand k=1");
+
+    /* 单轮可用：无法满足任意 3 维需求，kxy 应被削到 0（或接近 0） */
+    TestInput(&in, n_one, 20.0f, 0.0f, 0.0f);
+    CHECK(LibChassisTorqueAllocSolve(&in, &out) == 0, "solve one wheel");
+    CHECK(out.valid == 1u, "one wheel valid");
+    CHECK(out.k_xy < 1e-3f, "one wheel kxy~0");
+}
+
+static void TestPureYawAndMisc(void)
+{
+    LibChassisTorqueAllocConfig_s cfg;
+    LibChassisTorqueAllocInput_s in;
+    LibChassisTorqueAllocOutput_s out;
+    const float n[4] = {34.3f, 34.3f, 34.3f, 34.3f};
+
+    TestConfig(&cfg);
+    CHECK(LibChassisTorqueAllocInit(&cfg) == 0, "init misc");
+
+    /* 纯横摆 */
+    TestInput(&in, n, 0.0f, 0.0f, 10.0f);
+    CHECK(LibChassisTorqueAllocSolve(&in, &out) == 0, "solve pure yaw");
+    CHECK(fabsf(out.k_xy - 1.0f) < 1e-3f && fabsf(out.k_z - 1.0f) < 1e-3f,
+          "pure yaw k=1");
+    CHECK(fabsf(out.wrench_mz_nm - 10.0f) < 2e-2f, "pure yaw moment restored");
+    CheckConstraints("pure yaw", &in, &out, 1e-2f, 2e-2f);
+
+    /* 无横摆需求，摩擦限制 */
+    TestInput(&in, n, 200.0f, 50.0f, 0.0f);
+    CHECK(LibChassisTorqueAllocSolve(&in, &out) == 0, "solve zero Mz");
+    CHECK(fabsf(out.k_z - 1.0f) < 1e-3f, "zero Mz kz=1");
+    CHECK(fabsf(out.wrench_mz_nm) < 2e-2f, "zero Mz moment ~0");
+    CheckConstraints("zero Mz", &in, &out, 1e-2f, 2e-2f);
+
+    /* 角度注入：45° 舵角 */
+    TestInput(&in, n, 50.0f, 0.0f, 0.0f);
+    for (uint8_t i = 0u; i < 4u; i++)
+    {
+        in.steer_angle_rad[i] = TEST_PI * 0.25f;
+    }
+    CHECK(LibChassisTorqueAllocSolve(&in, &out) == 0, "solve 45deg");
+    CHECK(out.valid == 1u, "45deg valid");
+    CheckConstraints("45deg", &in, &out, 1e-2f, 2e-2f);
+}
+
+static uint32_t s_rng = 0x12345678u;
+
+static float RandUnit(void)
+{
+    s_rng ^= s_rng << 13u;
+    s_rng ^= s_rng >> 17u;
+    s_rng ^= s_rng << 5u;
+    return (float)((s_rng >> 8u) & 0xFFFFu) / 65535.0f;
+}
+
+static float RandRange(float lo, float hi)
+{
+    return lo + (hi - lo) * RandUnit();
+}
+
+static void TestRandom(float joint_yaw_weight)
+{
+    LibChassisTorqueAllocConfig_s cfg;
+    LibChassisTorqueAllocInput_s in;
+    LibChassisTorqueAllocOutput_s out;
+    int fails = 0;
+    int nonconv = 0;
+    int total = 0;
+    int fails_force = 0;
+    int fails_torque = 0;
+    int fails_power = 0;
+    int fails_wrench = 0;
+
+    TestConfig(&cfg);
+    cfg.joint_yaw_weight = joint_yaw_weight;
+    if (joint_yaw_weight > 0.0f)
+    {
+        cfg.max_iter = TEST_JOINT_MAX_ITER;
+    }
+    CHECK(LibChassisTorqueAllocInit(&cfg) == 0, "init random");
+
+    for (int k = 0; k < (int)TEST_RANDOM_CASES; k++)
+    {
+        float n[4];
+        for (uint8_t i = 0u; i < 4u; i++)
+        {
+            n[i] = RandRange(0.0f, 60.0f);
+            if (RandUnit() < 0.1f)
+            {
+                n[i] = 0.0f;
+            }
+        }
+        TestInput(&in, n, RandRange(-300.0f, 300.0f),
+                  RandRange(-300.0f, 300.0f), RandRange(-150.0f, 150.0f));
+        for (uint8_t i = 0u; i < 4u; i++)
+        {
+            in.steer_angle_rad[i] = RandRange(-TEST_PI, TEST_PI);
+        }
+        in.power_enable = 1u;
+        in.power_limit_w = powf(10.0f, RandRange(-1.0f, 3.0f));
+        for (uint8_t i = 0u; i < 4u; i++)
+        {
+            in.k3_w_per_nm2[i] = RandRange(0.0f, 0.02f);
+            in.k_mech_w_per_n[i] = (joint_yaw_weight > 0.0f) ? RandRange(-5.0f, 5.0f) : 0.0f;
+        }
+
+        if (LibChassisTorqueAllocSolve(&in, &out) != 0)
+        {
+            fails++;
+            continue;
+        }
+        total++;
+        if (joint_yaw_weight > 0.0f)
+        {
+            CHECK(out.iterations[0] <= TEST_JOINT_MAX_ITER && out.iterations[1] == 0u &&
+                  out.iterations[2] == 0u && out.retry_count == 0u, "joint iteration limit");
+        }
+        if (out.converged == 0u)
+        {
+            nonconv++;
+            if (nonconv <= 5)
+            {
+                printf("nonconv case %d: fb=%u conv=%u k=(%.4f,%.4f) raw=(%.4f,%.4f) retry=%u it=%u/%u/%u\n", k, (unsigned)out.fallback, (unsigned)out.converged, (double)out.k_xy, (double)out.k_z, (double)out.k_xy_raw, (double)out.k_z_raw, (unsigned)out.retry_count, (unsigned)out.iterations[0], (unsigned)out.iterations[1], (unsigned)out.iterations[2]);
+                printf("  N=%.3f %.3f %.3f %.3f W=%.3f %.3f %.3f P=%.4f th=%.3f %.3f %.3f %.3f k3=%.5f %.5f %.5f %.5f\n", (double)n[0], (double)n[1], (double)n[2], (double)n[3], (double)in.wrench_fx_n, (double)in.wrench_fy_n, (double)in.wrench_mz_nm, (double)in.power_limit_w, (double)in.steer_angle_rad[0], (double)in.steer_angle_rad[1], (double)in.steer_angle_rad[2], (double)in.steer_angle_rad[3], (double)in.k3_w_per_nm2[0], (double)in.k3_w_per_nm2[1], (double)in.k3_w_per_nm2[2], (double)in.k3_w_per_nm2[3]);
+            }
+        }
+        for (uint8_t i = 0u; i < 4u; i++)
+        {
+            const float n_i = (n[i] > 0.0f) ? n[i] : 0.0f;
+            const float force = hypotf(out.radial_force_n[i], out.lateral_force_n[i]);
+            if (force > TEST_MU * n_i + 2e-2f)
+            {
+                fails++;
+                fails_force++;
+                if (fails_force <= 3)
+                {
+                    printf("rand force fail %d wheel %u: %.4f > %.4f\n", k, (unsigned)i, (double)force, (double)(TEST_MU * n_i));
+                }
+                break;
+            }
+            if (fabsf(out.radial_force_n[i] * TEST_RADIUS) > TEST_TORQUE_MAX + 2e-2f)
+            {
+                fails++;
+                fails_torque++;
+                break;
+            }
+        }
+        if (out.power_model_valid != 0u)
+        {
+            if (out.power_w > in.power_limit_w + 5e-2f)
+            {
+                fails++;
+                fails_power++;
+                if (fails_power <= 3)
+                {
+                    printf("rand power fail %d: %.4f > %.4f\n", k, (double)out.power_w, (double)in.power_limit_w);
+                }
+            }
+        }
+        if (fabsf(out.wrench_fx_n - out.k_xy * in.wrench_fx_n) > 5e-2f ||
+            fabsf(out.wrench_fy_n - out.k_xy * in.wrench_fy_n) > 5e-2f ||
+            fabsf(out.wrench_mz_nm - out.k_z * in.wrench_mz_nm) > 5e-2f)
+        {
+            fails++;
+            fails_wrench++;
+            if (fails_wrench <= 3)
+            {
+                printf("rand wrench fail %d: out=(%.3f,%.3f,%.3f) want=(%.3f,%.3f,%.3f) k=(%.4f,%.4f)\n", k,
+                       (double)out.wrench_fx_n, (double)out.wrench_fy_n, (double)out.wrench_mz_nm,
+                       (double)(out.k_xy * in.wrench_fx_n), (double)(out.k_xy * in.wrench_fy_n), (double)(out.k_z * in.wrench_mz_nm),
+                       (double)out.k_xy, (double)out.k_z);
+                printf("  fb=%u conv=%u it=%u/%u/%u power=%.6f/%.6f active=%u pmodel=%u masks=%u/%u\n", (unsigned)out.fallback, (unsigned)out.converged, (unsigned)out.iterations[0], (unsigned)out.iterations[1], (unsigned)out.iterations[2], (double)out.power_w, (double)in.power_limit_w, (unsigned)out.power_constraint_active, (unsigned)out.power_model_valid, (unsigned)out.radial_fixed_mask, (unsigned)out.lateral_fixed_mask);
+                printf("  input N=%.9g %.9g %.9g %.9g W=%.9g %.9g %.9g P=%.9g th=%.9g %.9g %.9g %.9g k3=%.9g %.9g %.9g %.9g\n",
+                       (double)n[0], (double)n[1], (double)n[2], (double)n[3],
+                       (double)in.wrench_fx_n, (double)in.wrench_fy_n, (double)in.wrench_mz_nm,
+                       (double)in.power_limit_w,
+                       (double)in.steer_angle_rad[0], (double)in.steer_angle_rad[1],
+                       (double)in.steer_angle_rad[2], (double)in.steer_angle_rad[3],
+                       (double)in.k3_w_per_nm2[0], (double)in.k3_w_per_nm2[1],
+                       (double)in.k3_w_per_nm2[2], (double)in.k3_w_per_nm2[3]);
+            }
+        }
+    }
+
+    printf("random (%s): %d solved, %d non-converged, %d failures (force %d torque %d power %d wrench %d)\n",
+           (joint_yaw_weight > 0.0f) ? "joint" : "priority", total, nonconv, fails,
+           fails_force, fails_torque, fails_power, fails_wrench);
+    CHECK(fails == 0, "random stress no failures");
+    CHECK(nonconv <= (TEST_RANDOM_CASES / 10), "random stress float fallback <= 10%");
+}
+
+static void TestTorqueLimited(void)
+{
+    LibChassisTorqueAllocConfig_s cfg;
+    LibChassisTorqueAllocInput_s in;
+    LibChassisTorqueAllocOutput_s out;
+    const float n[4] = {34.3f, 34.3f, 34.3f, 34.3f};
+
+    TestConfig(&cfg);
+    cfg.torque_max_nm[0] = 0.0f;
+    CHECK(LibChassisTorqueAllocInit(&cfg) == 0, "init torque-limited");
+    TestInput(&in, n, 20.0f, 0.0f, 3.0f);
+    CHECK(LibChassisTorqueAllocSolve(&in, &out) == 0, "solve torque-limited");
+    CHECK(out.valid == 1u, "torque-limited valid");
+    CHECK(fabsf(out.radial_force_n[0]) < 1e-3f, "torque-limited wheel radial=0");
+    CheckConstraints("torque-limited", &in, &out, 1e-2f, 2e-2f);
+}
+
+static void TestPowerZero(void)
+{
+    LibChassisTorqueAllocConfig_s cfg;
+    LibChassisTorqueAllocInput_s in;
+    LibChassisTorqueAllocOutput_s out;
+    const float n[4] = {34.3f, 34.3f, 34.3f, 34.3f};
+
+    TestConfig(&cfg);
+    CHECK(LibChassisTorqueAllocInit(&cfg) == 0, "init power-zero");
+    TestInput(&in, n, 0.0f, 0.0f, 20.0f);
+    in.power_enable = 1u;
+    in.power_limit_w = 0.0f;
+    for (uint8_t i = 0u; i < 4u; i++)
+    {
+        in.k3_w_per_nm2[i] = 0.004f / (TEST_RADIUS * TEST_RADIUS);
+    }
+    CHECK(LibChassisTorqueAllocSolve(&in, &out) == 0, "solve power-zero");
+    CHECK(out.valid == 1u && out.converged == 1u, "power-zero valid/converged");
+    CHECK(out.power_constraint_active == 1u, "power-zero active");
+    for (uint8_t i = 0u; i < 4u; i++)
+    {
+        CHECK(fabsf(out.radial_force_n[i]) < 5e-3f, "power-zero radial force~0");
+    }
+    CHECK(out.k_xy > 0.99f, "power-zero kxy=1");
+    CHECK(out.k_z > 0.70f && out.k_z < 0.76f, "power-zero yaw limit");
+    CheckConstraints("power-zero", &in, &out, 2e-2f, 2e-2f);
+
+    /* 负功率预算：保守地禁止耗功率的径向力，并置诊断位 */
+    in.power_limit_w = -1.0f;
+    CHECK(LibChassisTorqueAllocSolve(&in, &out) == 0, "solve negative power budget");
+    CHECK(out.power_budget_negative == 1u, "negative power budget flag");
+    CHECK(out.k_z > 0.70f && out.k_z < 0.76f, "negative power budget still lateral yaw");
+}
+
+static void TestPriority(void)
+{
+    LibChassisTorqueAllocConfig_s cfg;
+    LibChassisTorqueAllocInput_s in;
+    LibChassisTorqueAllocOutput_s out;
+    const float n[4] = {34.3f, 34.3f, 34.3f, 34.3f};
+
+    TestConfig(&cfg);
+    CHECK(LibChassisTorqueAllocInit(&cfg) == 0, "init priority");
+
+    /* 平移已到摩擦极限、同时要求很大横摆：第一优先的 kx 不应为横摆让步 */
+    TestInput(&in, n, 200.0f, 0.0f, 50.0f);
+    CHECK(LibChassisTorqueAllocSolve(&in, &out) == 0, "solve priority translate first");
+    CHECK(out.valid == 1u && out.converged == 1u, "priority translate converged");
+    CHECK(fabsf(out.k_xy_raw - 0.4802f) < 2e-3f, "priority kxy raw is translation limit");
+    CHECK(out.k_xy <= out.k_xy_raw + 1e-4f, "priority final kxy <= raw");
+    CHECK(out.k_z_raw < 0.05f, "priority kz only uses leftover");
+    CheckConstraints("priority translate", &in, &out, 2e-2f, 2e-2f);
+
+    /* 纯横摆：kxy=1，kz 尽量大 */
+    TestInput(&in, n, 0.0f, 0.0f, 30.0f);
+    CHECK(LibChassisTorqueAllocSolve(&in, &out) == 0, "solve priority pure yaw");
+    CHECK(fabsf(out.k_xy_raw - 1.0f) < 1e-3f, "priority pure yaw kxy=1");
+    CHECK(fabsf(out.k_z_raw - 0.6950f) < 3e-3f, "priority pure yaw kz limit");
+    CheckConstraints("priority yaw", &in, &out, 2e-2f, 2e-2f);
+}
+
+static void TestPowerModelInvalid(void)
+{
+    LibChassisTorqueAllocConfig_s cfg;
+    LibChassisTorqueAllocInput_s in;
+    LibChassisTorqueAllocOutput_s out;
+    const float n[4] = {34.3f, 34.3f, 34.3f, 34.3f};
+
+    TestConfig(&cfg);
+    CHECK(LibChassisTorqueAllocInit(&cfg) == 0, "init power-invalid");
+    TestInput(&in, n, 20.0f, 0.0f, 3.0f);
+    in.power_enable = 1u;
+    in.power_limit_w = NAN;
+    CHECK(LibChassisTorqueAllocSolve(&in, &out) == 0, "solve invalid power model");
+    CHECK(out.valid == 1u, "invalid power model still allocates");
+    CHECK(out.power_model_valid == 0u && out.power_constraint_active == 0u,
+          "invalid power model flags");
+}
+
+static void TestInvalid(void)
+{
+    LibChassisTorqueAllocConfig_s cfg;
+    LibChassisTorqueAllocInput_s in;
+    LibChassisTorqueAllocOutput_s out;
+    const float n[4] = {34.3f, 34.3f, 34.3f, 34.3f};
+
+    TestConfig(&cfg);
+    CHECK(LibChassisTorqueAllocInit(&cfg) == 0, "init invalid");
+    TestInput(&in, n, 1.0f, 2.0f, 3.0f);
+    CHECK(LibChassisTorqueAllocSolve(NULL, &out) < 0, "null input rejected");
+    CHECK(LibChassisTorqueAllocSolve(&in, NULL) < 0, "null output rejected");
+    in.wrench_fx_n = NAN;
+    CHECK(LibChassisTorqueAllocSolve(&in, &out) < 0, "NaN wrench rejected");
+}
+
+int main(void)
+{
+    TestBuildChassis();
+    TestNominal();
+    TestFrictionLimited();
+    TestSolveBudget();
+    TestJoint();
+    TestPowerLimited();
+    TestDegenerate();
+    TestPureYawAndMisc();
+    TestTorqueLimited();
+    TestPowerZero();
+    TestPriority();
+    TestPowerModelInvalid();
+    TestRandom(0.0f);
+    TestRandom(0.5f);
+    TestInvalid();
+
+    printf("lib_chassis_torque_alloc_test: %d checks, %d failures\n", g_checks, g_fails);
+    return (g_fails == 0) ? 0 : 1;
+}
