@@ -58,6 +58,56 @@ static const Daemon_ActionTable_s s_daemon_actions = {
     .action[DAEMON_FAULT_BUZZER_EMERGENCY] = AlarmEmergency,
 };
 
+/* 底盘状态提示音：Buzzer API 必须与 BuzzerTask 在同一个任务里调用（本工程是
+ * daemon 1ms 任务），所以这里只读底盘状态快照并做边沿判断，不直接在底盘 2ms
+ * 任务里碰蜂鸣器。
+ *   开机   MUSIC_EFFECT_STARTUP   低优先级上行琶音
+ *   使能   MUSIC_EFFECT_OK        低优先级“叮咚”
+ *   失能   MUSIC_EFFECT_POWEROFF  低优先级下行三连音
+ *   设备掉线 MUSIC_EFFECT_ALARM   高优先级三短音
+ * 设备范围：8 个电机、BMI088 IMU、云台 comm；任一位从在线 1→0 就提示。
+ * 掉线通常同时引起失能，此时高优先级会压住低优先级失能音，避免两段重叠。
+ * 每个掉线边沿响一次，不循环；开机只响一次。 */
+static uint8_t s_chassis_buzzer_init;
+static uint8_t s_chassis_buzzer_prev_enabled;
+static uint16_t s_chassis_buzzer_prev_online_mask;
+
+static void ChassisStatusBuzzerPoll(void)
+{
+    const uint8_t enabled = AppChassisIsEnabled();
+    const uint16_t online_mask = AppChassisGetDeviceOnlineMask();
+
+    if (s_chassis_buzzer_init == 0u)
+    {
+        s_chassis_buzzer_init = 1u;
+        s_chassis_buzzer_prev_enabled = enabled;
+        s_chassis_buzzer_prev_online_mask = online_mask;
+        (void)BuzzerPlay(&g_buzzer, &MUSIC_EFFECT_STARTUP, BUZZER_PRIO_LOW, 1.0f);
+        return;
+    }
+
+    const uint16_t lost_mask = (uint16_t)(s_chassis_buzzer_prev_online_mask & (uint16_t)(~online_mask));
+    if (lost_mask != 0u)
+    {
+        BSPLOG(&g_app_log, LOG_LEVEL_WARNING, "chassis device offline mask=0x%03X", (unsigned)lost_mask);
+        /* 丢掉被挂起的低优先级提示音，避免掉线报警结束后又把旧的开机/使能音续播。 */
+        BuzzerStopMusic(&g_buzzer);
+        (void)BuzzerPlay(&g_buzzer, &MUSIC_EFFECT_ALARM, BUZZER_PRIO_HIGH, 1.0f);
+    }
+
+    if ((s_chassis_buzzer_prev_enabled == 0u) && (enabled != 0u))
+    {
+        (void)BuzzerPlay(&g_buzzer, &MUSIC_EFFECT_OK, BUZZER_PRIO_LOW, 1.0f);
+    }
+    else if ((s_chassis_buzzer_prev_enabled != 0u) && (enabled == 0u))
+    {
+        (void)BuzzerPlay(&g_buzzer, &MUSIC_EFFECT_POWEROFF, BUZZER_PRIO_LOW, 1.0f);
+    }
+
+    s_chassis_buzzer_prev_enabled = enabled;
+    s_chassis_buzzer_prev_online_mask = online_mask;
+}
+
 // 任务STACK大小
 #define CHASSIS_STACK_SIZE 1024
 #define DAEMON_STACK_SIZE 512
@@ -75,6 +125,7 @@ static void AppDaemonRun(float dt, uint64_t time_stamp)
 {
     (void)dt;
     (void)time_stamp;
+    ChassisStatusBuzzerPoll();
     DaemonTask();
     BuzzerTask(&g_buzzer); // 节拍推进与 daemon 同任务（DAEMON_FREQ_MS = 1ms）
 }

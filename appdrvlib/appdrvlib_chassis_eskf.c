@@ -566,3 +566,17 @@ AppDrvLibChassisEskfData_s AppDrvLibChassisEskfGetData(const AppDrvLibChassisEsk
         d = inst->data;
     return d;
 }
+
+#ifndef APP_DRVLIB_CHASSIS_ESKF_HOST_TEST
+uint8_t AppDrvLibChassisEskfIsImuOnline(const AppDrvLibChassisEskfInstance_s *inst)
+{
+    (void)inst;
+    return DaemonIsOnline(s_bmi088_imu.daemon);
+}
+#else
+uint8_t AppDrvLibChassisEskfIsImuOnline(const AppDrvLibChassisEskfInstance_s *inst)
+{
+    (void)inst;
+    return 1u;
+}
+#endif

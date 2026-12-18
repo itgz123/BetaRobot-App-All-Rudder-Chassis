@@ -1772,6 +1772,44 @@ static void __attribute__((unused)) ChassisVofaRlsSend(void)
 /*============================================
  *              对外接口
  *============================================*/
+uint16_t AppChassisGetDeviceOnlineMask(void)
+{
+    uint16_t mask = 0u;
+    for (uint8_t i = 0u; i < (uint8_t)APP_WHEEL_NUM; i++)
+    {
+        if ((s_wheel_motors[i] != NULL) && (s_wheel_motors[i]->daemon != NULL) && (DaemonIsOnline(s_wheel_motors[i]->daemon) != 0u))
+        {
+            mask |= (uint16_t)(1u << i);
+        }
+    }
+    for (uint8_t i = 0u; i < (uint8_t)APP_STEER_NUM; i++)
+    {
+        if ((s_steer_motors[i] != NULL) && (s_steer_motors[i]->daemon != NULL) && (DaemonIsOnline(s_steer_motors[i]->daemon) != 0u))
+        {
+            mask |= (uint16_t)(1u << (4u + i));
+        }
+    }
+    if (AppDrvLibChassisEskfIsImuOnline(&g_chassis_eskf) != 0u)
+    {
+        mask |= (uint16_t)APP_CHASSIS_ONLINE_BIT_IMU;
+    }
+    if (ChassisCommIsOnline() != 0u)
+    {
+        mask |= (uint16_t)APP_CHASSIS_ONLINE_BIT_COMM;
+    }
+    return mask;
+}
+
+uint8_t AppChassisIsEnabled(void)
+{
+    return g_chassis_enabled;
+}
+
+uint8_t AppChassisIsCommOnline(void)
+{
+    return g_chassis_comm_online;
+}
+
 void AppChassisInit(void)
 {
     g_chassis_comm_online = 0u;

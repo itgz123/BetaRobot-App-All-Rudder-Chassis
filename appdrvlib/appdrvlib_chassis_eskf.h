@@ -245,6 +245,8 @@ void AppDrvLibChassisEskfUpdate(AppDrvLibChassisEskfInstance_s *inst, const AppD
  * 输入只需轮子/正解/Fn_static；IMU 字段会被内部数据覆盖。 */
 void AppDrvLibChassisEskfUpdateWithImu(AppDrvLibChassisEskfInstance_s *inst, const AppDrvLibChassisEskfInput_s *in, float dt_s);
 AppDrvLibChassisEskfData_s AppDrvLibChassisEskfGetData(const AppDrvLibChassisEskfInstance_s *inst);
+/* BMI088 通信在线状态（drv_daemon 判据）：只有固件路径有效；主机测试桩恒在线。 */
+uint8_t AppDrvLibChassisEskfIsImuOnline(const AppDrvLibChassisEskfInstance_s *inst);
 
 #ifdef __cplusplus
 }

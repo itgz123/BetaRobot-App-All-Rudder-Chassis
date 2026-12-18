@@ -145,6 +145,19 @@ data/<YYYYMMDD>_<测试名>/
 - 调参前后的参数都要落盘，方便回滚。
 - 不要把 `data/4/vofa+.csv` 这种历史文件覆盖成新数据；要新建批次目录。
 
+### 1.6 蜂鸣器状态提示音
+
+底盘蜂鸣器提示音由 app 层（daemon 1ms 任务）统一播放，使用 `lib_music_simple` 的提示音：
+
+| 事件 | 音效 | 优先级 | 触发条件 |
+|---|---|---|---|
+| 开机 | `MUSIC_EFFECT_STARTUP`（上行琶音） | 低 | daemon 任务首拍，只响一次 |
+| 使能 | `MUSIC_EFFECT_OK`（上行两音） | 低 | `g_chassis_enabled` 0→1 |
+| 失能 | `MUSIC_EFFECT_POWEROFF`（下行三连音） | 低 | `g_chassis_enabled` 1→0 |
+| 设备掉线 | `MUSIC_EFFECT_ALARM`（三短音） | 高 | 位置掩码任一位 1→0：8 个电机 / BMI088 IMU / 云台 comm；每个掉线边沿提示一次，不循环 |
+
+实现位置：`app/app.c` 的 `ChassisStatusBuzzerPoll()`；底盘控制任务通过 `AppChassisIsEnabled()` / `AppChassisGetDeviceOnlineMask()` 提供状态快照，不跨任务调用蜂鸣器。`AppChassisGetDeviceOnlineMask()` 位定义：bit0~3 轮向 LF/LB/RB/RF，bit4~7 舵向 LF/LB/RB/RF，bit8 BMI088 IMU，bit9 云台 comm。当前监控这 10 路；超级电容和 Yaw DM4310 未纳入本次提示范围。掉线通常同时导致失能，此时高优先级掉线音会丢弃/压住低优先级提示音，避免两段重叠。
+
 ---
 
 ## 2. 阶段 1：测量（先做，10~30 分钟）
@@ -669,6 +682,7 @@ python3 analyze_rls.py
 - [ ] 轮子/舵机安装、转向零位、轮向方向、CAN ID 与总线负载
 - [ ] 电池/超级电容/急停/限幅；架空时先确认轮子转向正确
 - [ ] 读一遍 `robot_def.h` 的几何/减速比/质量/零位/方向
+- [ ] 确认蜂鸣器：开机/使能/失能四种提示音，以及任一电机/IMU/comm 掉线提示
 
 ### B. 测量
 
