@@ -328,8 +328,15 @@
 #define APP_CHASSIS_YAW_ANGLE_DEADZONE 0.034906585f // 2°
 
 /* 小陀螺模式：不对齐云台 yaw，底盘按固定角速度自转 (rad/s，逆时针为正)。
- * 想反方向就填负值；实车按轮胎/电机能力调，4 rad/s ≈ 0.64 r/s。 */
-#define APP_CHASSIS_GYRO_W 6.0f
+ * 想反方向就填负值；当前命令 10.0，实际运行时再按下面物理上限限幅。
+ * 物理上限（v=0）：w <= 0.8 * R*w_3508/rcorner，同时 w <= w_6020；
+ *   R=CHASSIS_WHEEL_RADIUS，w_3508 用 3508 额定 9085rpm 减速后约 60rad/s（空载 9400rpm 约 62.4rad/s，仅作参考），
+ *   w_6020 用 6020 空载 320rpm≈33rad/s；6020 不是瓶颈。 */
+#define APP_CHASSIS_GYRO_W 10.0f
+/* 轮速上限留 20% 余量：w*r_corner + v <= 0.8 * R * w_3508。 */
+#define APP_CHASSIS_WHEEL_SPEED_LIMIT_SCALE 0.7f
+#define APP_CHASSIS_GYRO_W_MAX \
+    (MIN(APP_CHASSIS_WHEEL_SPEED_LIMIT_SCALE * CHASSIS_WHEEL_RADIUS * CHASSIS_WHEEL_RATED_RADPS / CHASSIS_CORNER_RADIUS, GM6020_NO_LOAD_RADPS))
 
 /* 整车变速旋转自动激励（Jz 辨识用）：
  *   w_cmd = AMP_RADPS * sin(2π · FREQ_HZ · t)，vx/vy 强制 0，绕过 yaw 角度外环；
@@ -368,8 +375,9 @@
 /* ---- QP 力分配 ---- */
 /* 摩擦圆半径 μ·N；N 由静态质量分布 + 加速度载荷转移、再乘 ESKF 置信度得到。 */
 #define APP_CHASSIS_QP_MU 0.7f
-/* 单轮驱动行力上限：M3508 20A × Kt 0.02Nm/A × gear 15.7647 / R 0.05025m ≈ 125.5N */
-#define APP_CHASSIS_QP_WHEEL_FORCE_MAX_N 125.5f
+/* 单轮驱动行力上限：M3508 20A × Kt × gear / R ≈ 125.5N */
+#define APP_CHASSIS_QP_WHEEL_FORCE_MAX_N \
+    (M3508_MAX_CURRENT_A * APP_WHEEL_TORQUE_CONSTANT * APP_WHEEL_GEAR_RATIO / CHASSIS_WHEEL_RADIUS)
 /* 1 = 用 ESKF 滤波后的车体系加速度做载荷转移；0 = 只用静态支持力 */
 #define APP_CHASSIS_QP_LOAD_TRANSFER 1u
 

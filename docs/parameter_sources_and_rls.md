@@ -1,12 +1,12 @@
 # robot_def.h / app_parameter.h / app_rls_parameter.h 参数来源与 RLS 辨识依赖
 
-> 基线：`app/all_rudder_chassis/robot_def.h`、`app/all_rudder_chassis/app_parameter.h`、`app/all_rudder_chassis/app_rls_parameter.h`，2026-12-17 当前代码。
+> 基线：`app/all_rudder_chassis/robot_def.h`、`app/all_rudder_chassis/app_parameter.h`、`app/all_rudder_chassis/app_rls_parameter.h`，2026-12-18 当前代码。
 >
 > 本文只做参数台账和 RLS 依赖说明，不改控制代码。来源判断以代码注释、原有标定/辨识记录为依据；没有明确证据的项标记为 `CONFIRM`（需要机械/整车侧确认），不做猜测。
 >
-> 覆盖核对：`robot_def.h` 的 68 个 `#define`、`app_parameter.h` 的 152 个 `#define`、`app_rls_parameter.h` 的 22 个 `#define`（均含 include guard）已逐项核对；参数表不含 3 个 include guard，共 239 项。
+> 覆盖核对：`robot_def.h` 的 76 个 `#define`、`app_parameter.h` 的 154 个 `#define`、`app_rls_parameter.h` 的 22 个 `#define`（均含 include guard）已逐项核对；参数表不含 3 个 include guard，共 249 项。
 >
-> 需要逐项填写“来源”的扁平表见 [parameter_source_table.md](parameter_source_table.md)（239 项，来源已填并按来源分区），同内容 CSV 见 [parameter_source_table.csv](parameter_source_table.csv)；当前硬件下的数据/RLS 可用性见 [rls_plan_and_data_analysis.md](rls_plan_and_data_analysis.md)；调参顺序、激励工况和脚本见 [tuning_guide.md](tuning_guide.md)。
+> 需要逐项填写“来源”的扁平表见 [parameter_source_table.md](parameter_source_table.md)（249 项，来源已填并按来源分区），同内容 CSV 见 [parameter_source_table.csv](parameter_source_table.csv)；当前硬件下的数据/RLS 可用性见 [rls_plan_and_data_analysis.md](rls_plan_and_data_analysis.md)；调参顺序、激励工况和脚本见 [tuning_guide.md](tuning_guide.md)。
 
 ## 0. 分类标签
 
@@ -48,6 +48,8 @@
 | `APP_STEER_GEAR_RATIO` | 1.0 | 注释“GM6020 直驱” | SW 已确认 |
 | `APP_CHASSIS_MASS_LF`、`APP_CHASSIS_MASS_LB`、`APP_CHASSIS_MASS_RB`、`APP_CHASSIS_MASS_RF`、`APP_CHASSIS_MASS_ALL` | 每轮 3.5 kg，总 14 kg | 注释“四轮静态质量分布，总质量 14kg”；当前用于质量前馈和静态 N 回退 | SW 已确认；3.5 kg/轮、总 14 kg 来自 SW 质量属性；称重尚未接入 |
 | `APP_WHEEL_TORQUE_CONSTANT` | 0.02 Nm/A（电机侧） | 注释“当前电机手册值 0.02，不是 M3508 默认 0.3”；轮侧等效约 0.315 Nm/A | 非 SW；手册值/待确认是否做功率 RLS |
+| `M3508_MAX_CURRENT_A`、`M3508_NO_LOAD_SPEED_RPM`、`M3508_RATED_SPEED_RPM`、`GM6020_NO_LOAD_SPEED_RPM` | 20A / 9400rpm / 9085rpm / 320rpm | 用于 QP 单轮力上限和小陀螺速度限幅 | 官方手册/硬件规格 |
+| `CHASSIS_CORNER_RADIUS`、`CHASSIS_WHEEL_RATED_RADPS`、`CHASSIS_WHEEL_NO_LOAD_RADPS`、`GM6020_NO_LOAD_RADPS` | 约 0.21708m / 60.35rad/s / 62.44rad/s / 33.5rad/s | 由半长/宽、轮径、减速比、电机 rpm 派生；QP 和小陀螺限幅用 | 派生（不是独立参数） |
 | `APP_IMU_GYRO_BIAS_X/Y/Z` | -0.000864 / +0.005120 / -0.001384 rad/s | `data/1/analysis/chassis_calibration_2026-12-14.md`：20~88 s、15.13 ℃ 静止均值；温差 1.88 ℃，温漂未拟合 | 非 SW；MEAS 静标值；后续是否复标/纳入温漂拟合待定 |
 
 > 轮径/尺度仍是下一步 RLS 的高优先级前置项：`lever_arm_2026-12-14.md` 记录了“轮速正解 yaw 比 IMU 陀螺 z 低约 7%”；`data/6` 干净变速旋转/原位小陀螺的 `w_imu/w_fwd3` RMS 比约 **1.09**，说明约 9% 的尺度差仍在。当前轮径来源已确认 SW，但当前代码 0.05025 与历史备份的 105mm/0.0525、0.053846 仍未在数值上统一；9% 需用已知角度旋转标定为 IMU 尺度/有效滚动半径/传动，不能直接改轮径掩盖。这个 9% 会直接影响轮速、Kt/力换算、摩擦/惯量 RLS 的回归量。
@@ -202,13 +204,15 @@
 | `APP_CHASSIS_W_KP`、`APP_CHASSIS_W_KI`、`APP_CHASSIS_W_I_LIMIT` | 20 / 5 / 15 | `TUNE` | yaw 内环 PID；注释说“从 20/5 降到 10/2”，当前宏值仍是 20/5 | 手动/旧车；需确认；非 RLS |
 | `APP_CHASSIS_VXY_DEADBAND`、`APP_CHASSIS_VXY_OUT_LPF_RC`、`APP_CHASSIS_W_OUT_LPF_RC` | 0.02 / 0.02 / 0.02 | `TUNE` | 速度/角速度死区与输出 LPF | 手动 |
 | `APP_CHASSIS_YAW_ANGLE_KP`、`APP_CHASSIS_YAW_ANGLE_KI`、`APP_CHASSIS_YAW_ANGLE_KD`、`APP_CHASSIS_YAW_ANGLE_I_LIMIT`、`APP_CHASSIS_YAW_ANGLE_OUT_MAX`、`APP_CHASSIS_YAW_ANGLE_DEADZONE` | 2 / 0 / 0 / 3.0 / 5.0 / 2° | `TUNE` | 外环角度 PID；外环 P-only；输出含前馈限幅；死区 | 手动；非 RLS |
-| `APP_CHASSIS_GYRO_W` | 6.0 | `TUNE` | 小陀螺固定角速度；注释写“4 rad/s 约 0.64 r/s”，当前宏值 6.0（注释与值不一致） | 手动；需确认；非 RLS |
+| `APP_CHASSIS_GYRO_W` | 10.0 | `TUNE` | 小陀螺固定指令；当前 10.0，运行时按 `APP_CHASSIS_GYRO_W_MAX` 和 v 动态限幅 | 手动；非 RLS |
+| `APP_CHASSIS_WHEEL_SPEED_LIMIT_SCALE` | 0.8 | `TUNE` | 轮速限幅余量系数：`w*r_corner+v <= 0.8*R*w_3508` | 手动；非 RLS |
+| `APP_CHASSIS_GYRO_W_MAX` | 约 11.18 | `CONST`（派生） | v=0 小陀螺上限（已乘0.8余量）：`0.8*R*w_3508_rated/r_corner`，并与 GM6020 空载 33.5rad/s 取小 | 由 `APP_CHASSIS_WHEEL_SPEED_LIMIT_SCALE`、`M3508_RATED_SPEED_RPM`、轮径、角点半径、减速比派生 |
 | `APP_CHASSIS_W_TEST_ENABLE`、`APP_CHASSIS_W_TEST_AMP_RADPS`、`APP_CHASSIS_W_TEST_FREQ_HZ` | 0 / 3.0 / 0.1 | `TUNE` | 整车变速旋转自动激励：`w_cmd=A·sin(2πft)`，vx/vy 强制 0，绕过 yaw 外环；位置范围 A/(πf)=9.55 rad≈1.52 圈（默认） | 用于 Jz 辨识；非 RLS；安全场地 |
 | `APP_CHASSIS_FVXY_MAX`、`APP_CHASSIS_MZ_MAX` | 502 / 109 | `CONST`/`HW`（派生） | 水平合力模长与 Mz 输出限幅；按 Kt/gear/R 推导的全车电机上限 | 与 `APP_WHEEL_TORQUE_CONSTANT`/轮径/减速比/电流上限联动；非 RLS |
 | `APP_CHASSIS_YAW_FB_TIMEOUT_US` | 100000 | `TUNE`/`CFG` | DM4310 yaw 反馈新鲜度窗口 | 安全配置 |
 | `CHASSIS_ALLOCATOR_COMPUTE_MIN_NORM`、`CHASSIS_ALLOCATOR_COMPUTE_QP`、`CHASSIS_ALLOCATOR_OUTPUT_MIN_NORM`、`CHASSIS_ALLOCATOR_OUTPUT_QP`、`CHASSIS_ALLOCATOR_OUTPUT_SELECT` | 1 / 1 / 0 / 1 / MIN_NORM | `CFG` | 两路都算、当前送电机最小范数、QP 只上 VOFA；QP 输出分支仍 #error | 测试配置；非 RLS |
 | `APP_CHASSIS_QP_MU` | 0.7 | `TUNE`/`RLS?` | QP 摩擦圆 μ；当前 4 轮共用；代码/注释未给来源 | 需确认手动假设还是 RLS；见 §2.2 |
-| `APP_CHASSIS_QP_WHEEL_FORCE_MAX_N` | 125.5 | `CONST`/`HW`（派生） | 由 M3508 20A × Kt 0.02 × gear / R=0.05025 得到；单轮驱动上限 | 与轮径/Kt/gear/电流上限联动，非独立参数 |
+| `APP_CHASSIS_QP_WHEEL_FORCE_MAX_N` | 125.5 | `CONST`/`HW`（派生） | 由 `M3508_MAX_CURRENT_A` × `APP_WHEEL_TORQUE_CONSTANT` × `APP_WHEEL_GEAR_RATIO` / `CHASSIS_WHEEL_RADIUS` 得到 | 与轮径/Kt/gear/电流上限联动，非独立参数 |
 | `APP_CHASSIS_QP_LOAD_TRANSFER` | 1 | `CFG` | 是否用 ESKF 加速度做载荷转移；当前打开；依赖 `CHASSIS_CG_HEIGHT`、质量 | 开关；质量已确认 SW；CG/称重待确认 |
 
 ---

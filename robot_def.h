@@ -32,6 +32,9 @@
 #define CHASSIS_HALF_LEN 0.1535f
 #define CHASSIS_HALF_WIDTH 0.1535f
 
+/* 四角到回转中心的距离 (m)，由半长/半宽计算（当前约 0.21708m）。 */
+#define CHASSIS_CORNER_RADIUS sqrtf(CHASSIS_HALF_LEN * CHASSIS_HALF_LEN + CHASSIS_HALF_WIDTH * CHASSIS_HALF_WIDTH)
+
 /* 驱动轮半径 (m)：正解/逆解与力分配的 τ↔F 换算都要用。
  * TODO 实测轮径后改这里（旧车按 0.05025）。 */
 #define CHASSIS_WHEEL_RADIUS 0.05025f
@@ -162,12 +165,25 @@
 /* GM6020 转矩常数：只用于反馈电流 → 扭矩；发送侧电压控制不经过它。 */
 #define APP_STEER_TORQUE_CONSTANT 0.741f
 
+/* 电机能力（手册/实测，用于电流/力限幅和小陀螺速度限幅）：
+ *   M3508/C620：20A 电流量程，额定 9085 rpm，空载 9400 rpm；
+ *   GM6020：空载 320 rpm。 */
+#define M3508_MAX_CURRENT_A 20.0f
+#define M3508_NO_LOAD_SPEED_RPM 9400.0f
+#define M3508_RATED_SPEED_RPM 9085.0f
+#define GM6020_NO_LOAD_SPEED_RPM 320.0f
+
 /*============================================
  *              减速比 / 质量 / 惯量 / 摩擦
  *============================================*/
 /* 机械减速比：电机侧 rad/s → 轮侧/舵轮侧 rad/s。 */
 #define APP_WHEEL_GEAR_RATIO (268.0f / 17.0f) // 自研减速箱
 #define APP_STEER_GEAR_RATIO 1.0f             // GM6020 直驱
+
+/* 由电机能力/减速比派生的轮端/舵端速度上限（不要在别处重复写数字）。 */
+#define CHASSIS_WHEEL_RATED_RADPS (RPM_TO_RADPS(M3508_RATED_SPEED_RPM) / APP_WHEEL_GEAR_RATIO)
+#define CHASSIS_WHEEL_NO_LOAD_RADPS (RPM_TO_RADPS(M3508_NO_LOAD_SPEED_RPM) / APP_WHEEL_GEAR_RATIO)
+#define GM6020_NO_LOAD_RADPS (RPM_TO_RADPS(GM6020_NO_LOAD_SPEED_RPM) / APP_STEER_GEAR_RATIO)
 
 /* 四轮静态质量分布 (kg)，总质量 = 14kg。质量前馈用总质量。 */
 #define APP_CHASSIS_MASS_LF 3.5f

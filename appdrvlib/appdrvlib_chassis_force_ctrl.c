@@ -401,6 +401,21 @@ int8_t AppDrvLibChassisForceCtrlInit(AppDrvLibChassisForceCtrlInstance_s *inst,
     return 0;
 }
 
+/* 底盘 w 指令限幅：w*r_corner + v <= APP_CHASSIS_WHEEL_SPEED_LIMIT_SCALE * R*w_3508。
+ * v 取指令平动速度模长；w_3508 取 M3508 额定转速减速后的轮端角速度；当前余量系数 0.8。
+ * 同时受 APP_CHASSIS_GYRO_W_MAX（含 GM6020 空载上限）约束。 */
+static void ControlApplyWheelSpeedLimit(AppDrvLibChassisForceCtrlData_s *d)
+{
+    const float v_mag = Lib_Math_Sqrt(d->vx_cmd * d->vx_cmd + d->vy_cmd * d->vy_cmd);
+    const float wheel_linear_max = APP_CHASSIS_WHEEL_SPEED_LIMIT_SCALE * CHASSIS_WHEEL_RADIUS * CHASSIS_WHEEL_RATED_RADPS;
+    float w_lim = (wheel_linear_max > v_mag) ? ((wheel_linear_max - v_mag) / CHASSIS_CORNER_RADIUS) : 0.0f;
+    if (w_lim > APP_CHASSIS_GYRO_W_MAX)
+    {
+        w_lim = APP_CHASSIS_GYRO_W_MAX;
+    }
+    d->w_cmd = Lib_Math_Clamp(d->w_cmd, -w_lim, w_lim);
+}
+
 void AppDrvLibChassisForceCtrlUpdateCommands(AppDrvLibChassisForceCtrlInstance_s *inst,
                                              const AppDrvLibChassisForceCtrlInput_s *in,
                                              float dt_s)
@@ -465,6 +480,7 @@ void AppDrvLibChassisForceCtrlUpdateCommands(AppDrvLibChassisForceCtrlInstance_s
         d->cmd_valid = 1u;
         d->w_test_active = 1u;
         d->w_test_time_s = inst->w_test_time_s;
+        ControlApplyWheelSpeedLimit(d);
         return;
     }
     inst->w_test_active = 0u;
@@ -508,6 +524,7 @@ void AppDrvLibChassisForceCtrlUpdateCommands(AppDrvLibChassisForceCtrlInstance_s
         d->w_cmd = 0.0f;
     }
 
+    ControlApplyWheelSpeedLimit(d);
     d->cmd_valid = 1u;
 }
 

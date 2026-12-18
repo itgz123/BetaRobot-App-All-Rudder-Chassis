@@ -1,10 +1,10 @@
 # 参数来源填写表（robot_def.h + app_parameter.h + app_rls_parameter.h）
 
-> 范围：三个头文件中的全部参数（不含 include guard），按源文件序号排列，共 239 项。
+> 范围：三个头文件中的全部参数（不含 include guard），按源文件序号排列，共 249 项。
 
-> 主表保留 18 项；单独标题：`调参` 116、`优化算法设置` 3、`SW` 17、`标定零点` 14、`测量` 4、`常量计算量` 14、`不重要` 53。
+> 主表保留 22 项；单独标题：`调参` 117、`优化算法设置` 3、`SW` 17、`标定零点` 14、`测量` 4、`常量计算量` 19、`不重要` 53。
 
-> 序号沿用原表，各分区内按原序号排序；主表序号不连续是因为其他来源已移到对应标题。新增的 RLS 帧宏编号 221，RLS 专用参数头编号 222~249（整车 RLS 相关 224、235~240 已删除）；舵向调试帧/激励宏编号 250~255；整车变速旋转激励宏编号 256~258。
+> 序号沿用原表，各分区内按原序号排序；主表序号不连续是因为其他来源已移到对应标题。新增的 RLS 帧宏编号 221，RLS 专用参数头编号 222~249（整车 RLS 相关 224、235~240 已删除）；舵向调试帧/激励宏编号 250~255；整车变速旋转激励宏编号 256~258；电机能力/派生限幅宏编号 259~267；限幅余量系数编号 268。
 
 > 已把 6 个 `APP_STEER_PREDICT_*` 的来源改为 `舵向rls`（其中 3 项原先在 `优化算法设置`）；当前 `舵向rls` 未单开标题，仍在主表。
 
@@ -21,7 +21,7 @@
 
 | 来源 | 数量 | 已单独开标题 | 所在位置 |
 |---|---:|---:|---|
-| `调参` | 116 | 是 | ## 调参 |
+| `调参` | 117 | 是 | ## 调参 |
 | `不重要` | 53 | 是 | ## 不重要 |
 | `SW` | 17 | 是 | ## SW |
 | `标定零点` | 14 | 是 | ## 标定零点 |
@@ -31,8 +31,8 @@
 | `舵向rls` | 6 | 否 | 主表 |
 | `测量` | 4 | 是 | ## 测量 |
 | `优化算法设置` | 3 | 是 | ## 优化算法设置 |
-| `官方手册` | 2 | 否 | 主表 |
-| `参数计算量` | 1 | 否 | ## 常量计算量 |
+| `官方手册` | 6 | 否 | 主表 |
+| `参数计算量` | 6 | 否 | ## 常量计算量 |
 
 > 说明：`辨识`、`rls`、`官方手册`、`舵向rls` 仍在主表；其中 `rls` 2 项对应惯量/QP μ；整车 RLS 已删除。`参数计算量` 放在 `常量计算量` 区。
 
@@ -58,6 +58,10 @@
 | 181 | app_parameter.h | `APP_STEER_PREDICT_ACCEL_GAIN` | `1.0f` |  | 舵向rls |
 | 182 | app_parameter.h | `APP_STEER_PREDICT_IN_CONTROL` | `1u` |  | 舵向rls |
 | 218 | app_parameter.h | `APP_CHASSIS_QP_MU` | `0.7f` |  | rls |
+| 259 | robot_def.h | `M3508_MAX_CURRENT_A` | `20.0f` | C620/M3508 电流量程 | 官方手册 |
+| 260 | robot_def.h | `M3508_NO_LOAD_SPEED_RPM` | `9400.0f` | M3508 空载转速 | 官方手册 |
+| 261 | robot_def.h | `M3508_RATED_SPEED_RPM` | `9085.0f` | M3508 额定转速 | 官方手册 |
+| 262 | robot_def.h | `GM6020_NO_LOAD_SPEED_RPM` | `320.0f` | GM6020 空载转速 | 官方手册 |
 
 ## 调参
 
@@ -147,7 +151,7 @@
 | 205 | app_parameter.h | `APP_CHASSIS_YAW_ANGLE_I_LIMIT` | `3.0f` | rad/s | 调参 |
 | 206 | app_parameter.h | `APP_CHASSIS_YAW_ANGLE_OUT_MAX` | `5.0f` | rad/s，外环输出（含前馈）限幅 | 调参 |
 | 207 | app_parameter.h | `APP_CHASSIS_YAW_ANGLE_DEADZONE` | `0.034906585f` | 2° | 调参 |
-| 208 | app_parameter.h | `APP_CHASSIS_GYRO_W` | `6.0f` |  | 调参 |
+| 208 | app_parameter.h | `APP_CHASSIS_GYRO_W` | `10.0f` | 当前小陀螺指令；运行时按物理上限和 v 动态限幅 | 调参 |
 | 209 | app_parameter.h | `APP_CHASSIS_FVXY_MAX` | `502.0f` | N，水平合力模长上限 | 调参 |
 | 211 | app_parameter.h | `APP_CHASSIS_MZ_MAX` | `109.0f` | N·m | 调参 |
 | 222 | app_rls_parameter.h | `APP_RLS_UPDATE_PERIOD_S` | `0.02f` | 20 ms 更新周期 | 调参 |
@@ -179,6 +183,7 @@
 | 256 | app_parameter.h | `APP_CHASSIS_W_TEST_ENABLE` | `0u` | 1 = 自动给正弦 w_cmd；vx/vy 强制 0；Jz 辨识用 | 调参 |
 | 257 | app_parameter.h | `APP_CHASSIS_W_TEST_AMP_RADPS` | `3.0f` | 正弦 w 幅值 (rad/s) | 调参 |
 | 258 | app_parameter.h | `APP_CHASSIS_W_TEST_FREQ_HZ` | `0.1f` | 正弦 w 频率 (Hz)；位置范围=AMP/(π·FREQ) | 调参 |
+| 268 | app_parameter.h | `APP_CHASSIS_WHEEL_SPEED_LIMIT_SCALE` | `0.8f` | 轮速限幅余量系数：w*r_corner+v <= scale*R*w_3508 | 调参 |
 
 ## 优化算法设置
 
@@ -257,7 +262,12 @@
 | 214 | app_parameter.h | `CHASSIS_ALLOCATOR_COMPUTE_QP` | `1` |  | 常量计算量 |
 | 215 | app_parameter.h | `CHASSIS_ALLOCATOR_OUTPUT_MIN_NORM` | `0` |  | 常量计算量 |
 | 216 | app_parameter.h | `CHASSIS_ALLOCATOR_OUTPUT_QP` | `1` |  | 常量计算量 |
-| 219 | app_parameter.h | `APP_CHASSIS_QP_WHEEL_FORCE_MAX_N` | `125.5f` |  | 参数计算量 |
+| 219 | app_parameter.h | `APP_CHASSIS_QP_WHEEL_FORCE_MAX_N` | `(M3508_MAX_CURRENT_A * APP_WHEEL_TORQUE_CONSTANT * APP_WHEEL_GEAR_RATIO / CHASSIS_WHEEL_RADIUS)` | 约 125.5N；M3508 20A × Kt × gear / R | 参数计算量 |
+| 263 | robot_def.h | `CHASSIS_CORNER_RADIUS` | `sqrtf(CHASSIS_HALF_LEN * CHASSIS_HALF_LEN + CHASSIS_HALF_WIDTH * CHASSIS_HALF_WIDTH)` | 约 0.21708m | 参数计算量 |
+| 264 | robot_def.h | `CHASSIS_WHEEL_RATED_RADPS` | `(RPM_TO_RADPS(M3508_RATED_SPEED_RPM) / APP_WHEEL_GEAR_RATIO)` | 约 60.35 rad/s | 参数计算量 |
+| 265 | robot_def.h | `CHASSIS_WHEEL_NO_LOAD_RADPS` | `(RPM_TO_RADPS(M3508_NO_LOAD_SPEED_RPM) / APP_WHEEL_GEAR_RATIO)` | 约 62.44 rad/s | 参数计算量 |
+| 266 | robot_def.h | `GM6020_NO_LOAD_RADPS` | `(RPM_TO_RADPS(GM6020_NO_LOAD_SPEED_RPM) / APP_STEER_GEAR_RATIO)` | 约 33.5 rad/s | 参数计算量 |
+| 267 | app_parameter.h | `APP_CHASSIS_GYRO_W_MAX` | `MIN(APP_CHASSIS_WHEEL_SPEED_LIMIT_SCALE * CHASSIS_WHEEL_RADIUS * CHASSIS_WHEEL_RATED_RADPS / CHASSIS_CORNER_RADIUS, GM6020_NO_LOAD_RADPS)` | 约 11.18 rad/s；0.8 余量后 v=0 小陀螺上限；运行时按 v 动态限幅 | 参数计算量 |
 
 ## 不重要
 

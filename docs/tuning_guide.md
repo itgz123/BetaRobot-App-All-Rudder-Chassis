@@ -100,7 +100,7 @@
 | 舵向调试激励 | `APP_STEER_TEST_ENABLE/SQUARE/AMP_RAD/FREQ_HZ/ZERO_WHEEL_TORQUE` | 舵向测试目标/轮向 0 力矩 | 4.1/4.2 |
 | 舵向预测（`舵向rls`） | `APP_STEER_PREDICT_ENABLE/DELAY_S/ACCEL_*/IN_CONTROL` | 力分配预测舵角 | 4.4 |
 | 力控前馈 | `APP_CHASSIS_FF_ACC_LPF_RC/ACC_MAX`、`FF_ALPHA_*`、`SLOPE_LPF_RC`、`SLOPE_ACC_GATE` | 质量/坡度/惯量前馈 | 5.2 |
-| 力控闭环 | `APP_CHASSIS_VXY_KP/KI/I_LIMIT/KD`、`W_KP/KI/I_LIMIT/KD`、`VXY_DEADBAND`、`VXY_OUT_LPF_RC`、`W_OUT_LPF_RC`、`W_PID_DEADBAND`、`YAW_ANGLE_*`、`GYRO_W`、`FVXY_MAX`、`MZ_MAX`、`YAW_FB_TIMEOUT_US` | W=(Fx,Fy,Mz) | 5.3~5.6 |
+| 力控闭环 | `APP_CHASSIS_VXY_KP/KI/I_LIMIT/KD`、`W_KP/KI/I_LIMIT/KD`、`VXY_DEADBAND`、`VXY_OUT_LPF_RC`、`W_OUT_LPF_RC`、`W_PID_DEADBAND`、`YAW_ANGLE_*`、`GYRO_W`、`WHEEL_SPEED_LIMIT_SCALE`、`GYRO_W_MAX`、`FVXY_MAX`、`MZ_MAX`、`YAW_FB_TIMEOUT_US` | W=(Fx,Fy,Mz) | 5.3~5.6 |
 | 功率/舵向 RLS | `APP_RLS_UPDATE_PERIOD_S`、`APP_RLS_POWER_*`、`APP_RLS_STEER_*`、`APP_RLS_*_SCALE/INIT` | RLS/VOFA 观测 | 6~8 |
 | 整车惯量/离线辨识 | `APP_CHASSIS_YAW_INERTIA`、`APP_CHASSIS_QP_MU` | 惯量前馈/离线 Jz/QP | 9 |
 | 分配/QP 开关 | `CHASSIS_ALLOCATOR_*`、`APP_CHASSIS_QP_*`、`APP_CHASSIS_QP_WHEEL_FORCE_MAX_N` | 分配/QP | 9 |
@@ -474,7 +474,8 @@ W_mz = PID_w(w_cmd, w_fb, ff_mz)
 ### 6.6 限幅与回归
 
 - `APP_CHASSIS_FVXY_MAX`、`APP_CHASSIS_MZ_MAX`：当前 502 N / 109 N·m 是理论电机能力；首次调参建议用较低指令幅值，不要靠改大限幅来解决响应慢。
-- `APP_CHASSIS_QP_WHEEL_FORCE_MAX_N` 是 QP 用单轮力上限（当前 125.5 N），不影响最小范数；换 Kt/半径/减速比/电流上限后按公式重算。
+- `APP_CHASSIS_QP_WHEEL_FORCE_MAX_N` 是 QP 用单轮力上限（由 `M3508_MAX_CURRENT_A × APP_WHEEL_TORQUE_CONSTANT × APP_WHEEL_GEAR_RATIO / CHASSIS_WHEEL_RADIUS` 计算，约 125.5 N），不影响最小范数；换 Kt/半径/减速比/电流上限后自动跟随宏。
+- 小陀螺速度：`APP_CHASSIS_GYRO_W` 当前指令 10.0；物理上限 `APP_CHASSIS_GYRO_W_MAX`≈11.18 rad/s（3508 额定 9085rpm 减速后约 60.35rad/s，r_corner≈0.21708m，轮径 0.05025m，再乘 `APP_CHASSIS_WHEEL_SPEED_LIMIT_SCALE=0.8` 留 20% 余量；空载 9400rpm≈62.44rad/s 仅作参考）；运行时按 `w*r_corner+v <= 0.8*R*w_3508` 用指令平动速度动态限幅，6020 空载 33.5rad/s 不是瓶颈。
 - 调完每个环都跑一次回归：低速直线、加减速、左右转、原地旋转、斜行；记录 CONTROL 帧和 CPU 占用（CH65~67）。
 
 ---
