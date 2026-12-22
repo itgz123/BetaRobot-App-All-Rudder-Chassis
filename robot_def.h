@@ -33,7 +33,7 @@
 #define CHASSIS_HALF_WIDTH 0.1535f
 
 /* 四角到回转中心的距离 (m)，由半长/半宽计算（当前约 0.21708m）。 */
-#define CHASSIS_CORNER_RADIUS sqrtf(CHASSIS_HALF_LEN * CHASSIS_HALF_LEN + CHASSIS_HALF_WIDTH * CHASSIS_HALF_WIDTH)
+#define CHASSIS_CORNER_RADIUS sqrtf(CHASSIS_HALF_LEN *CHASSIS_HALF_LEN + CHASSIS_HALF_WIDTH * CHASSIS_HALF_WIDTH)
 
 /* 驱动轮半径 (m)：正解/逆解与力分配的 τ↔F 换算都要用。
  * TODO 实测轮径后改这里（旧车按 0.05025）。 */
@@ -69,9 +69,9 @@
  * z=0 是当前按机械数据的暂定值（旧 data/1 拟合 z≈0.093m）；后续有 IMU 高度实测再改。 */
 // 2026-12-12 版本的pcb对应的imu偏置
 // 临时改回
-#define CHASSIS_IMU_POS_X (-0.047f)
-#define CHASSIS_IMU_POS_Y (+0.147f)
-#define CHASSIS_IMU_POS_Z (+0.093f)
+#define CHASSIS_IMU_POS_X (-0.049623f)
+#define CHASSIS_IMU_POS_Y (+0.133199f)
+#define CHASSIS_IMU_POS_Z (+0.0f)
 
 /*============================================
  *              机械零位（yaw 对正）
@@ -194,6 +194,6 @@
 #define APP_CHASSIS_MASS_ALL (APP_CHASSIS_MASS_LF + APP_CHASSIS_MASS_LB + APP_CHASSIS_MASS_RB + APP_CHASSIS_MASS_RF)
 
 /* 绕 z 轴转动惯量 (kg·m²)：先给 0，后续辨识/称重后填。 */
-#define APP_CHASSIS_YAW_INERTIA 0.0f
+#define APP_CHASSIS_YAW_INERTIA 0.93f // kg·m²
 
 #endif // !__ROBOT_DEF_H
