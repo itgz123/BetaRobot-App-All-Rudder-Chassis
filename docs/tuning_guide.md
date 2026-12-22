@@ -65,7 +65,9 @@
 |---|---|---|
 | `APP_CHASSIS_VOFA_FRAME_SELECT` | `TASK` | 当前临时切到任务耗时/栈诊断帧；采完切回 OBSERVER/CONTROL/STEER |
 | 任务频率（app_parameter.h） | 单任务 500Hz；力控/指令/超级电容 100Hz；舵向/观测 500Hz | `APP_CHASSIS_TASK_FREQ_MS=2u`（uint32_t）；`APP_CHASSIS_FORCE_DIV=5u`、`APP_CHASSIS_FORCE_DIV_INIT=1u`（uint8_t）分频力控/指令/超级电容；舵向三级 PID 保持 500Hz；类型表见 parameter_source_table.md |
-| `CHASSIS_ALLOCATOR_COMPUTE_SOCP` | `1` | Chassis 任务复用力控五分频，100Hz 同步计算 SOCP，用于对照采集 |
+| `CHASSIS_ALLOCATOR_COMPUTE_SOCP` | `1` | 力控有效时 Chassis 每拍同步计算 SOCP（500Hz），仅诊断；力控和电机最小范数输出仍为 100Hz |
+| `APP_CHASSIS_SOCP_BUDGET_US` | `1000u` | 从模型准备开始的软预算；每个 Newton 步前检查，不是硬截止时间 |
+| `APP_CHASSIS_SOCP_STRUCTURED_IPM` / `APP_CHASSIS_SOCP_PRUNE_TORQUE_BOUNDS` / `APP_CHASSIS_SOCP_SPARSE_RESIDUALS` | `1u` / `1u` / `1u` | 启用结构化分块、冗余力矩约束裁剪和稀疏残差 |
 | `APP_CHASSIS_SOCP_MAX_ITER` | `16u` | 联合目标单次 IPM 的 Newton 步数上限 |
 | `APP_STEER_TEST_ENABLE` | `0` | 舵向调试自动激励；当前调完关闭 |
 | `APP_IMU_VOFA_ENABLE` | `0` | IMU 标定块关闭；做零偏/安装角标定时临时打开 |
@@ -92,18 +94,18 @@
 **TASK 帧通道（当前为任务耗时/栈诊断）**
 
 - CH1 `task_count`，CH2 `task_skip_cnt`，CH3 系统忙%，CH4 `stack_free_min_words`
-- CH5~9 chassis_task（500Hz；力控和 SOCP 100Hz），CH10~14 daemon_task，CH20~24 IDLE，CH27~31 defaultTask：每组依次 `last_exec_us` / 最近 1s CPU% / 栈已用字节 / 栈总字数 / 栈已用%。栈为历史高水位；IDLE 和 defaultTask 不测 `last_exec_us`。
-- CH15/16 本次和历史最大 IPM 耗时 µs，只计 `LibIpmSolve`，快路径本次为 0。CH17/18 最近已结束求解拍的求解序号和 Chassis 整拍耗时 µs（含 VOFA）。CH19 第一阶段迭代数达到上限的累计次数，含最后一步收敛的情况。
+- CH5~9 chassis_task（500Hz；力控 100Hz、SOCP 500Hz），CH10~14 daemon_task，CH20~24 IDLE，CH27~31 defaultTask：每组依次 `last_exec_us` / 最近 1s CPU% / 栈已用字节 / 栈总字数 / 栈已用%。栈为历史高水位；IDLE 和 defaultTask 不测 `last_exec_us`。
+- CH15/16 本次和历史最大 IPM 耗时 µs，只计 `LibIpmSolveWithBlock`，快路径本次为 0。CH17/18 上一个有有效解的 VOFA 发送拍的求解序号和 Chassis 整拍耗时 µs（含 VOFA）。CH19 第一阶段迭代数达到上限的累计次数，含最后一步收敛的情况。
 - CH25 `stack_overflow_cnt`，CH26 统计窗口 ms；CH65~67 为 chassis last_exec_us / chassis CPU% / system busy%。SOCP 关闭时 CH15~19、CH32~59、CH61~63 全 0。
 - CH32 完成求解的累计次数（含快路径和回退），CH33 本次是否快路径，CH34 最近一次求解耗时 µs，CH35/36 快路径/回退累计次数。
 - CH37~39 本次 stage1~3 迭代数（含重试），CH40 重试次数，CH41 回退（0 无、1 用 stage1、2 用 stage2、3 零力、4 解析缩放），CH42 已发布结果有效，CH43/44 `k_xy` / `k_z`，CH45 功率约束启用。
-- CH46/47 求解耗时超过 10/40 ms 的累计次数，CH48~50 各阶段累计迭代数，CH51 累计重试次数。
+- CH46/47 全部已完成求解耗时超过 1/2 ms 的累计次数（旧版为 10/40 ms），CH48~50 各阶段累计迭代数，CH51 累计重试次数。
 - CH52 最小范数候选解超限位掩码：0 快路径，转矩 1、摩擦圆 2、功率 4 按位或，7 三类同时超限，8 其他原因无法评估。CH57~59 分别累计三类超限次数（可重叠），CH62 累计三类同时超限次数。
 - CH53 本次预算中止阶段（0 未中止，1~3 对应各阶段），CH54~56 分阶段累计预算中止次数。CH61 累计零力回退次数，已计入 CH36。
 - CH60 所有 Chassis 拍执行超过周期（当前 2 ms）的累计次数。CH63/64 分别为启动以来 SOCP 和 Chassis 整拍的最大耗时 µs。CH60/64 由任务框架每拍更新，不依赖 VOFA 是否发出。
 - `APP_CHASSIS_SOCP_JOINT_YAW_WEIGHT=0.5f` 时单次联合求解，CH37/48/54 对应本次迭代、累计迭代和累计预算中止；后两阶段及重试计数应为 0。解析缩放回退次数为 `ΔCH36 - ΔCH61`。权重设为 0 切回三级字典序。
 
-> 力控有效时每 5 拍在轮向输出之后求解一次，无独立任务。VOFA 250Hz，按 CH42=1、CH32 去重。VOFA 在整拍结束前发送，CH18 按 CH17 与 CH32 配对，不能直接使用同一行。DWT 测的是经过时间（含中断），CH34 包括建模、IPM 和回退，CPU 占用计入 CH6。先台架检查 CH60 是否增长；100Hz 的调用间隔为 10 ms，但必须和其他工作一起在 2 ms 内完成，原 8 ms 软预算不能保证这一点。
+> 在首个有效力控拍后，SOCP 每 2 ms 用最新舵角、轮速和功率模型求解；广义力和法向力沿用最近的 100Hz 力控结果。失能或舵向屏蔽时暂停，恢复后等新的有效力控拍。VOFA 仍为 250Hz，连续有效时相邻 CH32 通常相差 2；用 ΔCH32 / 采集秒数核对频率。按 CH42=1、CH32 去重，将后续行的 CH17 与该行 CH32 匹配，再读取对应的 CH18。DWT 计时含中断，CH34 包括建模、IPM 和回退。先台架检查 CH54（软预算中止）、CH60（整拍超时）是否增长，CH63/64 覆盖未采样拍的峰值。
 
 > 注意：`ChassisVofaRlsSend` 会把 `1..VOFA_CHANNELS` 全部清零后再填参数；如果临时把 IMU 标定块放在 68 通道以后，**必须选 CONTROL 或 OBSERVER 帧**，否则 IMU 块会被 RLS 帧清零。
 

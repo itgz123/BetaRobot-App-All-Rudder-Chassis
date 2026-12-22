@@ -99,6 +99,10 @@ typedef struct
 
     /* 通用 IPM 求解器实例；底盘模型系数与公共接口仍为 float。 */
     LibIpmWorkspace_s ipm;
+    int power_row;
+    lib_ipm_real_t power_step[1u + LIB_IPM_MAX_EQ];
+    lib_ipm_real_t friction_gain[LTA_VAR_KXY];
+    lib_ipm_real_t friction_step[LTA_WHEEL_NUM];
     lib_ipm_real_t x[LTA_VAR_NUM];
     uint8_t ipm_stage;
     uint8_t budget_stop_stage;
@@ -358,7 +362,8 @@ static void LtaBuildInequalities(void)
 
     for (int i = 0; i < (int)LTA_WHEEL_NUM; i++)
     {
-        if (ws->radial_fixed[i] == 0u)
+        if ((ws->radial_fixed[i] == 0u) &&
+            ((ws->cfg.prune_redundant_torque_bounds == 0u) || (ws->fric_radius_n[i] > ws->fmax_n[i])))
         {
             const float a = ws->f0_n / ws->fmax_n[i];
             LtaAddLinear((uint8_t)i, a, -1.0);
@@ -693,35 +698,24 @@ static void LtaIpmGrad(void *ctx, const lib_ipm_real_t *x, lib_ipm_real_t *grad)
     }
 }
 
-static void LtaIpmHess(void *ctx, const lib_ipm_real_t *x,
-                      const lib_ipm_real_t *y, const lib_ipm_real_t *lambda,
-                      lib_ipm_real_t (*hess)[LIB_IPM_MAX_VAR])
+static void LtaHessDiagonal(const LtaWorkspace_s *ws, const lib_ipm_real_t *lambda,
+                            lib_ipm_real_t *diagonal)
 {
-    LtaWorkspace_s *ws = (LtaWorkspace_s *)ctx;
-    (void)x;
-    (void)y;
-
-    for (int i = 0; i < LTA_VAR_NUM; i++)
-    {
-        for (int j = 0; j < LTA_VAR_NUM; j++)
-        {
-            hess[i][j] = LIB_IPM_REAL(0.0);
-        }
-    }
+    memset(diagonal, 0, LTA_VAR_NUM * sizeof(*diagonal));
     if (ws->cfg.joint_yaw_weight > 0.0f)
     {
         for (int force = 0; force < LTA_VAR_KXY; force++)
         {
-            hess[force][force] = LTA_JOINT_FORCE_WEIGHT;
+            diagonal[force] = LTA_JOINT_FORCE_WEIGHT;
         }
-        hess[LTA_VAR_KXY][LTA_VAR_KXY] = LIB_IPM_REAL(1.0);
-        hess[LTA_VAR_KZ][LTA_VAR_KZ] = (lib_ipm_real_t)ws->cfg.joint_yaw_weight;
+        diagonal[LTA_VAR_KXY] = LIB_IPM_REAL(1.0);
+        diagonal[LTA_VAR_KZ] = (lib_ipm_real_t)ws->cfg.joint_yaw_weight;
     }
     else if (ws->ipm_stage == 3u)
     {
         for (int i = 0; i < 8; i++)
         {
-            hess[i][i] = LIB_IPM_REAL(1.0);
+            diagonal[i] = LIB_IPM_REAL(1.0);
         }
     }
     for (int i = 0; i < (int)ws->ineq_num; i++)
@@ -731,18 +725,213 @@ static void LtaIpmHess(void *ctx, const lib_ipm_real_t *x,
         {
             const int w = (int)ws->ineq_wheel[i];
             const lib_ipm_real_t a = (lib_ipm_real_t)ws->ineq_a[i] * lambda[i];
-            hess[w][w] += a;
-            hess[4 + w][4 + w] += a;
+            diagonal[w] += a;
+            diagonal[4 + w] += a;
         }
         else if (type == (uint8_t)LTA_INEQ_POWER)
         {
             const lib_ipm_real_t li = lambda[i];
             for (int w = 0; w < (int)LTA_WHEEL_NUM; w++)
             {
-                hess[w][w] += li * (lib_ipm_real_t)ws->power_c *
-                              (lib_ipm_real_t)ws->power_p[w];
+                diagonal[w] += li * (lib_ipm_real_t)ws->power_c * (lib_ipm_real_t)ws->power_p[w];
             }
         }
+    }
+}
+
+static void LtaIpmHess(void *ctx, const lib_ipm_real_t *x,
+                      const lib_ipm_real_t *y, const lib_ipm_real_t *lambda,
+                      lib_ipm_real_t (*hess)[LIB_IPM_MAX_VAR])
+{
+    (void)x;
+    (void)y;
+    lib_ipm_real_t diagonal[LTA_VAR_NUM];
+    LtaHessDiagonal(ctx, lambda, diagonal);
+    for (int col = 0; col < LTA_VAR_NUM; ++col)
+    {
+        memset(hess[col], 0, LTA_VAR_NUM * sizeof(*diagonal));
+        hess[col][col] = diagonal[col];
+    }
+}
+
+static uint8_t LtaStructuredBlock(void *ctx, LibIpmWorkspace_s *ipm, const LibIpmConfig_s *cfg)
+{
+    LtaWorkspace_s *model = ctx;
+    lib_ipm_real_t diagonal[LTA_VAR_NUM];
+    lib_ipm_real_t outer[LTA_VAR_KXY] = {0};
+    lib_ipm_real_t cross[LTA_WHEEL_NUM] = {0};
+    int friction_row[LTA_WHEEL_NUM] = {-1, -1, -1, -1};
+    const lib_ipm_real_t *power = NULL;
+    lib_ipm_real_t power_weight = LIB_IPM_REAL(0.0);
+    lib_ipm_real_t power_rhs = LIB_IPM_REAL(0.0);
+    model->power_row = -1;
+    LtaHessDiagonal(model, ipm->lam, diagonal);
+    for (int col = 0; col < LTA_VAR_NUM; ++col)
+    {
+        ipm->h_solve[col][0] = -ipm->rdual[col];
+        diagonal[col] += cfg->hess_reg;
+    }
+    for (int row = 0; row < model->ineq_num; ++row)
+    {
+        const lib_ipm_real_t weight = ipm->dvec[row];
+        const lib_ipm_real_t step = ipm->sinv[row] * ipm->rcomp[row] - weight * ipm->rineq[row];
+        const lib_ipm_real_t *jac = ipm->Jg[row];
+        if (model->ineq_type[row] == LTA_INEQ_LINEAR)
+        {
+            const int var = model->ineq_var[row];
+            ipm->h_solve[var][0] += jac[var] * step;
+            diagonal[var] += weight * jac[var] * jac[var];
+        }
+        else if (model->ineq_type[row] == LTA_INEQ_FRICTION)
+        {
+            const int radial = model->ineq_wheel[row];
+            const int lateral = radial + 4;
+            if (friction_row[radial] >= 0) return 0u;
+            friction_row[radial] = row;
+            model->friction_step[radial] = step;
+            outer[radial] = weight * jac[radial] * jac[radial];
+            outer[lateral] = weight * jac[lateral] * jac[lateral];
+            cross[radial] = weight * jac[lateral] * jac[radial];
+        }
+        else if (model->ineq_type[row] == LTA_INEQ_POWER && power == NULL)
+        {
+            model->power_row = row;
+            power = jac;
+            power_weight = weight;
+            power_rhs = step;
+        }
+        else
+        {
+            return 0u;
+        }
+    }
+
+    lib_ipm_real_t correction[LTA_VAR_KXY];
+    lib_ipm_real_t quadratic = LIB_IPM_REAL(0.0);
+    for (int radial = 0; radial < (int)LTA_WHEEL_NUM; ++radial)
+    {
+        const int lateral = radial + 4;
+        const lib_ipm_real_t denom = diagonal[radial] * (diagonal[lateral] + outer[lateral]) +
+                                     diagonal[lateral] * outer[radial];
+        if (!(denom > cfg->chol_eps) || !LIB_IPM_ISFINITE(denom)) return 0u;
+        const lib_ipm_real_t inv = LIB_IPM_REAL(1.0) / denom;
+        const lib_ipm_real_t rr = (diagonal[lateral] + outer[lateral]) * inv;
+        const lib_ipm_real_t rt = -cross[radial] * inv;
+        const lib_ipm_real_t tt = (diagonal[radial] + outer[radial]) * inv;
+        const lib_ipm_real_t base_r = ipm->h_solve[radial][0];
+        const lib_ipm_real_t base_t = ipm->h_solve[lateral][0];
+        ipm->h_solve[radial][0] = rr * base_r + rt * base_t;
+        ipm->h_solve[lateral][0] = rt * base_r + tt * base_t;
+        const int row = friction_row[radial];
+        if (row >= 0)
+        {
+            const lib_ipm_real_t step = model->friction_step[radial];
+            const lib_ipm_real_t proj_r = diagonal[lateral] * inv * ipm->Jg[row][radial];
+            const lib_ipm_real_t proj_t = diagonal[radial] * inv * ipm->Jg[row][lateral];
+            ipm->h_solve[radial][0] += proj_r * step;
+            ipm->h_solve[lateral][0] += proj_t * step;
+            model->friction_gain[radial] = ipm->dvec[row] * proj_r;
+            model->friction_gain[lateral] = ipm->dvec[row] * proj_t;
+            model->friction_step[radial] = model->friction_gain[radial] * base_r +
+                                            model->friction_gain[lateral] * base_t -
+                                            diagonal[radial] * inv * diagonal[lateral] * step;
+        }
+        for (int eq = 0; eq < ipm->meq; ++eq)
+        {
+            const lib_ipm_real_t fr = ipm->J[eq][radial];
+            const lib_ipm_real_t ft = ipm->J[eq][lateral];
+            ipm->h_solve[radial][eq + 1] = rr * fr + rt * ft;
+            ipm->h_solve[lateral][eq + 1] = rt * fr + tt * ft;
+        }
+        if (power != NULL)
+        {
+            correction[radial] = rr * power[radial];
+            correction[lateral] = rt * power[radial];
+            quadratic += power[radial] * correction[radial];
+        }
+    }
+    if (power != NULL)
+    {
+        const lib_ipm_real_t denom = LIB_IPM_REAL(1.0) + power_weight * quadratic;
+        if (!(denom > cfg->chol_eps) || !LIB_IPM_ISFINITE(denom)) return 0u;
+        const lib_ipm_real_t gain = power_weight / denom;
+        for (int rhs = 0; rhs <= ipm->meq; ++rhs)
+        {
+            lib_ipm_real_t dot = LIB_IPM_REAL(0.0);
+            for (int wheel = 0; wheel < (int)LTA_WHEEL_NUM; ++wheel)
+            {
+                dot += power[wheel] * ipm->h_solve[wheel][rhs];
+            }
+            const lib_ipm_real_t scale = (rhs == 0) ? (power_weight * dot - power_rhs) / denom : gain * dot;
+            model->power_step[rhs] = scale;
+            for (int force = 0; force < LTA_VAR_KXY; ++force)
+            {
+                ipm->h_solve[force][rhs] -= correction[force] * scale;
+            }
+        }
+    }
+    for (int var = LTA_VAR_KXY; var < LTA_VAR_NUM; ++var)
+    {
+        if (!(diagonal[var] > cfg->chol_eps) || !LIB_IPM_ISFINITE(diagonal[var])) return 0u;
+        const lib_ipm_real_t inv = LIB_IPM_REAL(1.0) / diagonal[var];
+        ipm->h_solve[var][0] *= inv;
+        for (int eq = 0; eq < ipm->meq; ++eq)
+        {
+            ipm->h_solve[var][eq + 1] = ipm->J[eq][var] * inv;
+        }
+    }
+    for (int col = 0; col < LTA_VAR_NUM; ++col)
+    {
+        for (int rhs = 0; rhs <= ipm->meq; ++rhs)
+        {
+            if (!LIB_IPM_ISFINITE(ipm->h_solve[col][rhs])) return 0u;
+        }
+    }
+    return 1u;
+}
+
+static void LtaStructuredRecover(void *ctx, LibIpmWorkspace_s *ipm)
+{
+    const LtaWorkspace_s *model = ctx;
+    const lib_ipm_real_t *power = NULL;
+    lib_ipm_real_t power_step = LIB_IPM_REAL(0.0);
+    if (model->power_row >= 0)
+    {
+        power = ipm->Jg[model->power_row];
+        power_step = model->power_step[0];
+        for (int eq = 0; eq < ipm->meq; ++eq) power_step -= model->power_step[eq + 1] * ipm->dy[eq];
+    }
+    for (int row = 0; row < model->ineq_num; ++row)
+    {
+        const lib_ipm_real_t *jac = ipm->Jg[row];
+        lib_ipm_real_t dot = LIB_IPM_REAL(0.0);
+        if (model->ineq_type[row] == LTA_INEQ_LINEAR)
+        {
+            const int var = model->ineq_var[row];
+            dot = jac[var] * ipm->dx[var];
+            ipm->dlam[row] = -ipm->sinv[row] * ipm->rcomp[row] + ipm->dvec[row] * (ipm->rineq[row] + dot);
+        }
+        else if (model->ineq_type[row] == LTA_INEQ_POWER)
+        {
+            ipm->dlam[row] = power_step;
+            for (int wheel = 0; wheel < (int)LTA_WHEEL_NUM; ++wheel) dot += jac[wheel] * ipm->dx[wheel];
+        }
+        else
+        {
+            const int radial = model->ineq_wheel[row];
+            const int lateral = radial + 4;
+            dot = jac[radial] * ipm->dx[radial] + jac[lateral] * ipm->dx[lateral];
+            lib_ipm_real_t force_r = (power != NULL) ? power[radial] * power_step : LIB_IPM_REAL(0.0);
+            lib_ipm_real_t force_t = LIB_IPM_REAL(0.0);
+            for (int eq = 0; eq < ipm->meq; ++eq)
+            {
+                force_r += ipm->J[eq][radial] * ipm->dy[eq];
+                force_t += ipm->J[eq][lateral] * ipm->dy[eq];
+            }
+            ipm->dlam[row] = model->friction_step[radial] - model->friction_gain[radial] * force_r -
+                             model->friction_gain[lateral] * force_t;
+        }
+        ipm->ds[row] = -ipm->rineq[row] - dot;
     }
 }
 
@@ -763,16 +952,15 @@ static void LtaIpmEq(void *ctx, const lib_ipm_real_t *x,
     }
 }
 
-static void LtaIpmIneq(void *ctx, const lib_ipm_real_t *x,
-                       lib_ipm_real_t *g,
-                       lib_ipm_real_t (*Jg)[LIB_IPM_MAX_VAR])
+static inline void LtaEvalInequalities(const LtaWorkspace_s *ws, const lib_ipm_real_t *x,
+                                       lib_ipm_real_t *g, lib_ipm_real_t (*Jg)[LIB_IPM_MAX_VAR],
+                                       LibIpmWorkspace_s *ipm, uint8_t first)
 {
-    const LtaWorkspace_s *ws = (const LtaWorkspace_s *)ctx;
-    for (int i = 0; i < (int)ws->ineq_num; i++)
+    if (first)
     {
-        for (int c = 0; c < LTA_VAR_NUM; c++)
+        for (int row = 0; row < ws->ineq_num; ++row)
         {
-            Jg[i][c] = LIB_IPM_REAL(0.0);
+            memset(Jg[row], 0, LTA_VAR_NUM * sizeof(Jg[row][0]));
         }
     }
     for (int i = 0; i < (int)ws->ineq_num; i++)
@@ -783,7 +971,8 @@ static void LtaIpmIneq(void *ctx, const lib_ipm_real_t *x,
             const int var = (int)ws->ineq_var[i];
             g[i] = (lib_ipm_real_t)ws->ineq_a[i] * x[var] +
                    (lib_ipm_real_t)ws->ineq_b[i];
-            Jg[i][var] = (lib_ipm_real_t)ws->ineq_a[i];
+            if (first) Jg[i][var] = (lib_ipm_real_t)ws->ineq_a[i];
+            if (ipm != NULL) ipm->rdual[var] += Jg[i][var] * ipm->lam[i];
         }
         else if (type == (uint8_t)LTA_INEQ_FRICTION)
         {
@@ -794,6 +983,11 @@ static void LtaIpmIneq(void *ctx, const lib_ipm_real_t *x,
             g[i] = LIB_IPM_REAL(0.5) * a * (zr * zr + zt * zt) - LIB_IPM_REAL(0.5);
             Jg[i][w] = a * zr;
             Jg[i][4 + w] = a * zt;
+            if (ipm != NULL)
+            {
+                ipm->rdual[w] += Jg[i][w] * ipm->lam[i];
+                ipm->rdual[4 + w] += Jg[i][4 + w] * ipm->lam[i];
+            }
         }
         else
         {
@@ -814,9 +1008,36 @@ static void LtaIpmIneq(void *ctx, const lib_ipm_real_t *x,
                                (lib_ipm_real_t)ws->power_p[w] * x[w] +
                            LIB_IPM_REAL(0.5) * (lib_ipm_real_t)ws->power_d *
                                (lib_ipm_real_t)ws->power_q[w];
+                if (ipm != NULL) ipm->rdual[w] += Jg[i][w] * ipm->lam[i];
             }
         }
     }
+}
+
+static void LtaIpmIneq(void *ctx, const lib_ipm_real_t *point, lib_ipm_real_t *values,
+                       lib_ipm_real_t (*jacobian)[LIB_IPM_MAX_VAR])
+{
+    LtaEvalInequalities(ctx, point, values, jacobian, NULL, 1u);
+}
+
+static void LtaSparseEvaluate(void *ctx, const lib_ipm_real_t *point, LibIpmWorkspace_s *ipm, uint8_t first)
+{
+    const LtaWorkspace_s *model = ctx;
+    LtaIpmGrad(ctx, point, ipm->grad);
+    memcpy(ipm->rdual, ipm->grad, LTA_VAR_NUM * sizeof(ipm->grad[0]));
+    for (int row = 0; row < model->eq_num; ++row)
+    {
+        lib_ipm_real_t sum = LIB_IPM_REAL(0.0);
+        for (int col = 0; col < LTA_VAR_NUM; ++col)
+        {
+            const lib_ipm_real_t coeff = (lib_ipm_real_t)model->eq_a[row][col];
+            if (first) ipm->J[row][col] = coeff;
+            sum += coeff * point[col];
+            ipm->rdual[col] += coeff * ipm->y[row];
+        }
+        ipm->h[row] = sum - (lib_ipm_real_t)model->eq_b[row];
+    }
+    LtaEvalInequalities(model, point, ipm->g, ipm->Jg, ipm, first);
 }
 
 static uint8_t LtaIpmEarlyStop(void *ctx, const lib_ipm_real_t *x,
@@ -883,7 +1104,13 @@ static int8_t LtaStageSolve(uint8_t stage, uint16_t *iter_out)
     }
 
     const uint64_t ipm_start_us = (ws->cfg.now_us != NULL) ? ws->cfg.now_us() : 0u;
-    const int8_t ret = LibIpmSolve(&ws->ipm, &cfg, &problem, ws->x, &result);
+    static const LibIpmBlockSolver_s block = {.solve = LtaStructuredBlock, .recover = LtaStructuredRecover};
+    static const LibIpmBlockSolver_s sparse = {
+        .solve = LtaStructuredBlock, .recover = LtaStructuredRecover, .evaluate = LtaSparseEvaluate};
+    const uint8_t structured = (uint8_t)(ws->cfg.use_structured_ipm && ws->cfg.joint_yaw_weight > 0.0f);
+    const LibIpmBlockSolver_s *solver = ws->cfg.use_sparse_residuals ? &sparse : &block;
+    const int8_t ret = LibIpmSolveWithBlock(&ws->ipm, &cfg, &problem, ws->x, &result,
+                                           structured ? solver : NULL);
     if (ws->cfg.now_us != NULL)
     {
         ws->ipm_us += (uint32_t)(ws->cfg.now_us() - ipm_start_us);

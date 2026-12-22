@@ -8,7 +8,7 @@
 
 > 已把 6 个 `APP_STEER_PREDICT_*` 的来源改为 `舵向rls`（其中 3 项原先在 `优化算法设置`）；当前 `舵向rls` 未单开标题，仍在主表。
 
-> 新增 `APP_CHASSIS_VOFA_FRAME_RLS=2`、`APP_CHASSIS_VOFA_FRAME_STEER=3`、`APP_CHASSIS_VOFA_FRAME_TASK=4`；当前 `APP_CHASSIS_VOFA_FRAME_SELECT` 设为 `TASK`（采每任务耗时/栈），单任务 500Hz（力控/指令/SOCP 5 分频 100Hz，舵向/观测 500Hz）。RLS 帧只发拟合参数/静态标定/功率预测。
+> 新增 `APP_CHASSIS_VOFA_FRAME_RLS=2`、`APP_CHASSIS_VOFA_FRAME_STEER=3`、`APP_CHASSIS_VOFA_FRAME_TASK=4`；当前 `APP_CHASSIS_VOFA_FRAME_SELECT` 设为 `TASK`（采每任务耗时/栈），单任务 500Hz（力控/指令 5 分频 100Hz，舵向/观测/SOCP 500Hz）。RLS 帧只发拟合参数/静态标定/功率预测。
 >
 > 新增控制任务调度/分频参数 `APP_CHASSIS_TASK_FREQ_MS`、`APP_CHASSIS_FORCE_DIV`、`APP_CHASSIS_FORCE_DIV_INIT`（序号 270~272）；类型见下表“控制任务调度/分频参数（类型）”。
 
@@ -276,7 +276,7 @@
 | 98 | app_parameter.h | `APP_CHASSIS_CONTROL_OBS_FUSED` | `1u` |  | 常量计算量 |
 | 183 | app_parameter.h | `APP_CHASSIS_GRAVITY` | `9.81f` | m/s² | 常量计算量 |
 | 213 | app_parameter.h | `CHASSIS_ALLOCATOR_COMPUTE_MIN_NORM` | `1` |  | 常量计算量 |
-| 214 | app_parameter.h | `CHASSIS_ALLOCATOR_COMPUTE_SOCP` | `1` | 力控分频拍计算 SOCP，仅诊断 | 常量计算量 |
+| 214 | app_parameter.h | `CHASSIS_ALLOCATOR_COMPUTE_SOCP` | `1` | 力控有效时每拍计算 SOCP（500Hz），仅诊断 | 常量计算量 |
 | 215 | app_parameter.h | `CHASSIS_ALLOCATOR_OUTPUT_MIN_NORM` | `0` |  | 常量计算量 |
 | 216 | app_parameter.h | `CHASSIS_ALLOCATOR_OUTPUT_SOCP` | `1` |  | 常量计算量 |
 | 219 | app_parameter.h | `APP_CHASSIS_ALLOC_WHEEL_FORCE_MAX_N` | `(M3508_MAX_CURRENT_A * APP_WHEEL_TORQUE_CONSTANT * APP_WHEEL_GEAR_RATIO / CHASSIS_WHEEL_RADIUS)` | 约 125.5N；M3508 20A × Kt × gear / R | 参数计算量 |

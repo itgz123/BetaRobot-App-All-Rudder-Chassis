@@ -339,13 +339,15 @@ static void TestSolveBudget(void)
           "record all three constraint violations");
 }
 
-static void TestJoint(void)
+static void TestJoint(uint8_t structured, uint8_t sparse)
 {
     LibChassisTorqueAllocConfig_s cfg;
     LibChassisTorqueAllocInput_s input;
     LibChassisTorqueAllocOutput_s output;
     const float loads[4] = {34.3f, 34.3f, 34.3f, 34.3f};
     TestConfig(&cfg);
+    cfg.use_structured_ipm = structured;
+    cfg.use_sparse_residuals = sparse;
     cfg.joint_yaw_weight = -1.0f;
     CHECK(LibChassisTorqueAllocInit(&cfg) < 0, "reject negative yaw weight");
     cfg.joint_yaw_weight = 0.5f;
@@ -529,7 +531,7 @@ static float RandRange(float lo, float hi)
     return lo + (hi - lo) * RandUnit();
 }
 
-static void TestRandom(float joint_yaw_weight)
+static void TestRandom(const char *name, float joint_yaw_weight, uint8_t structured, uint8_t prune, uint8_t sparse)
 {
     LibChassisTorqueAllocConfig_s cfg;
     LibChassisTorqueAllocInput_s in;
@@ -543,6 +545,9 @@ static void TestRandom(float joint_yaw_weight)
     int fails_wrench = 0;
 
     TestConfig(&cfg);
+    cfg.use_structured_ipm = structured;
+    cfg.prune_redundant_torque_bounds = prune;
+    cfg.use_sparse_residuals = sparse;
     cfg.joint_yaw_weight = joint_yaw_weight;
     if (joint_yaw_weight > 0.0f)
     {
@@ -654,10 +659,51 @@ static void TestRandom(float joint_yaw_weight)
     }
 
     printf("random (%s): %d solved, %d non-converged, %d failures (force %d torque %d power %d wrench %d)\n",
-           (joint_yaw_weight > 0.0f) ? "joint" : "priority", total, nonconv, fails,
+           name, total, nonconv, fails,
            fails_force, fails_torque, fails_power, fails_wrench);
     CHECK(fails == 0, "random stress no failures");
     CHECK(nonconv <= (TEST_RANDOM_CASES / 10), "random stress float fallback <= 10%");
+}
+
+static void TestPrunedTorqueBounds(uint8_t sparse)
+{
+    LibChassisTorqueAllocConfig_s cfg;
+    LibChassisTorqueAllocInput_s input;
+    LibChassisTorqueAllocOutput_s output;
+    TestConfig(&cfg);
+    CHECK(!cfg.prune_redundant_torque_bounds, "torque pruning opt-in");
+    cfg.use_structured_ipm = 1u;
+    cfg.prune_redundant_torque_bounds = 1u;
+    cfg.use_sparse_residuals = sparse;
+    cfg.joint_yaw_weight = 0.5f;
+    cfg.max_iter = TEST_JOINT_MAX_ITER;
+    cfg.torque_max_nm[0] = 14.0f * TEST_RADIUS;
+    cfg.torque_max_nm[2] = cfg.torque_max_nm[0];
+    CHECK(LibChassisTorqueAllocInit(&cfg) == 0, "init mixed torque limits");
+    const float loads[] = {10.0f, 20.0f, 40.0f, 200.0f};
+    for (size_t index = 0; index < sizeof(loads) / sizeof(loads[0]); ++index)
+    {
+        const float normal[4] = {loads[index], 30.0f, loads[index], 30.0f};
+        const float limit = fminf(TEST_MU * loads[index], 14.0f);
+        for (int sign = -1; sign <= 1; sign += 2)
+        {
+            const float direction = (float)sign;
+            TestInput(&input, normal, direction * 200.0f, 0.0f, 0.0f);
+            CHECK(LibChassisTorqueAllocSolve(&input, &output) == 0 && output.converged &&
+                  !output.min_norm_fast_path, "pruned mixed solve");
+            CHECK(fabsf(output.radial_force_n[0] - direction * limit) < 0.02f &&
+                  fabsf(output.radial_force_n[2] - direction * limit) < 0.02f, "tighter bound per wheel");
+            CheckConstraints("pruned mixed", &input, &output, 2e-2f, 2e-2f);
+        }
+    }
+    cfg.torque_max_nm[0] = 0.0f;
+    CHECK(LibChassisTorqueAllocInit(&cfg) == 0, "init pruned fixed wheels");
+    const float unloaded[4] = {30.0f, 0.0f, 40.0f, 30.0f};
+    TestInput(&input, unloaded, 200.0f, 0.0f, 0.0f);
+    CHECK(LibChassisTorqueAllocSolve(&input, &output) == 0 && output.converged &&
+          output.radial_fixed_mask == 3u && output.lateral_fixed_mask == 2u &&
+          fabsf(output.radial_force_n[0]) < 1e-3f, "fixed wheels preserved");
+    CheckConstraints("pruned fixed", &input, &output, 2e-2f, 2e-2f);
 }
 
 static void TestTorqueLimited(void)
@@ -778,16 +824,27 @@ int main(void)
     TestNominal();
     TestFrictionLimited();
     TestSolveBudget();
-    TestJoint();
+    TestJoint(0u, 0u);
+    TestJoint(1u, 0u);
+    TestJoint(1u, 1u);
     TestPowerLimited();
     TestDegenerate();
     TestPureYawAndMisc();
     TestTorqueLimited();
+    TestPrunedTorqueBounds(0u);
+    TestPrunedTorqueBounds(1u);
     TestPowerZero();
     TestPriority();
     TestPowerModelInvalid();
-    TestRandom(0.0f);
-    TestRandom(0.5f);
+    TestRandom("priority", 0.0f, 0u, 0u, 0u);
+    const uint32_t joint_seed = s_rng;
+    TestRandom("joint", 0.5f, 0u, 0u, 0u);
+    s_rng = joint_seed;
+    TestRandom("structured", 0.5f, 1u, 0u, 0u);
+    s_rng = joint_seed;
+    TestRandom("pruned", 0.5f, 1u, 1u, 0u);
+    s_rng = joint_seed;
+    TestRandom("sparse", 0.5f, 1u, 1u, 1u);
     TestInvalid();
 
     printf("lib_chassis_torque_alloc_test: %d checks, %d failures\n", g_checks, g_fails);

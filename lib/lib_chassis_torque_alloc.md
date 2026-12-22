@@ -63,7 +63,7 @@ P_avail = power_limit_w - Σ(k1_i + k2_i·ω_i² + k4_i·ω_i)
   `converged` 会明确标记。
 - 单精度 stage2 固定 `k_xy` 后，线性目标本身没有曲率。对 Newton 矩阵用 `hess_reg=0.1` 限制病态方向，同时对等式 Schur 补单独用 `schur_reg=1e-7`，避免同样大小的正则扰动等式。仅调整求解步，不向目标函数添加代价；其余阶段、双精度、收敛阈值和重试上限不变。
 - `iterations[0..2]` 分别累计本拍各阶段已完成的 Newton 步，含失败重试，单阶段按 `UINT16_MAX` 饱和。
-- `solve_budget_us` 和 `retry_stage_max_iter` 在库中默认均为 0（不限时、各次尝试均沿用 `max_iter`）。启用时间预算时必须提供单调微秒时钟 `now_us`。固件保留 8000 µs 求解软预算，`APP_CHASSIS_SOCP_MAX_ITER=16u` 覆盖库默认的 40 步；联合模式或三级模式 stage1 最多 16 步，stage2/3 每次尝试（含首次）最多 12 步，各最多重试 2 次。
+- `solve_budget_us` 和 `retry_stage_max_iter` 在库中默认均为 0（不限时、各次尝试均沿用 `max_iter`）。启用时间预算时必须提供单调微秒时钟 `now_us`。固件使用 1000 µs 求解软预算，`APP_CHASSIS_SOCP_MAX_ITER=16u` 覆盖库默认的 40 步；联合模式或三级模式 stage1 最多 16 步，stage2/3 每次尝试（含首次）最多 12 步，各最多重试 2 次。
 - 提供 `now_us` 时，`ipm_us` 累加本次分配各次 `LibIpmSolve` 的起止时间差（含中断）；快路径或未配置时钟时为 0。
 - 时间预算从模型准备前开始，含抢占。每个新 Newton 步前检查，已收敛的解仍可接受；不能中断正在执行的步或抢占，因此不是硬时限。预算中止时不再重试，按模式回退，`converged=0`，`budget_stop_stage` 为 1/2/3；未因预算中止为 0。
 - 几何/三角预计算：Init 时算好每轮 `torque_max/radius` 和 `r_ref`；每次 Solve
@@ -117,7 +117,7 @@ if (LibChassisTorqueAllocSolve(&in, &out) == 0) {
 `LibChassisTorqueAllocDefaultConfig` 填求解器参数并给 `mu` 一个 0.7 的默认值；
 几何和 `torque_max_nm` 由调用方填，`mu` 也应在换车/换胎后覆盖。
 
-> **耗时警告**：求解器同步阻塞、单实例、不可重入。`CHASSIS_ALLOCATOR_COMPUTE_SOCP` 启用时，500Hz Chassis 任务按 `force_tick` 五分频，在有效力控拍发送最小范数轮向输出后调用一次。SOCP 只做诊断；16 步和 8 ms 软预算均不保证满足 2 ms 任务周期。先在台架核对 TASK 帧 CH60（整拍超时累计）和 CH64（整拍峰值）。
+> **耗时警告**：求解器同步阻塞、单实例、不可重入。固件在力控有效时每个 500Hz Chassis 拍调用一次，启用结构化 IPM、冗余力矩约束裁剪及稀疏残差。SOCP 只做诊断，轮向输出仍按 `force_tick` 五分频使用最小范数。16 步和 1 ms 软预算均不保证满足 2 ms 任务周期。先在台架核对 TASK 帧 CH54（预算中止）、CH60（整拍超时累计）和 CH64（整拍峰值）。
 
 ## 主机自检
 
@@ -131,6 +131,66 @@ cd app/all_rudder_chassis/lib/tools
 只作为“无约束最小范数”对照，本 lib 自身不依赖 `lib_chassis`。名义工况会检查
 `min_norm_fast_path=1`；浮点+`tol=1e-4` 下极端随机工况允许少量回退（自检阈值
 ≤10%，输出仍 `valid` 且约束检查通过），回退/未收敛数会打印出来。
+
+## 结构化 IPM（可选）
+
+`LibChassisTorqueAllocDefaultConfig` 默认关闭 `use_structured_ipm`。在初始化前将该字段置 1，且
+`joint_yaw_weight > 0` 时才启用结构化求解。三级字典序、最小范数快路径、缩放回退及任务调度不变。
+
+对每个轮子的径向和侧向变量，Newton 矩阵的局部块是 `B = diag(dr,dt) + w g gᵀ`，其中 `g` 为该轮摩擦圆梯度。
+按 `dr*dt + w*(dt*gr² + dr*gt²)` 计算行列式，避免用大数相减。四个局部块与两个降额标量分别求解，
+再对唯一的功率梯度外积做 Sherman–Morrison 秩一修正。等式矩阵仍按实际秩求 Schur 补，支持卸载轮的固定等式。
+摩擦圆和功率梯度方向的右端项单独消元，并用同一组消元系数恢复乘子步长，避免贴边时将单精度点积误差放大 `λ/s` 倍。
+块求解拒绝的结构或无效分母会触发该步的稠密求解，不重启整轮 IPM。
+
+## 冗余力矩约束裁剪（可选）
+
+`prune_redundant_torque_bounds` 默认关闭，独立于结构化求解开关。开启后逐拍逐轮判断：
+若 `μN_i ≤ torque_max_nm[i] / radius_m[i]`，则摩擦圆已保证 `|Fr_i| ≤ μN_i`，
+不再添加该轮正负两条力矩约束。电机限制更严时保留两条，固定轮的处理、快路径判据和回退不变。
+四轮均着地、功率约束有效且全部可裁剪时，不等式由 17 条降为 9 条。
+可行域不变，但内点法的迭代路径和有限精度下的解会改变。
+
+## 稀疏残差求值（可选）
+
+`use_sparse_residuals` 默认关闭，仅在联合目标启用 `use_structured_ipm` 时生效，可独立于力矩裁剪使用。
+每次求解首次求值初始化雅可比的结构零和常量，后续在计算不等式时按非零列累加对偶残差。
+常见 9 条不等式中，只需累加 16 项而非 90 项。初值、步长、停止准则和稠密回退不变。
+推导见 [利用四轮底盘结构简化实时求解](../docs/四轮驱动车辆转矩矢量分配的数学建模与求解.md#利用四轮底盘结构简化实时求解)。
+
+## PC 联合求解对比（四种 IPM 配置、主动集、ADMM）
+
+在主仓库根目录运行 `taskset -c 4 python3 app/all_rudder_chassis/lib/tools/bench_chassis_solvers.py`，
+可换成可用的 CPU 编号或去掉绑核。脚本用 `CC`（默认 GCC）以 `-O3`、单精度编译临时程序，
+只在主机测试文件内包含分配器实现，以复用实际的归一化、最小范数初值和 IPM 回调，不参与固件构建。
+命令末尾加 `--ipm-only` 可只对比 `1e-4` 下的稠密、结构化、结构化加裁剪、裁剪后再加稀疏残差四种配置，均限制为 16 步；另将 0、1 号轮的
+径向力限值分别降至 12 N、24 N，重放激烈组合成输入，检查部分轮子必须保留力矩约束的情况。
+
+主仓库 `main` 默认只比较四种 IPM 配置。主动集与 ADMM 保存在主仓库 `feature/socp-solvers`，
+可从该分支导出实验库到临时目录，保留当前 `main` 的 IPM 和固件版本锁：
+
+```bash
+experimental=$(mktemp -d)
+git archive feature/socp-solvers lib/lib_socp.h lib/lib_active_set lib/lib_addm | tar -x -C "$experimental"
+python3 app/all_rudder_chassis/lib/tools/bench_chassis_solvers.py --experimental-libs "$experimental/lib"
+```
+
+固定种子分别生成 10000 组常规（合力 0–100 N、横摆 ±15 N·m）和激烈（0–502 N、±109 N·m）
+输入。轮速独立取 ±100 rad/s，随机舵角，按 14 kg 总质量分配支持力，激烈组允许轮子卸载。
+功率上限 70 W，使用 RLS 初值；这是合成压力测试，不代表实车工况分布。`mask` 是最小范数解
+违反的约束位之和：1 轮端力矩、2 摩擦圆、4 功率。
+
+跳过最小范数快路径命中帧，不计共同建模、输出和回退；计入 IPM 初值装载、主动集和 ADMM 各自的锥转换及求解器初始化。
+各 IPM 配置和 ADMM 使用同一解析缩放初值，主动集从目标函数中心开始，均不跨帧热启动。
+每组预热 200 帧，每帧轮换顺序测 7 次，按每帧耗时中位数统计，`raw_max` 保留所有单次测量的峰值。
+IPM 最多 16 个 Newton 步，主动集最多 64 轮，ADMM 最多 256 轮，均不设墙钟超时。脚本依次以 `1e-4`、`1e-3`、
+`1e-2` 运行同一程序，每次重置随机种子，核对工况、帧号与快路径违反掩码。只改变求解器容差，不放宽快路径判据。
+`valid` 要求求解器返回成功且原底盘模型归一化等式和不等式最大违反量不超过当前容差；`strict` 始终按 `1e-4` 复核。
+`matched` 仅对同一容差下所有参测算法均通过的帧比较耗时和相对稠密 IPM 的解差。`vs IPM 1e-4` 在双方均通过各自容差的帧上
+统计两个降额系数差值绝对值的较大者，基准解并非真值。`max excess` 为当前容差通过帧中最大的单轮摩擦力、总功率和单轮力矩超量。
+`PrunedIPM vs StructuredIPM` 和 `SparseIPM vs PrunedIPM` 分别对比裁剪、稀疏求值的增量收益。
+耗时节省按全部求解帧统计，解差只看双方均通过的帧，`changed_iters` 为迭代次数不同的帧数。
+所有解都用未裁剪的完整约束复核，不等式构建与复核均不计时。PC 数据只用于算法对比，板端截止时间需实测整拍。
 
 ## 参考
 

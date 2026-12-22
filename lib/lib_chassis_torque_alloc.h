@@ -109,6 +109,9 @@ typedef struct
     uint32_t solve_budget_us;
     uint64_t (*now_us)(void);
     float joint_yaw_weight;
+    uint8_t use_structured_ipm;
+    uint8_t prune_redundant_torque_bounds;
+    uint8_t use_sparse_residuals;
 } LibChassisTorqueAllocConfig_s;
 
 /* 每拍输入 */

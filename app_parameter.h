@@ -396,7 +396,7 @@
 
 /* 分配器能力/输出宏：
  *   COMPUTE_MIN_NORM = 每拍计算最小范数分解（lib_chassis 的 (J⁺)ᵀ·W）
- *   COMPUTE_SOCP     = 在力控分频拍计算新分配器 app/lib/lib_chassis_torque_alloc
+ *   COMPUTE_SOCP     = 力控有效时每个 500Hz 底盘拍计算 app/lib/lib_chassis_torque_alloc
  *                      （内部调用仓库 lib/lib_ipm 的通用原对偶内点法）
  *                      单次联合目标或三级字典序 SOCP，含摩擦圆、
  *                      轮端力矩上限和功率上限；静态工作区、无堆依赖
@@ -409,7 +409,10 @@
 #define CHASSIS_ALLOCATOR_OUTPUT_SOCP 1
 #define CHASSIS_ALLOCATOR_OUTPUT_SELECT CHASSIS_ALLOCATOR_OUTPUT_MIN_NORM
 #define APP_CHASSIS_SOCP_MAX_ITER 16u
-#define APP_CHASSIS_SOCP_BUDGET_US 8000u
+#define APP_CHASSIS_SOCP_BUDGET_US 1000u
+#define APP_CHASSIS_SOCP_STRUCTURED_IPM 1u
+#define APP_CHASSIS_SOCP_PRUNE_TORQUE_BOUNDS 1u
+#define APP_CHASSIS_SOCP_SPARSE_RESIDUALS 1u
 #define APP_CHASSIS_SOCP_JOINT_YAW_WEIGHT 0.5f
 #define APP_CHASSIS_SOCP_RETRY_STAGE_MAX_ITER 12u
 

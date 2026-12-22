@@ -265,8 +265,8 @@ static struct
     uint32_t iter_limit_hits;
     uint32_t fast_paths;
     uint32_t fallbacks;
-    uint32_t over_10ms;
-    uint32_t over_40ms;
+    uint32_t over_1ms;
+    uint32_t over_2ms;
     uint32_t iterations[LIB_CHASSIS_TORQUE_ALLOC_STAGE_NUM];
     uint32_t retries;
     uint32_t budget_stops[LIB_CHASSIS_TORQUE_ALLOC_STAGE_NUM];
@@ -943,60 +943,58 @@ static void ChassisWheelOutput(uint8_t enable)
  *   1) force_ctrl：指令 + 观测 → 广义力 W 和 4 轮法向力；
  *   2) torque_alloc：最小范数 → selected；
  *   3) 把 selected 轮缘力矩送轮向电机（力控 block 时清结果并 0 力矩）。 */
-static void ChassisForceControl(float dt_s, const AppDrvLibChassisForceCtrlInput_s *ctrl_in)
+static void ChassisForceControl(float dt_s, const AppDrvLibChassisForceCtrlInput_s *ctrl_in, uint8_t force_tick)
 {
 #if (CHASSIS_ALLOCATOR_COMPUTE_SOCP != 0)
+    static uint8_t input_ready;
+    if ((g_chassis_enabled == 0u) || (force_tick != 0u))
+    {
+        input_ready = 0u;
+    }
     s_socp_out_latest.valid = 0u;
-#endif
-    if (ctrl_in == NULL)
+    if ((force_tick == 0u) && (input_ready == 0u))
     {
         return;
     }
-
-    const AppDrvLibChassisEskfData_s obs = AppDrvLibChassisEskfGetData(&g_chassis_eskf);
-
-    /* 分配用舵角：默认实测；APP_STEER_PREDICT_IN_CONTROL=1 用预测舵角 */
-    float steer_angle[APP_STEER_NUM];
-    for (uint8_t i = 0u; i < (uint8_t)APP_STEER_NUM; i++)
+#else
+    if (force_tick == 0u)
     {
-        steer_angle[i] = s_chassis_state.steer_angle[i];
-    }
-#if (APP_STEER_PREDICT_IN_CONTROL != 0u)
-    for (uint8_t i = 0u; i < (uint8_t)APP_STEER_NUM; i++)
-    {
-        steer_angle[i] = g_steer_pred_rad[i];
+        return;
     }
 #endif
 
-    AppDrvLibChassisForceCtrlUpdateForce(&s_chassis_force_ctrl, ctrl_in, &obs, dt_s);
+    if (force_tick != 0u)
+    {
+        const AppDrvLibChassisEskfData_s obs = AppDrvLibChassisEskfGetData(&g_chassis_eskf);
+        AppDrvLibChassisForceCtrlUpdateForce(&s_chassis_force_ctrl, ctrl_in, &obs, dt_s);
+    }
 
     const AppDrvLibChassisForceCtrlData_s *ctrl = AppDrvLibChassisForceCtrlGetData(&s_chassis_force_ctrl);
-    if (ctrl == NULL)
-    {
-        ChassisWheelOutput(0u);
-        return;
-    }
-    if (ctrl->force_run == 0u)
-    {
-        AppDrvLibChassisTorqueAllocClear(&s_chassis_allocator);
-        ChassisWheelOutput(0u);
-        return;
-    }
-
+    uint8_t blocked = (uint8_t)((ctrl == NULL) || (ctrl->force_run == 0u));
 #if (APP_STEER_TEST_ZERO_WHEEL_TORQUE != 0u)
-    /* 舵向 PID 调试：只转舵，不让力控同时驱动轮子（抬轮或落地都更安全）。 */
-    if (s_steer_test_active != 0u)
+    blocked |= s_steer_test_active;
+#endif
+    if (blocked != 0u)
     {
-        AppDrvLibChassisTorqueAllocClear(&s_chassis_allocator);
-        ChassisWheelOutput(0u);
+#if (CHASSIS_ALLOCATOR_COMPUTE_SOCP != 0)
+        input_ready = 0u;
+#endif
+        if (force_tick != 0u)
+        {
+            AppDrvLibChassisTorqueAllocClear(&s_chassis_allocator);
+            ChassisWheelOutput(0u);
+        }
         return;
     }
-#endif
 
     LibChassisTorqueAllocInput_s alloc_in = {0};
     for (uint8_t i = 0u; i < (uint8_t)APP_WHEEL_NUM; i++)
     {
-        alloc_in.steer_angle_rad[i] = steer_angle[i];
+#if (APP_STEER_PREDICT_IN_CONTROL != 0u)
+        alloc_in.steer_angle_rad[i] = g_steer_pred_rad[i];
+#else
+        alloc_in.steer_angle_rad[i] = s_chassis_state.steer_angle[i];
+#endif
         alloc_in.normal_force_n[i] = ctrl->normal_force[i];
         alloc_in.omega_radps[i] = s_chassis_state.wheel_speed[i];
     }
@@ -1034,20 +1032,23 @@ static void ChassisForceControl(float dt_s, const AppDrvLibChassisForceCtrlInput
         }
     }
 #endif
-    AppDrvLibChassisTorqueAllocSolveMinNorm(&s_chassis_allocator, &alloc_in);
-
-    const AppDrvLibChassisTorqueAllocData_s *alloc = AppDrvLibChassisTorqueAllocGetData(&s_chassis_allocator);
-    if (alloc == NULL)
+    if (force_tick != 0u)
     {
-        ChassisWheelOutput(0u);
-        return;
+        AppDrvLibChassisTorqueAllocSolveMinNorm(&s_chassis_allocator, &alloc_in);
+        const AppDrvLibChassisTorqueAllocData_s *alloc = AppDrvLibChassisTorqueAllocGetData(&s_chassis_allocator);
+        if (alloc == NULL)
+        {
+            ChassisWheelOutput(0u);
+            return;
+        }
+        for (uint8_t i = 0u; i < (uint8_t)APP_WHEEL_NUM; i++)
+        {
+            g_chassis_wheel_torque[i] = alloc->selected.wheel_torque[i];
+        }
+        ChassisWheelOutput(alloc->alloc_ok);
     }
-    for (uint8_t i = 0u; i < (uint8_t)APP_WHEEL_NUM; i++)
-    {
-        g_chassis_wheel_torque[i] = alloc->selected.wheel_torque[i];
-    }
-    ChassisWheelOutput(alloc->alloc_ok);
 #if (CHASSIS_ALLOCATOR_COMPUTE_SOCP != 0)
+    input_ready = 1u;
     ChassisSocpSolve(&alloc_in);
 #endif
 }
@@ -1119,8 +1120,8 @@ static void ChassisSocpSolve(const LibChassisTorqueAllocInput_s *input)
     s_socp_stats.last_us = solve_us;
     s_socp_stats.fast_paths += out->min_norm_fast_path;
     s_socp_stats.fallbacks += (out->fallback != LIB_CHASSIS_TORQUE_ALLOC_FALLBACK_NONE) ? 1u : 0u;
-    s_socp_stats.over_10ms += (solve_us > 10000u) ? 1u : 0u;
-    s_socp_stats.over_40ms += (solve_us > 40000u) ? 1u : 0u;
+    s_socp_stats.over_1ms += (solve_us > 1000u) ? 1u : 0u;
+    s_socp_stats.over_2ms += (solve_us > 2000u) ? 1u : 0u;
     s_socp_stats.retries += out->retry_count;
     s_socp_stats.iter_limit_hits += (out->iterations[0] >= APP_CHASSIS_SOCP_MAX_ITER) ? 1u : 0u;
     if (out->ipm_us > s_socp_stats.max_ipm_us)
@@ -1171,8 +1172,8 @@ void AppChassisSocpVofaWrite(void)
     VofaSetChannel(43, s_socp_out_latest.k_xy);
     VofaSetChannel(44, s_socp_out_latest.k_z);
     VofaSetChannel(45, (float)s_socp_out_latest.power_constraint_active);
-    VofaSetChannel(46, (float)s_socp_stats.over_10ms);
-    VofaSetChannel(47, (float)s_socp_stats.over_40ms);
+    VofaSetChannel(46, (float)s_socp_stats.over_1ms);
+    VofaSetChannel(47, (float)s_socp_stats.over_2ms);
     VofaSetChannel(51, (float)s_socp_stats.retries);
     VofaSetChannel(52, (float)s_socp_out_latest.min_norm_violation_mask);
     VofaSetChannel(53, (float)s_socp_out_latest.budget_stop_stage);
@@ -1345,11 +1346,11 @@ static void __attribute__((unused)) ChassisVofaEstimateSend(void)
  *   CH17~20  4 轮摩擦圆半径 μN（N）
  *   CH21~24  本拍分配用 4 个舵角（rad）
  *   CH25~28  最小范数解 4 轮轮缘力矩（N·m）
- *   CH29~32  SOCP 分配器 4 轮轮缘力矩（N·m，100Hz 更新）
+ *   CH29~32  SOCP 分配器 4 轮轮缘力矩（N·m，500Hz 更新）
  *   CH33~36  最小范数解 4 轮侧向力（N）
- *   CH37~40  SOCP 分配器 4 轮侧向力（N，100Hz 更新）
+ *   CH37~40  SOCP 分配器 4 轮侧向力（N，500Hz 更新）
  *   CH41     socp_ready（1=新分配器初始化成功）
- *   CH42     socp_valid（1=本力控拍算出了 SOCP 结果，含降级解）
+ *   CH42     socp_valid（1=本底盘拍算出了 SOCP 结果，含降级解）
  *   CH43     k_xy（第一阶段降额系数，最终 stage2 使用的固定值）
  *   CH44     k_z（第二阶段降额系数）
  *   CH45     power_w（分配结果对应的 4 驱动轮功率，W）
@@ -2125,16 +2126,15 @@ void AppChassisRun(float dt, uint64_t time_stamp)
     ChassisObserverUpdate(dt_s);
     ChassisStateUpdate();
 
-    // 8. 100Hz：力控/分配/轮向输出 + 超级电容
+    ChassisForceControl(dt_force_s, &ctrl_in, force_tick);
+#if (CHASSIS_ALLOCATOR_COMPUTE_SOCP != 0)
+    if (s_socp_out_latest.valid == 0u)
+    {
+        memset(&s_socp_out_latest, 0, sizeof(s_socp_out_latest));
+    }
+#endif
     if (force_tick != 0u)
     {
-        ChassisForceControl(dt_force_s, &ctrl_in);
-#if (CHASSIS_ALLOCATOR_COMPUTE_SOCP != 0)
-        if (s_socp_out_latest.valid == 0u)
-        {
-            memset(&s_socp_out_latest, 0, sizeof(s_socp_out_latest));
-        }
-#endif
         ChassisSuperCapUpdate(dt_force_s);
     }
 
@@ -2170,7 +2170,7 @@ void AppChassisRun(float dt, uint64_t time_stamp)
      * 与 APP_TASK_DEF 的超时监控互补：这里是每拍都在的观测值。 */
     s_chassis_task_exec_us = (uint32_t)(DWT_GetTimeUs() - t_start_us);
 #if (CHASSIS_ALLOCATOR_COMPUTE_SOCP != 0)
-    if ((force_tick != 0u) && (s_socp_out_latest.valid != 0u))
+    if ((s_vofa_send_div_cnt == 0u) && (s_socp_out_latest.valid != 0u))
     {
         s_socp_stats.frame_solve_id = s_socp_stats.completed;
         s_socp_stats.frame_us = s_chassis_task_exec_us;

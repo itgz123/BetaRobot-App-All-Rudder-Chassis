@@ -4,7 +4,7 @@
  *
  * 本模块是 app/lib/lib_chassis_torque_alloc 的 app 适配层，只做：
  *   - 用 lib_chassis 的几何/舵角算最小范数分解（当前送电机的默认路径，控制任务内）；
- *   - 用 app/lib/lib_chassis_torque_alloc（内部调用通用 lib_ipm）算联合目标或三级字典序 SOCP 分配（力控分频拍，结果上 VOFA）；
+ *   - 用 app/lib/lib_chassis_torque_alloc（内部调用通用 lib_ipm）算联合目标或三级字典序 SOCP 分配（500Hz，仅诊断）；
  *   - 按编译期宏选择 selected（当前仍固定为 MIN_NORM）。
  *
  * 宏（app_parameter.h）：
@@ -84,7 +84,7 @@ void AppDrvLibChassisTorqueAllocSolveMinNorm(AppDrvLibChassisTorqueAllocInstance
                                              const LibChassisTorqueAllocInput_s *in);
 
 /**
- * @brief 在力控分频拍求解一次 SOCP
+ * @brief 在有效底盘拍求解一次 SOCP
  * @param inst 适配实例
  * @param in   本拍输入（舵角、法向力、广义力、功率模型）
  * @param out  输出（由调用方持有；本函数不写 inst->data）

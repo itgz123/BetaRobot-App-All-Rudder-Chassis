@@ -200,7 +200,7 @@
 211,app_parameter.h,APP_CHASSIS_MZ_MAX,109.0f,N·m,调参,调参
 212,app_parameter.h,APP_CHASSIS_YAW_FB_TIMEOUT_US,100000u,yaw DM4310 反馈新鲜度窗口,不重要,不重要
 213,app_parameter.h,CHASSIS_ALLOCATOR_COMPUTE_MIN_NORM,1,,常量计算量,常量计算量
-214,app_parameter.h,CHASSIS_ALLOCATOR_COMPUTE_SOCP,1,力控分频拍计算 SOCP，仅诊断,常量计算量,常量计算量
+214,app_parameter.h,CHASSIS_ALLOCATOR_COMPUTE_SOCP,1,力控有效时每拍计算 SOCP（500Hz），仅诊断,常量计算量,常量计算量
 215,app_parameter.h,CHASSIS_ALLOCATOR_OUTPUT_MIN_NORM,0,,常量计算量,常量计算量
 216,app_parameter.h,CHASSIS_ALLOCATOR_OUTPUT_SOCP,1,,常量计算量,常量计算量
 217,app_parameter.h,CHASSIS_ALLOCATOR_OUTPUT_SELECT,CHASSIS_ALLOCATOR_OUTPUT_MIN_NORM,,优化算法设置,优化算法设置

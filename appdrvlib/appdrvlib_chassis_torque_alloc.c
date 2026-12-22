@@ -66,6 +66,9 @@ int8_t AppDrvLibChassisTorqueAllocInit(AppDrvLibChassisTorqueAllocInstance_s *in
     lib_cfg.max_iter = APP_CHASSIS_SOCP_MAX_ITER;
     lib_cfg.solve_budget_us = APP_CHASSIS_SOCP_BUDGET_US;
     lib_cfg.joint_yaw_weight = APP_CHASSIS_SOCP_JOINT_YAW_WEIGHT;
+    lib_cfg.use_structured_ipm = APP_CHASSIS_SOCP_STRUCTURED_IPM;
+    lib_cfg.prune_redundant_torque_bounds = APP_CHASSIS_SOCP_PRUNE_TORQUE_BOUNDS;
+    lib_cfg.use_sparse_residuals = APP_CHASSIS_SOCP_SPARSE_RESIDUALS;
     lib_cfg.retry_stage_max_iter = APP_CHASSIS_SOCP_RETRY_STAGE_MAX_ITER;
 
     inst->data.socp_ready =
