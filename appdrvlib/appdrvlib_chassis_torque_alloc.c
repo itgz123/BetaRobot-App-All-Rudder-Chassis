@@ -5,6 +5,7 @@
 
 #include "appdrvlib_chassis_torque_alloc.h"
 
+#include <math.h>
 #include <string.h>
 
 #include "app_parameter.h"
@@ -16,8 +17,8 @@
 #if (CHASSIS_ALLOCATOR_COMPUTE_MIN_NORM == 0) && (CHASSIS_ALLOCATOR_COMPUTE_SOCP == 0)
 #error "CHASSIS_ALLOCATOR: 至少计算 min-norm 或 SOCP 一种分解"
 #endif
-#if (CHASSIS_ALLOCATOR_OUTPUT_SELECT == CHASSIS_ALLOCATOR_OUTPUT_SOCP)
-#error "新 SOCP 分配结果暂不接入电机：先完成并行测试并确定回退策略，再打开输出 SOCP 分支"
+#if (CHASSIS_ALLOCATOR_OUTPUT_SELECT == CHASSIS_ALLOCATOR_OUTPUT_SOCP) && !CHASSIS_ALLOCATOR_COMPUTE_SOCP
+#error "CHASSIS_ALLOCATOR_OUTPUT_SELECT=SOCP，但 CHASSIS_ALLOCATOR_COMPUTE_SOCP=0"
 #endif
 #if (CHASSIS_ALLOCATOR_OUTPUT_SELECT == CHASSIS_ALLOCATOR_OUTPUT_MIN_NORM) && \
     (CHASSIS_ALLOCATOR_COMPUTE_MIN_NORM == 0)
@@ -46,6 +47,7 @@ int8_t AppDrvLibChassisTorqueAllocInit(AppDrvLibChassisTorqueAllocInstance_s *in
     }
 
     memset(inst, 0, sizeof(*inst));
+    inst->wheel_force_max_n = cfg->wheel_force_max_n;
     if (LibChassisInit(&inst->chassis, chassis_cfg) != 0)
     {
         return -2;
@@ -117,17 +119,53 @@ void AppDrvLibChassisTorqueAllocSolveMinNorm(AppDrvLibChassisTorqueAllocInstance
     d->selected = d->min_norm;
     d->output_is_socp = 0u;
     d->alloc_ok = d->min_norm_valid;
-#elif (CHASSIS_ALLOCATOR_OUTPUT_SELECT == CHASSIS_ALLOCATOR_OUTPUT_SOCP)
-#error "新 SOCP 分配结果暂不接入电机：先完成并行测试并确定回退策略，再打开输出 SOCP 分支"
-#else
-#error "未知的 CHASSIS_ALLOCATOR_OUTPUT_SELECT"
 #endif
 }
+
+#if CHASSIS_ALLOCATOR_OUTPUT_SELECT == CHASSIS_ALLOCATOR_OUTPUT_SOCP
+static void SelectSocpOutput(AppDrvLibChassisTorqueAllocInstance_s *inst,
+                             const LibChassisTorqueAllocInput_s *in,
+                             const LibChassisTorqueAllocOutput_s *out)
+{
+    if (!out->converged || out->fallback != LIB_CHASSIS_TORQUE_ALLOC_FALLBACK_NONE ||
+        !in->power_enable || !out->power_model_valid || !out->power_constraint_active ||
+        out->power_budget_negative || !isfinite(out->power_w) || out->power_w > in->power_limit_w + 0.01f)
+    {
+        return;
+    }
+    for (uint8_t wheel = 0u; wheel < APP_DRVLIB_CHASSIS_TORQUE_ALLOC_WHEEL_NUM; wheel++)
+    {
+        const float limit = inst->wheel_force_max_n * inst->chassis.cfg.wheel[wheel].radius;
+        if (!(fabsf(out->wheel_torque_nm[wheel]) <= limit) || !isfinite(out->lateral_force_n[wheel]) ||
+            !(out->friction_utilization[wheel] <= 1.001f))
+        {
+            return;
+        }
+    }
+    AppDrvLibChassisTorqueAllocData_s *data = &inst->data;
+    for (uint8_t wheel = 0u; wheel < APP_DRVLIB_CHASSIS_TORQUE_ALLOC_WHEEL_NUM; wheel++)
+    {
+        data->steer_angle[wheel] = in->steer_angle_rad[wheel];
+        data->selected.wheel_torque[wheel] = out->wheel_torque_nm[wheel];
+        data->selected.lateral_force[wheel] = out->lateral_force_n[wheel];
+    }
+    data->output_is_socp = 1u;
+    data->alloc_ok = 1u;
+}
+#endif
 
 int8_t AppDrvLibChassisTorqueAllocSolveSocp(AppDrvLibChassisTorqueAllocInstance_s *inst,
                                             const LibChassisTorqueAllocInput_s *in,
                                             LibChassisTorqueAllocOutput_s *out)
 {
+#if CHASSIS_ALLOCATOR_OUTPUT_SELECT == CHASSIS_ALLOCATOR_OUTPUT_SOCP
+    if (inst != NULL)
+    {
+        inst->data.alloc_ok = 0u;
+        inst->data.output_is_socp = 0u;
+        memset(&inst->data.selected, 0, sizeof(inst->data.selected));
+    }
+#endif
     if (out == NULL)
     {
         return -1;
@@ -143,7 +181,14 @@ int8_t AppDrvLibChassisTorqueAllocSolveSocp(AppDrvLibChassisTorqueAllocInstance_
         return -1;
     }
     const int8_t ret = LibChassisTorqueAllocSolve(in, out);
-    return ((ret == 0) && (out->valid != 0u)) ? 0 : -1;
+    if (ret != 0 || !out->valid)
+    {
+        return -1;
+    }
+#if CHASSIS_ALLOCATOR_OUTPUT_SELECT == CHASSIS_ALLOCATOR_OUTPUT_SOCP
+    SelectSocpOutput(inst, in, out);
+#endif
+    return 0;
 #else
     (void)in;
     return -1;

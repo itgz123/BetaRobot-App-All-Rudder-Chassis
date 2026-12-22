@@ -62,13 +62,13 @@
 
 这一节是给下一步辨识架构用的：每个目标列出模型、回归量/观测量、需要的测量数据，以及当前数据通路的缺口。
 
-### 2.1 离线辨识参数（整车 RLS 已删除）
+### 2.1 逐频辨识参数（整车 RLS 已删除）
 
 | 参数 | 当前值 | 用途/模型 | 依赖的测量数据 | 当前可用性与缺口 |
 |---|---:|---|---|---|
-| `APP_CHASSIS_YAW_INERTIA` | 0 | 力矩前馈 `ff_inertia_mz = Jz·alpha`；当前整车 RLS 已删除，只做离线 Jz 辨识后手填 | 实际偏航力矩 `Mz`（RLS 帧 CH9 的 `Mz_actual`，由反馈轮扭矩+实测舵角合成）、偏航角速度 `w`/角加速度 `alpha`（IMU 或轮速正解）、质量/载荷信息；需要纯自转激励 | 当前 RLS 帧已加 CH5~12 诊断（w_cmd/w_fb/w_imu/w_fwd/Mz_actual/Mz_cmd/test_active/test_time）；`w` 存在轮速/陀螺尺度问题（历史约 7%，data/6/data/7 约 9%）；离线工具待补 |
+| `APP_CHASSIS_YAW_INERTIA` | 0 | 力矩前馈 `ff_inertia_mz = Jz·alpha`；验证后手填 | 反馈轮扭矩、实测舵角、IMU 机体系角速度 | `APP_CHASSIS_JZ_ID_ENABLE` 开启逐频拟合；历史轮速/陀螺有约 9% 尺度差，须复核 |
 
-> 整车广义摩擦模型参数（6 个 `APP_CHASSIS_FRIC_*`）和整车 RLS 库已随本次清理删除；不再有整车 Fc/B/J 在线辨识。
+> 整车广义摩擦前馈与整车 RLS 已删除。逐频试验的摩擦项只供拟合，不写回控制。
 
 ### 2.2 当前是手动/占位、但可能需要 RLS/拟合/系统辨识的参数
 
@@ -128,7 +128,7 @@
 4. **Kt/功率换算**：`APP_WHEEL_TORQUE_CONSTANT=0.02` 是手动/手册值；功率模型和逐轮扭矩反馈都依赖它。若要 RLS 功率/Kt，需要超容功率日志 + 电机电流/转速同步日志。
 5. **称重/质量/CG**：当前称重驱动未接入；`fn_static` 已由 4 轮标称质量 × g 计算并置有效，但不是实测。质量来源已确认 SW（3.5 kg/轮、总 14kg）；CG 0.10 m 仍待确认（非 SW）。做载荷转移/μ/质量 RLS 前，先把称重接入或确定 CG 来源。
 6. **总量功率/功率源**：当前送电机的分配器无功率约束；新 SOCP 并行计算已含功率行，但尚未接入电机。超容反馈已有 `chassis_power_w`/`referee_power_w`，但控制 VOFA 未记录；若下一步要功率 RLS 或功率限幅，建议先把功率/电机电流/转速日志补上，并明确 `chassis_power_w`、`referee_power_w`、`chassis_power_limit_w` 的用法。
-7. **RLS 模型选择**：整车 RLS 及 `APP_CHASSIS_FRIC_*` 已删除；当前只保留功率/舵向 RLS。整车 Jz 改为离线辨识。
+7. **RLS 模型选择**：整车 RLS 及 `APP_CHASSIS_FRIC_*` 已删除；当前只保留功率/舵向 RLS。整车 Jz 使用逐频批量拟合。
 8. **功率模型参数**：当前两个参数文件没有功率模型 `k1/k2/k3`；旧半舵文档的功率 RLS 需实测输入功率，当前全舵有超容功率反馈，已用于功率 RLS 拟合；VOFA RLS 帧目前只发拟合参数，不把功率本身发出。`control.md` 的功率约束/超容能量管理还需要新的功率参数；新 SOCP 已包含功率行，但尚未接入电机。
 
 ---
@@ -208,7 +208,7 @@
 | `APP_CHASSIS_GYRO_W` | 10.0 | `TUNE` | 小陀螺固定指令；当前 10.0，运行时按 `APP_CHASSIS_GYRO_W_MAX` 和 v 动态限幅 | 手动；非 RLS |
 | `APP_CHASSIS_WHEEL_SPEED_LIMIT_SCALE` | 0.8 | `TUNE` | 轮速限幅余量系数：`w*r_corner+v <= 0.8*R*w_3508` | 手动；非 RLS |
 | `APP_CHASSIS_GYRO_W_MAX` | 约 11.18 | `CONST`（派生） | v=0 小陀螺上限（已乘0.8余量）：`0.8*R*w_3508_rated/r_corner`，并与 GM6020 空载 33.5rad/s 取小 | 由 `APP_CHASSIS_WHEEL_SPEED_LIMIT_SCALE`、`M3508_RATED_SPEED_RPM`、轮径、角点半径、减速比派生 |
-| `APP_CHASSIS_W_TEST_ENABLE`、`APP_CHASSIS_W_TEST_AMP_RADPS`、`APP_CHASSIS_W_TEST_FREQ_HZ` | 0 / 3.0 / 0.1 | `TUNE` | 整车变速旋转自动激励：`w_cmd=A·sin(2πft)`，vx/vy 强制 0，绕过 yaw 外环；位置范围 A/(πf)=9.55 rad≈1.52 圈（默认） | 用于 Jz 辨识；非 RLS；安全场地 |
+| `APP_CHASSIS_JZ_ID_ENABLE` | 0 | `TUNE` | STOP 后使能自动逐频旋转、拟合等效惯量，接管控制和 VOFA | 见 `tuning_guide.md` §9；仅安全场地 |
 | `APP_CHASSIS_FVXY_MAX`、`APP_CHASSIS_MZ_MAX` | 502 / 109 | `CONST`/`HW`（派生） | 水平合力模长与 Mz 输出限幅；按 Kt/gear/R 推导的全车电机上限 | 与 `APP_WHEEL_TORQUE_CONSTANT`/轮径/减速比/电流上限联动；非 RLS |
 | `APP_CHASSIS_YAW_FB_TIMEOUT_US` | 100000 | `TUNE`/`CFG` | DM4310 yaw 反馈新鲜度窗口 | 安全配置 |
 | `CHASSIS_ALLOCATOR_COMPUTE_MIN_NORM`、`CHASSIS_ALLOCATOR_COMPUTE_SOCP`、`CHASSIS_ALLOCATOR_OUTPUT_MIN_NORM`、`CHASSIS_ALLOCATOR_OUTPUT_SOCP`、`CHASSIS_ALLOCATOR_OUTPUT_SELECT` | 1 / 1 / 0 / 1 / MIN_NORM | `CFG` | 力控有效时 SOCP 每拍 500Hz，结果只上 VOFA；电机仍用 100Hz 最小范数，SOCP 输出分支仍 #error | 测试配置；非 RLS |

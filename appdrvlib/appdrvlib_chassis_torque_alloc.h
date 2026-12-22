@@ -3,16 +3,14 @@
  * @brief 全舵底盘：广义力 W=(Fx,Fy,Mz) → 4 轮轮缘力矩/侧向力分配
  *
  * 本模块是 app/lib/lib_chassis_torque_alloc 的 app 适配层，只做：
- *   - 用 lib_chassis 的几何/舵角算最小范数分解（当前送电机的默认路径，控制任务内）；
- *   - 用 app/lib/lib_chassis_torque_alloc（内部调用通用 lib_ipm）算联合目标或三级字典序 SOCP 分配（500Hz，仅诊断）；
- *   - 按编译期宏选择 selected（当前仍固定为 MIN_NORM）。
+ *   - 用 lib_chassis 的几何/舵角算最小范数分解；
+ *   - 用 app/lib/lib_chassis_torque_alloc（内部调用通用 lib_ipm）算联合目标或三级字典序 SOCP 分配；
+ *   - 按编译期宏选择 selected。
  *
  * 宏（app_parameter.h）：
  *   CHASSIS_ALLOCATOR_COMPUTE_MIN_NORM  是否计算最小范数分解
  *   CHASSIS_ALLOCATOR_COMPUTE_SOCP      是否计算新 SOCP 分配器
  *   CHASSIS_ALLOCATOR_OUTPUT_SELECT     送电机的结果：MIN_NORM / SOCP
- * 当前阶段（单任务 500Hz，力控/指令 5 分频 100Hz，舵向/观测 500Hz）：是否计算 SOCP 由 COMPUTE_SOCP 控制；
- * OUTPUT_SELECT=SOCP 分支直接 #error，等并行测试和回退策略确认后再接入。
  */
 
 #ifndef __APP_DRVLIB_CHASSIS_TORQUE_ALLOC_H
@@ -43,7 +41,7 @@ typedef struct
 {
     float steer_angle[APP_DRVLIB_CHASSIS_TORQUE_ALLOC_WHEEL_NUM];
 
-    /* 最小范数分解（当前送电机） */
+    /* 最小范数分解 */
     LibChassisTorque_s min_norm;
     uint8_t min_norm_valid;
 
@@ -59,6 +57,7 @@ typedef struct
 typedef struct
 {
     LibChassisInstance_s chassis; /* 最小范数/几何 */
+    float wheel_force_max_n;
     AppDrvLibChassisTorqueAllocData_s data;
 } AppDrvLibChassisTorqueAllocInstance_s;
 
@@ -78,7 +77,6 @@ int8_t AppDrvLibChassisTorqueAllocInit(AppDrvLibChassisTorqueAllocInstance_s *in
  * @brief 每拍求解最小范数（控制任务内调用；不触碰 SOCP 求解器）
  * @param inst 适配实例
  * @param in   本拍分配输入（至少 steer/wrench 有效）
- * @note selected 仍按宏选择 MIN_NORM。
  */
 void AppDrvLibChassisTorqueAllocSolveMinNorm(AppDrvLibChassisTorqueAllocInstance_s *inst,
                                              const LibChassisTorqueAllocInput_s *in);
@@ -87,8 +85,8 @@ void AppDrvLibChassisTorqueAllocSolveMinNorm(AppDrvLibChassisTorqueAllocInstance
  * @brief 在有效底盘拍求解一次 SOCP
  * @param inst 适配实例
  * @param in   本拍输入（舵角、法向力、广义力、功率模型）
- * @param out  输出（由调用方持有；本函数不写 inst->data）
- * @retval 0 得到有效结果；-1 参数非法、分配器未就绪或求解失败
+ * @param out  求解器原始结果；SOCP 输出模式另通过 inst->data.alloc_ok 标记是否选用
+ * @retval 0 得到求解器结果（含降级）；-1 参数非法、分配器未就绪或求解失败
  * @note 单实例静态工作区，不可重入。
  */
 int8_t AppDrvLibChassisTorqueAllocSolveSocp(AppDrvLibChassisTorqueAllocInstance_s *inst,

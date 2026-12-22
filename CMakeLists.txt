@@ -21,10 +21,11 @@ set(MODULE_SOURCES
     appdrvlib/appdrvlib_chassis_eskf.c
     # §3 闭环力控（指令 → 广义力 W）；始终编译
     appdrvlib/appdrvlib_chassis_force_ctrl.c
-    # 广义力 W → 4 轮轮缘力矩（最小范数/SOCP 并行，当前送电机最小范数）
+    # 广义力 W → 4 轮轮缘力矩（按 OUTPUT_SELECT 选择分配器）
     appdrvlib/appdrvlib_chassis_torque_alloc.c
     # 底盘专用 SOCP 模型（10 变量/三级字典序/功率与摩擦约束），调用通用 lib_ipm
     lib/lib_chassis_torque_alloc.c
+    lib/lib_chassis_jz_id.c
     # 2 个 RLS 简单封装（功率/舵向）；暂由上层按需调用
     lib/lib_rls_power.c
     lib/lib_rls_steer.c

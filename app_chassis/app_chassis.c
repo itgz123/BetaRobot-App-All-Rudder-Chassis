@@ -45,7 +45,7 @@
 #include "lib_chassis.h"               // 正解 / 力分配内核
 #include "lib_chassis_all_rudder.h"    // 4 舵轮矩形四角几何
 #include "lib_math.h"                  // vector3_t / cos / sin
-#include "lib_rls_power.h"             // 功率 RLS（只拟合参数，不接控制）
+#include "lib_rls_power.h"
 #include "lib_rls_steer.h"             // 舵向 RLS（只拟合参数，不接控制）
 #include "appdrvlib_chassis_eskf.h"      // BMI088+preproc+IMU ESKF+6+n 融合 ESKF 封装
 #include "appdrvlib_chassis_force_ctrl.h" // §3 闭环力控：指令 → 广义力 W
@@ -57,6 +57,12 @@
 #include "bsp_freertos_status.h" // 任务 CPU 占用（Chassis / IDLE 最近窗口）
 // std
 #include <string.h>
+#if APP_CHASSIS_JZ_ID_ENABLE
+#include "lib_chassis_jz_id.h"
+static ChassisJzId s_jz;
+static ChassisJzSample s_jz_sample;
+static volatile uint8_t s_jz_received_command;
+#endif
 
 #if (APP_IMU_VOFA_ENABLE != 0u) && ((APP_IMU_VOFA_BASE_CH) + 18u) > VOFA_CHANNELS
 #error "APP_IMU_VOFA_BASE_CH + 18 exceeds VOFA_CHANNELS"
@@ -252,6 +258,7 @@ static LibChassisState_s s_chassis_state;
 static AppDrvLibChassisForceCtrlInstance_s s_chassis_force_ctrl;
 static AppDrvLibChassisTorqueAllocInstance_s s_chassis_allocator;
 
+static uint8_t s_vofa_send_div_cnt;
 static LibChassisTorqueAllocOutput_s s_socp_out_latest;
 #if (CHASSIS_ALLOCATOR_COMPUTE_SOCP != 0)
 static void ChassisSocpSolve(const LibChassisTorqueAllocInput_s *input);
@@ -393,6 +400,9 @@ static float s_power_cal_sum_w;
 static void GimbalRecvOnFrame(const uint8_t *payload)
 {
     memcpy(&g_gimbal2chassis_data, payload, sizeof(g_gimbal2chassis_data));
+#if APP_CHASSIS_JZ_ID_ENABLE
+    s_jz_received_command = 1u;
+#endif
 }
 
 /* 云台链路是否在线：daemon 在收到完整合法帧时喂狗，CommConfig 里 10ms 判离线。 */
@@ -783,7 +793,11 @@ static void ChassisKinematicsInverseUpdate(void)
     const vector3_t twist = {
         .x = ctrl->vx_cmd,
         .y = ctrl->vy_cmd,
+#if APP_CHASSIS_JZ_ID_ENABLE
+        .z = 1.0f,
+#else
         .z = ctrl->w_cmd,
+#endif
     };
     LibChassisRef_s ref = {0};
     LibChassisInverse(&s_chassis_ik, twist, &ref);
@@ -941,21 +955,24 @@ static void ChassisWheelOutput(uint8_t enable)
 
 /* 力控/分配输出入口：
  *   1) force_ctrl：指令 + 观测 → 广义力 W 和 4 轮法向力；
- *   2) torque_alloc：最小范数 → selected；
+ *   2) torque_alloc：按 OUTPUT_SELECT 选择本拍结果；
  *   3) 把 selected 轮缘力矩送轮向电机（力控 block 时清结果并 0 力矩）。 */
 static void ChassisForceControl(float dt_s, const AppDrvLibChassisForceCtrlInput_s *ctrl_in, uint8_t force_tick)
 {
-#if (CHASSIS_ALLOCATOR_COMPUTE_SOCP != 0)
-    static uint8_t input_ready;
-    if ((g_chassis_enabled == 0u) || (force_tick != 0u))
+    const uint8_t output_tick = (uint8_t)(force_tick || CHASSIS_ALLOCATOR_OUTPUT_SELECT == CHASSIS_ALLOCATOR_OUTPUT_SOCP);
+#if APP_CHASSIS_JZ_ID_ENABLE
+    if (s_jz.phase != JZ_SWEEP && s_jz.phase != JZ_SETTLE)
     {
-        input_ready = 0u;
-    }
-    s_socp_out_latest.valid = 0u;
-    if ((force_tick == 0u) && (input_ready == 0u))
-    {
+        LibPIDReset(&s_chassis_force_ctrl.pid_w);
+        s_chassis_force_ctrl.data.wrench_mz = 0.0f;
+        s_chassis_force_ctrl.data.w_cmd = 0.0f;
+        ChassisWheelOutput(0u);
         return;
     }
+#endif
+#if (CHASSIS_ALLOCATOR_COMPUTE_SOCP != 0)
+    static uint8_t input_ready;
+    s_socp_out_latest.valid = 0u;
 #else
     if (force_tick == 0u)
     {
@@ -967,10 +984,33 @@ static void ChassisForceControl(float dt_s, const AppDrvLibChassisForceCtrlInput
     {
         const AppDrvLibChassisEskfData_s obs = AppDrvLibChassisEskfGetData(&g_chassis_eskf);
         AppDrvLibChassisForceCtrlUpdateForce(&s_chassis_force_ctrl, ctrl_in, &obs, dt_s);
+#if APP_CHASSIS_JZ_ID_ENABLE
+        AppDrvLibChassisForceCtrlData_s *command = &s_chassis_force_ctrl.data;
+        command->wrench_fx = 0.0f;
+        command->wrench_fy = 0.0f;
+        if (!isfinite(command->wrench_mz) || !command->force_run)
+        {
+            ChassisJzAbort(&s_jz, JZ_OUTPUT);
+            ChassisWheelOutput(0u);
+            return;
+        }
+        command->wrench_mz = Lib_Math_Clamp(command->wrench_mz, -4.0f, 4.0f);
+#endif
     }
 
     const AppDrvLibChassisForceCtrlData_s *ctrl = AppDrvLibChassisForceCtrlGetData(&s_chassis_force_ctrl);
-    uint8_t blocked = (uint8_t)((ctrl == NULL) || (ctrl->force_run == 0u));
+    uint8_t blocked = (uint8_t)(!g_chassis_enabled || (ctrl == NULL) || !ctrl->force_run);
+#if CHASSIS_ALLOCATOR_OUTPUT_SELECT == CHASSIS_ALLOCATOR_OUTPUT_SOCP
+    const AppDrvLibChassisEskfData_s *feedback = &g_chassis_eskf.data;
+    blocked |= (uint8_t)(!feedback->control_vel_valid || ctrl_in->mode > CHASSIS_MODE_FREE);
+    for (uint8_t wheel = 0u; wheel < APP_WHEEL_NUM; wheel++)
+    {
+        blocked |= (uint8_t)!feedback->wheel_valid[wheel];
+    }
+#endif
+#if CHASSIS_ALLOCATOR_COMPUTE_SOCP
+    blocked |= (uint8_t)(!force_tick && !input_ready);
+#endif
 #if (APP_STEER_TEST_ZERO_WHEEL_TORQUE != 0u)
     blocked |= s_steer_test_active;
 #endif
@@ -979,7 +1019,7 @@ static void ChassisForceControl(float dt_s, const AppDrvLibChassisForceCtrlInput
 #if (CHASSIS_ALLOCATOR_COMPUTE_SOCP != 0)
         input_ready = 0u;
 #endif
-        if (force_tick != 0u)
+        if (output_tick != 0u)
         {
             AppDrvLibChassisTorqueAllocClear(&s_chassis_allocator);
             ChassisWheelOutput(0u);
@@ -1003,12 +1043,12 @@ static void ChassisForceControl(float dt_s, const AppDrvLibChassisForceCtrlInput
     alloc_in.wrench_mz_nm = ctrl->wrench_mz;
 
 #if (CHASSIS_ALLOCATOR_COMPUTE_SOCP != 0)
-    /* 并行测试的功率模型：把现有 4 轮向功率 RLS 映射到新分配器的凸功率约束。
+    /* 把现有 4 轮向功率 RLS 映射到分配器的凸功率约束。
      *   P = Kt·I·ω + k1·|ω_motor| + k2·I² + k3_idle
      * 用轮侧速度 ω_w、轮缘力 F_r=R·F 改写：
      *   I = R·F/(gear·Kt)， mechanical = R·ω_w·F_r；
      *   p_F² = k2/(gear·Kt)² · R²；k4·ω_w = k1·gear·|ω_w|。
-     * P_tot 暂用裁判限幅宏占位；接入闭环时应改为超电/裁判的实时预算。 */
+     * P_tot 使用固定裁判限幅宏。 */
     const float kt_w = s_rls_power_out.kt_wheel_nm_per_a;
     const float k2_rls = s_rls_power_out.k2_w_per_a2;
     const float k1_rls = s_rls_power_out.k1_w_per_radps;
@@ -1032,25 +1072,42 @@ static void ChassisForceControl(float dt_s, const AppDrvLibChassisForceCtrlInput
         }
     }
 #endif
+#if CHASSIS_ALLOCATOR_COMPUTE_MIN_NORM && (CHASSIS_ALLOCATOR_OUTPUT_SELECT == CHASSIS_ALLOCATOR_OUTPUT_MIN_NORM || \
+                                          APP_CHASSIS_VOFA_FRAME_SELECT == APP_CHASSIS_VOFA_FRAME_CONTROL)
     if (force_tick != 0u)
     {
         AppDrvLibChassisTorqueAllocSolveMinNorm(&s_chassis_allocator, &alloc_in);
+    }
+#endif
+#if CHASSIS_ALLOCATOR_COMPUTE_SOCP
+    input_ready = 1u;
+    ChassisSocpSolve(&alloc_in);
+#endif
+    if (output_tick != 0u)
+    {
         const AppDrvLibChassisTorqueAllocData_s *alloc = AppDrvLibChassisTorqueAllocGetData(&s_chassis_allocator);
-        if (alloc == NULL)
+        if (alloc == NULL || !alloc->alloc_ok)
         {
+#if APP_CHASSIS_JZ_ID_ENABLE
+            ChassisJzAbort(&s_jz, JZ_OUTPUT);
+#endif
             ChassisWheelOutput(0u);
             return;
         }
         for (uint8_t i = 0u; i < (uint8_t)APP_WHEEL_NUM; i++)
         {
             g_chassis_wheel_torque[i] = alloc->selected.wheel_torque[i];
+#if APP_CHASSIS_JZ_ID_ENABLE
+            if (!(fabsf(g_chassis_wheel_torque[i]) <= 0.30f))
+            {
+                ChassisJzAbort(&s_jz, JZ_OUTPUT);
+                ChassisWheelOutput(0u);
+                return;
+            }
+#endif
         }
         ChassisWheelOutput(alloc->alloc_ok);
     }
-#if (CHASSIS_ALLOCATOR_COMPUTE_SOCP != 0)
-    input_ready = 1u;
-    ChassisSocpSolve(&alloc_in);
-#endif
 }
 
 /* ---- 回传底盘反馈：vx/vy/w 用控制选中源（独立或融合） ---- */
@@ -1103,6 +1160,100 @@ static void ChassisVofaSetCpuChannels(void)
     VofaSetChannel(67, (idle_pct >= 0.0f) ? (100.0f - idle_pct) : -1.0f);
 }
 
+#if !APP_CHASSIS_JZ_ID_ENABLE && (APP_CHASSIS_VOFA_FRAME_SELECT == APP_CHASSIS_VOFA_FRAME_SOCP_CHECK)
+#if !CHASSIS_ALLOCATOR_COMPUTE_SOCP || APP_CHASSIS_VOFA_SEND_DIV != 2u || VOFA_CHANNELS != 67
+#error "SOCP_CHECK requires SOCP enabled, two chassis ticks per frame and 67 channels"
+#endif
+static float s_socp_check_sample[33];
+static uint32_t s_socp_check_prev_flags;
+
+static void ChassisSocpCheckCapture(const LibChassisTorqueAllocInput_s *input,
+                                    const LibChassisTorqueAllocOutput_s *out, uint32_t solve_us)
+{
+    const uint32_t flags = 1u | ((uint32_t)out->valid << 1) | ((uint32_t)out->converged << 2) |
+                           ((uint32_t)out->min_norm_fast_path << 3) | ((uint32_t)out->fallback << 4) |
+                           ((uint32_t)(out->budget_stop_stage != 0u) << 7) | ((uint32_t)input->power_enable << 8) |
+                           ((uint32_t)out->power_model_valid << 9) | ((uint32_t)out->power_constraint_active << 10) |
+                           ((uint32_t)out->power_budget_negative << 11) | ((uint32_t)s_power_cal_done << 12) |
+                           ((uint32_t)s_rls_power_out.frozen << 13) | ((uint32_t)APP_STEER_PREDICT_IN_CONTROL << 14) |
+                           ((uint32_t)s_chassis_allocator.data.output_is_socp << 15) |
+                           ((uint32_t)out->min_norm_violation_mask << 16) |
+                           ((uint32_t)(solve_us > APP_CHASSIS_SOCP_BUDGET_US) << 20) |
+                           ((uint32_t)(solve_us > 2000u) << 21);
+    if (s_vofa_send_div_cnt == 0u)
+    {
+        s_socp_check_prev_flags = flags;
+        return;
+    }
+    float *sample = s_socp_check_sample;
+    sample[0] = input->wrench_fx_n;
+    sample[1] = input->wrench_fy_n;
+    sample[2] = input->wrench_mz_nm;
+    for (uint8_t wheel = 0u; wheel < APP_WHEEL_NUM; wheel++)
+    {
+        sample[3 + wheel] = input->steer_angle_rad[wheel];
+        sample[7 + wheel] = input->normal_force_n[wheel];
+        sample[11 + wheel] = input->omega_radps[wheel];
+        sample[15 + wheel] = out->wheel_torque_nm[wheel];
+        sample[19 + wheel] = out->lateral_force_n[wheel];
+    }
+    sample[23] = out->k_xy;
+    sample[24] = out->k_z;
+    sample[25] = s_rls_power_out.kt_wheel_nm_per_a;
+    sample[26] = s_rls_power_out.k1_w_per_radps;
+    sample[27] = s_rls_power_out.k2_w_per_a2;
+    sample[28] = s_rls_power_out.k3_idle_w;
+    sample[29] = input->power_limit_w;
+    sample[30] = out->power_w;
+    sample[31] = (float)flags;
+    sample[32] = (float)out->iterations[0];
+}
+
+static void ChassisVofaSocpCheckSend(uint8_t mode, uint8_t force_phase)
+{
+    static uint32_t frame_id;
+    const AppDrvLibChassisForceCtrlData_s *ctrl = AppDrvLibChassisForceCtrlGetData(&s_chassis_force_ctrl);
+    const AppDrvLibChassisEskfData_s obs = AppDrvLibChassisEskfGetData(&g_chassis_eskf);
+    const uint8_t power_fresh = ChassisFeedbackFresh(g_super_cap_data.timestamp_us, DWT_GetTimeUs());
+    uint32_t state = (uint32_t)mode | ((uint32_t)force_phase << 3) | ((uint32_t)g_chassis_enabled << 11) |
+                     ((uint32_t)obs.control_vel_valid << 12) | ((uint32_t)obs.imu_valid << 13) |
+                     ((uint32_t)(power_fresh && g_super_cap_data.protocol_valid && g_super_cap_data.dcdc_enabled) << 14) |
+                     ((uint32_t)s_chassis_allocator.data.alloc_ok << 15);
+    for (uint8_t channel = 1u; channel <= 33u; channel++)
+    {
+        VofaSetChannel(channel, s_socp_check_sample[channel - 1u]);
+    }
+    VofaSetChannel(34, ctrl->vx_cmd);
+    VofaSetChannel(35, ctrl->vy_cmd);
+    VofaSetChannel(36, ctrl->w_cmd);
+    VofaSetChannel(37, obs.control_vx);
+    VofaSetChannel(38, obs.control_vy);
+    VofaSetChannel(39, obs.control_w);
+    VofaSetChannel(40, obs.acc_filt[0]);
+    VofaSetChannel(41, obs.acc_filt[1]);
+    VofaSetChannel(42, g_super_cap_data.chassis_power_w);
+    for (uint8_t wheel = 0u; wheel < APP_WHEEL_NUM; wheel++)
+    {
+        VofaSetChannel((uint8_t)(43u + wheel), obs.conf[wheel]);
+        VofaSetChannel((uint8_t)(47u + wheel), g_chassis_wheel_data[wheel].current * (float)s_wheel_dir[wheel]);
+        VofaSetChannel((uint8_t)(51u + wheel), g_chassis_wheel_torque[wheel]);
+        VofaSetChannel((uint8_t)(55u + wheel), g_steer_target_motor[wheel] / APP_STEER_GEAR_RATIO);
+        VofaSetChannel((uint8_t)(59u + wheel), g_steer_speed_raw[wheel]);
+        state |= (uint32_t)obs.wheel_valid[wheel] << (16u + wheel);
+        state |= (uint32_t)(g_steer_reverse[wheel] != 0) << (20u + wheel);
+    }
+    VofaSetChannel(63, obs.control_pitch);
+    VofaSetChannel(64, obs.control_roll);
+    VofaSetChannel(65, (float)state);
+    VofaSetChannel(66, (float)s_socp_check_prev_flags);
+    frame_id = (frame_id + 1u) & 0x00ffffffu;
+    VofaSetChannel(67, (float)frame_id);
+    VofaSend();
+    memset(s_socp_check_sample, 0, sizeof(s_socp_check_sample));
+    s_socp_check_prev_flags = 0u;
+}
+#endif
+
 #if (CHASSIS_ALLOCATOR_COMPUTE_SOCP != 0)
 static void ChassisSocpSolve(const LibChassisTorqueAllocInput_s *input)
 {
@@ -1110,6 +1261,9 @@ static void ChassisSocpSolve(const LibChassisTorqueAllocInput_s *input)
     const uint64_t solve_start_us = DWT_GetTimeUs();
     const int8_t ret = AppDrvLibChassisTorqueAllocSolveSocp(&s_chassis_allocator, input, out);
     const uint32_t solve_us = (uint32_t)(DWT_GetTimeUs() - solve_start_us);
+#if !APP_CHASSIS_JZ_ID_ENABLE && (APP_CHASSIS_VOFA_FRAME_SELECT == APP_CHASSIS_VOFA_FRAME_SOCP_CHECK)
+    ChassisSocpCheckCapture(input, out, solve_us);
+#endif
     if (ret != 0)
     {
         return;
@@ -1335,7 +1489,7 @@ static void __attribute__((unused)) ChassisVofaEstimateSend(void)
     VofaSend();
 }
 
-/* 第一阶段 SOCP 并行测试：控制 VOFA 帧（67ch，单任务 500Hz/2 = 250Hz；APP_CHASSIS_VOFA_FRAME_SELECT=CONTROL）
+/* 控制 VOFA 帧（67ch，单任务 500Hz/2 = 250Hz；APP_CHASSIS_VOFA_FRAME_SELECT=CONTROL）
  *   CH1~3    W=(Fx,Fy,Mz)（N/N/N·m）
  *   CH4~6    车体系命令 vx_cmd / vy_cmd / w_cmd
  *   CH7~9    控制反馈 vx_fb / vy_fb / w_fb
@@ -1367,7 +1521,7 @@ static void __attribute__((unused)) ChassisVofaEstimateSend(void)
  *   CH65     本任务上一拍执行耗时（µs，DWT，含本轮全部+Vofa 发送）
  *   CH66     Chassis 任务最近 1s 窗口 CPU 占用（%，FreeRTOS 运行时间统计）
  *   CH67     全系统忙%（%，1s；100 - IDLE 任务占用，含其它任务/中断）
- * 力控 100Hz，新 SOCP 不接入电机：给电机的是 min_norm。 */
+ * 力控 100Hz，轮矩来源由 CHASSIS_ALLOCATOR_OUTPUT_SELECT 选择。 */
 static void __attribute__((unused)) ChassisVofaControlSend(void)
 {
     const AppDrvLibChassisForceCtrlData_s *ctrl = AppDrvLibChassisForceCtrlGetData(&s_chassis_force_ctrl);
@@ -1515,7 +1669,6 @@ static void __attribute__((unused)) ChassisVofaSteerSend(void)
 /* 单任务 500Hz：力控/命令/超级电容用 APP_CHASSIS_FORCE_DIV 分频；舵向三级、观测保持 500Hz。
  * 分频系数和首拍相位在 app_parameter.h；VOFA 单任务 500Hz/APP_CHASSIS_VOFA_SEND_DIV。 */
 static uint8_t s_force_div_cnt = APP_CHASSIS_FORCE_DIV_INIT; /* 首拍相位；默认让第一次 100Hz 分支在第 5 拍（10ms） */
-static uint8_t s_vofa_send_div_cnt;
 
 /* ---- 保留：IMU 安装位置（杆臂）标定 VOFA（JustFloat，25ch；当前不调用）----
  * 当前 AppChassisRun 按 APP_CHASSIS_VOFA_FRAME_SELECT 调 ChassisVofaEstimateSend /
@@ -1732,6 +1885,72 @@ static void ChassisComputeMeasuredWrench(float *fx_n, float *fy_n, float *mz_nm)
     *mz_nm = mz;
 }
 
+#if APP_CHASSIS_JZ_ID_ENABLE
+static void ChassisJzObserve(float dt_s, uint8_t mode)
+{
+    const AppDrvLibChassisEskfData_s *obs = &g_chassis_eskf.data;
+    const uint64_t now = DWT_GetTimeUs();
+    ChassisJzSample sample = {
+        .enabled = g_chassis_enabled,
+        .stop = (uint8_t)(s_jz_received_command && g_chassis_comm_online && mode == CHASSIS_MODE_STOP),
+        .valid = (uint8_t)(obs->imu_valid && obs->control_vel_valid && obs->control_att_valid &&
+                           AppDrvLibChassisEskfIsImuOnline(&g_chassis_eskf) && g_chassis_forward_valid &&
+                           fabsf(obs->control_roll) < 0.15f && fabsf(obs->control_pitch) < 0.15f &&
+                           isfinite(obs->control_w)),
+        .gyro = obs->imu_yaw_rate_body,
+        .speed = hypotf(obs->control_vx, obs->control_vy),
+    };
+    float measured_fx, measured_fy;
+    ChassisComputeMeasuredWrench(&measured_fx, &measured_fy, &sample.moment);
+    for (uint8_t wheel = 0; wheel < APP_WHEEL_NUM; ++wheel)
+    {
+        const LibChassisWheel_s *geometry = &s_chassis_ik.cfg.wheel[wheel];
+        const float angle = g_steer_joint_rad[wheel];
+        const float error = Lib_Math_WrapAngleNegPIToPI(g_steer_target_motor[wheel] / APP_STEER_GEAR_RATIO - angle);
+        float sine, cosine;
+        Lib_Math_SinCos(angle, &sine, &cosine);
+        const float rim = s_chassis_state.wheel_speed[wheel] * geometry->radius;
+        const float residual = rim - sample.gyro * (geometry->x * sine - geometry->y * cosine);
+        if (!obs->wheel_valid[wheel] || !isfinite(error) || !isfinite(residual) ||
+            now - g_chassis_wheel_data[wheel].timestamp_us > 20000u ||
+            now - g_chassis_steer_data[wheel].timestamp_us > 20000u)
+            sample.valid = 0u;
+        sample.steer_error = fmaxf(sample.steer_error, fabsf(error));
+        sample.residual = fmaxf(sample.residual, fabsf(residual));
+    }
+    s_jz_sample = sample;
+    ChassisJzUpdate(&s_jz, &sample, dt_s);
+}
+
+static void ChassisVofaJzSend(void)
+{
+    static uint32_t sequence;
+    const AppDrvLibChassisForceCtrlData_s *ctrl = &s_chassis_force_ctrl.data;
+    const float channels[] = {
+        (float)s_jz.phase, (float)s_jz.fault, (float)s_jz.valid, s_jz.inertia,
+        ctrl->w_cmd, g_chassis_w_fb, s_jz_sample.gyro, g_chassis_forward_w,
+        s_jz_sample.moment, ctrl->wrench_mz, s_jz.frequency, s_jz.elapsed,
+        s_jz_sample.speed, s_jz_sample.steer_error, s_jz_sample.residual, (float)s_jz.fit.count,
+        s_jz.viscous, s_jz.coulomb, s_jz.bias, (float)s_jz.armed,
+        s_jz.tone_inertia[0], s_jz.tone_inertia[1], s_jz.tone_inertia[2],
+        s_jz.tone_r_squared[0], s_jz.tone_r_squared[1], s_jz.tone_r_squared[2],
+        g_chassis_vx_fb, g_chassis_vy_fb, (float)s_jz_sample.valid, (float)g_chassis_enabled,
+    };
+    for (uint8_t channel = 1; channel <= VOFA_CHANNELS; ++channel)
+        VofaSetChannel(channel, channel <= sizeof(channels) / sizeof(channels[0]) ? channels[channel - 1u] : 0.0f);
+    for (uint8_t wheel = 0; wheel < APP_WHEEL_NUM; ++wheel)
+    {
+        VofaSetChannel((uint8_t)(31u + wheel), g_steer_joint_rad[wheel]);
+        VofaSetChannel((uint8_t)(35u + wheel), s_chassis_state.wheel_speed[wheel]);
+        VofaSetChannel((uint8_t)(39u + wheel), g_chassis_wheel_data[wheel].current * (float)s_wheel_dir[wheel]);
+        VofaSetChannel((uint8_t)(43u + wheel), g_chassis_wheel_torque[wheel]);
+    }
+    sequence = (sequence + 1u) & 0x00ffffffu;
+    VofaSetChannel(67, (float)sequence);
+    VofaSend();
+}
+#endif
+
 /* 每拍调用；内部只按 20ms 节奏做一次 RLS 拟合。输出只供 VOFA 观测。 */
 static void ChassisRlsUpdate(float dt_s)
 {
@@ -1831,7 +2050,6 @@ static void ChassisRlsUpdate(float dt_s)
 }
 
 /* VOFA RLS 帧：功率/舵向 RLS 参数 + Jz 离线辨识诊断。
- * 整车 RLS 已删除；CH5~12 改为离线 Jz/尺度诊断，CH13 预留。
  * CH1~4   功率: Kt_w, k1, k2, k3（k3 为手动静态项）
  * CH5     w_cmd (rad/s)
  * CH6     w_fb  (rad/s，控制用 ESKF)
@@ -1839,9 +2057,6 @@ static void ChassisRlsUpdate(float dt_s)
  * CH8     w_fwd (rad/s，轮速正解)
  * CH9     Mz_actual (N·m，由实际轮扭矩+实测舵角合成，仅驱动方向力)
  * CH10    Mz_cmd (N·m，力控输出)
- * CH11    w_test_active (1 = 自动变速旋转激励运行中)
- * CH12    w_test_time_s (s，自动激励累计时间)
- * CH13    预留（0）
  * CH14~25 舵向: LF/LB/RB/RF 各自的 J, B, Fc
  * CH26    power 更新计数；CH27~29 预留（0）
  * CH30~33 舵向更新计数
@@ -1877,8 +2092,6 @@ static void __attribute__((unused)) ChassisVofaRlsSend(void)
     VofaSetChannel(8, obs.fwd_w);
     VofaSetChannel(9, measured_mz);
     VofaSetChannel(10, (ctrl != NULL) ? ctrl->wrench_mz : 0.0f);
-    VofaSetChannel(11, (ctrl != NULL) ? (float)ctrl->w_test_active : 0.0f);
-    VofaSetChannel(12, (ctrl != NULL) ? ctrl->w_test_time_s : 0.0f);
 
     for (uint8_t i = 0u; i < (uint8_t)APP_STEER_NUM; i++)
     {
@@ -1963,6 +2176,10 @@ uint8_t AppChassisIsCommOnline(void)
 
 void AppChassisInit(void)
 {
+#if APP_CHASSIS_JZ_ID_ENABLE
+    s_jz = (ChassisJzId){0};
+    s_jz_received_command = 0u;
+#endif
     g_chassis_comm_online = 0u;
     g_chassis_pitch = 0.0f;
     g_chassis_roll = 0.0f;
@@ -2066,7 +2283,7 @@ void AppChassisInit(void)
         const AppDrvLibChassisTorqueAllocData_s *alloc = AppDrvLibChassisTorqueAllocGetData(&s_chassis_allocator);
         if ((alloc == NULL) || (alloc->socp_ready == 0u))
         {
-            BSPLOG(&g_chassis_log, LOG_LEVEL_ERROR, "SOCP alloc init failed; min-norm still active");
+            BSPLOG(&g_chassis_log, LOG_LEVEL_ERROR, "SOCP alloc init failed");
         }
     }
 #endif
@@ -2096,15 +2313,28 @@ void AppChassisRun(float dt, uint64_t time_stamp)
     ChassisYawUpdate();
 
     /* 4. 总使能每拍更新，保证舵向 500Hz 安全；力控在 100Hz 分频里使用。 */
-    g_chassis_enabled =
-        (uint8_t)((g_chassis_comm_online != 0u) && (g_chassis_theta_valid != 0u) && (CHASSIS_COMM_GET_MODE(g_gimbal2chassis_data) != CHASSIS_MODE_STOP));
+    const uint8_t mode = (uint8_t)CHASSIS_COMM_GET_MODE(g_gimbal2chassis_data);
+    g_chassis_enabled = (uint8_t)(g_chassis_comm_online && g_chassis_theta_valid && mode != CHASSIS_MODE_STOP);
+#if APP_CHASSIS_JZ_ID_ENABLE
+    g_chassis_enabled = (uint8_t)(g_chassis_enabled && mode <= CHASSIS_MODE_FREE &&
+                                  (s_jz.armed || s_jz.phase == JZ_ALIGN || s_jz.phase == JZ_SWEEP || s_jz.phase == JZ_SETTLE));
+    if (g_chassis_enabled && !s_jz_sample.valid)
+    {
+        ChassisJzAbort(&s_jz, JZ_FEEDBACK);
+        g_chassis_enabled = 0u;
+    }
+#endif
 
     const AppDrvLibChassisForceCtrlInput_s ctrl_in = {
+#if APP_CHASSIS_JZ_ID_ENABLE
+        .w = s_jz.command,
+#else
         .vx = g_gimbal2chassis_data.vx,
         .vy = g_gimbal2chassis_data.vy,
         .w = g_gimbal2chassis_data.w,
+#endif
         .theta = g_chassis_theta,
-        .mode = (uint8_t)CHASSIS_COMM_GET_MODE(g_gimbal2chassis_data),
+        .mode = mode,
         .comm_online = g_chassis_comm_online,
         .theta_valid = g_chassis_theta_valid,
     };
@@ -2125,6 +2355,9 @@ void AppChassisRun(float dt, uint64_t time_stamp)
     ChassisKinematicsForwardUpdate();
     ChassisObserverUpdate(dt_s);
     ChassisStateUpdate();
+#if APP_CHASSIS_JZ_ID_ENABLE
+    ChassisJzObserve(dt_s, mode);
+#endif
 
     ChassisForceControl(dt_force_s, &ctrl_in, force_tick);
 #if (CHASSIS_ALLOCATOR_COMPUTE_SOCP != 0)
@@ -2147,7 +2380,9 @@ void AppChassisRun(float dt, uint64_t time_stamp)
     if (s_vofa_send_div_cnt >= APP_CHASSIS_VOFA_SEND_DIV)
     {
         s_vofa_send_div_cnt = 0u;
-#if (APP_CHASSIS_VOFA_FRAME_SELECT == APP_CHASSIS_VOFA_FRAME_CONTROL)
+#if APP_CHASSIS_JZ_ID_ENABLE
+        ChassisVofaJzSend();
+#elif (APP_CHASSIS_VOFA_FRAME_SELECT == APP_CHASSIS_VOFA_FRAME_CONTROL)
         ChassisVofaControlSend();
 #elif (APP_CHASSIS_VOFA_FRAME_SELECT == APP_CHASSIS_VOFA_FRAME_OBSERVER)
         ChassisVofaEstimateSend();
@@ -2155,6 +2390,8 @@ void AppChassisRun(float dt, uint64_t time_stamp)
         ChassisVofaSteerSend();
 #elif (APP_CHASSIS_VOFA_FRAME_SELECT == APP_CHASSIS_VOFA_FRAME_TASK)
         AppTaskStatsVofaSend();
+#elif (APP_CHASSIS_VOFA_FRAME_SELECT == APP_CHASSIS_VOFA_FRAME_SOCP_CHECK)
+        ChassisVofaSocpCheckSend(ctrl_in.mode, s_force_div_cnt);
 #else
         ChassisVofaRlsSend();
 #endif

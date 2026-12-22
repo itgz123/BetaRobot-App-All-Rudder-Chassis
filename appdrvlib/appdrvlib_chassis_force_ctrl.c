@@ -432,8 +432,6 @@ void AppDrvLibChassisForceCtrlUpdateCommands(AppDrvLibChassisForceCtrlInstance_s
     d->w_cmd = 0.0f;
     d->yaw_err = 0.0f;
     d->yaw_corr = 0.0f;
-    d->w_test_active = 0u;
-    d->w_test_time_s = 0.0f;
 
     const chassis_mode mode = (chassis_mode)in->mode;
     const uint8_t link_ok = (uint8_t)((in->comm_online != 0u) && (in->theta_valid != 0u));
@@ -451,40 +449,14 @@ void AppDrvLibChassisForceCtrlUpdateCommands(AppDrvLibChassisForceCtrlInstance_s
     if ((link_ok == 0u) || (mode == CHASSIS_MODE_STOP))
     {
         LibPIDReset(&inst->pid_yaw_angle);
-        inst->w_test_active = 0u;
-        inst->w_test_time_s = 0.0f;
         return;
     }
 
-#if (APP_CHASSIS_W_TEST_ENABLE != 0u)
-    /* 整车变速旋转自动激励：直接给 w_cmd 正弦，绕过 yaw 角度外环；vx/vy 强制 0。
-     * 用于整车 Jz 辨识；仅安全场地使用。 */
-    if (link_ok != 0u)
-    {
-        if (inst->w_test_active == 0u)
-        {
-            inst->w_test_active = 1u;
-            inst->w_test_time_s = 0.0f;
-            LibPIDReset(&inst->pid_yaw_angle);
-            LibPIDReset(&inst->pid_w);
-        }
-        inst->w_test_time_s += (dt_s > 0.0f) ? dt_s : 0.0f;
-        const float freq = (APP_CHASSIS_W_TEST_FREQ_HZ > 0.0f) ? APP_CHASSIS_W_TEST_FREQ_HZ : 0.1f;
-        const float phase = M_2PI * freq * inst->w_test_time_s;
-        d->vx_cmd = 0.0f;
-        d->vy_cmd = 0.0f;
-        d->w_ff = 0.0f;
-        d->w_cmd = APP_CHASSIS_W_TEST_AMP_RADPS * Lib_Math_Sin(phase);
-        d->yaw_err = 0.0f;
-        d->yaw_corr = 0.0f;
-        d->cmd_valid = 1u;
-        d->w_test_active = 1u;
-        d->w_test_time_s = inst->w_test_time_s;
-        ControlApplyWheelSpeedLimit(d);
-        return;
-    }
-    inst->w_test_active = 0u;
-    inst->w_test_time_s = 0.0f;
+#if APP_CHASSIS_JZ_ID_ENABLE
+    d->w_ff = 0.0f;
+    d->w_cmd = in->w;
+    d->cmd_valid = 1u;
+    return;
 #endif
 
     const float c = Lib_Math_Cos(in->theta);

@@ -13,7 +13,7 @@
 | 调参 | `调参` | 117 | 已单独开 `## 调参` 标题；PID、滤波、ESKF 噪声、限幅、阈值等 |
 | 辨识 | `辨识` | 8 | 离线实验 + VOFA + PC 脚本；包括 IMU 零偏/温漂、`CHASSIS_CG_HEIGHT` 等 |
 | 功率 RLS | `调参`（`APP_RLS_POWER_*`） | 16 | `lib_rls_power` 已建；宏在 app_rls_parameter.h，当前仍归调参；数据/4 已收敛 |
-| 整车 RLS（已删除） | — | 0 | `lib_rls_chassis`、`APP_RLS_CHASSIS_*`、`APP_CHASSIS_FRIC_*` 已删除；整车 Jz 改离线辨识 |
+| 整车 RLS（已删除） | — | 0 | `lib_rls_chassis`、`APP_RLS_CHASSIS_*`、`APP_CHASSIS_FRIC_*` 已删除；整车 Jz 改逐频辨识 |
 | 舵向 RLS | `舵向rls` | 6 | `lib_rls_steer` 已建；6 个 `APP_STEER_PREDICT_*` 已从 `调参`/`优化算法设置` 移入；J/B/Fc 在模块配置中，尚未写成 robot/app 宏 |
 | 官方手册 | `官方手册` | 6 | 轮向 Kt=0.02、舵向 Kt=0.741，以及 M3508 20A/9400/9085rpm、GM6020 320rpm；按你的计划先用手册值 |
 
@@ -176,7 +176,7 @@ J_s·alpha + B_s·omega + Fc_s·sign(omega) + T_load ≈ Kt_s·I_s
 
 - 两个模块都用现有 `lib/lib_rls` 求解器，静态分配、无 malloc；库默认 `update_enable=0`。当前由 `app_rls_parameter.h` 配置：功率 RLS 更新=1，舵向 RLS 更新=0（暂搁置）。
 - 输入 `valid`/`valid_mask` 由调用方做新鲜度、反馈、激励、打滑/饱和/换向门控；模块不做输入低通和物理判据。
-- 已接入 500 Hz 控制任务：每 20ms 调用一次 Update；功率 RLS 更新参数并输出预测，舵向更新暂关；两者都不写回控制参数、不改电机输出。整车 Jz 改为离线辨识（RLS 帧 CH5~12 诊断数据）。
+- 已接入 500 Hz 控制任务：每 20ms 调用一次 Update；功率 RLS 更新参数并输出预测，舵向更新暂关；两者都不写回控制参数、不改电机输出。整车 Jz 逐频辨识使用独立帧，见调试指南第 9 节。
 - 已用合成数据做收敛测试：功率 3 参数、整车 x/y/yaw、舵向 4 路 J/B/Fc 均能收敛到真值（测试未写入固件）。
 
 ## 3. 当前 RLS VOFA 帧（已加）
@@ -184,7 +184,7 @@ J_s·alpha + B_s·omega + Fc_s·sign(omega) + T_load ≈ Kt_s·I_s
 `APP_CHASSIS_VOFA_FRAME_RLS=2`，当前 `APP_CHASSIS_VOFA_FRAME_SELECT` 为 `TASK`（本轮任务耗时/栈诊断）；采 RLS 前切到 `RLS`。同一个 67ch/250Hz 串口流，一次只发一帧。
 
 - CH1~4：功率 RLS `Kt_w, k1, k2, k3`（k3 为手动静态项）
-- CH5~12：整车 Jz/尺度离线诊断（w_cmd、w_fb、w_imu、w_fwd、Mz_actual、Mz_cmd、w_test_active、w_test_time_s）
+- CH5~10：整车 Jz/尺度离线诊断（w_cmd、w_fb、w_imu、w_fwd、Mz_actual、Mz_cmd），CH11~13 预留
 - CH14~25：舵向 4 路 `J, B, Fc`（LF/LB/RB/RF）
 - CH26：power 更新计数；CH30~33：舵向更新计数
 - CH34 power valid；CH36 steer valid_mask；CH37 power frozen；CH39 steer frozen mask

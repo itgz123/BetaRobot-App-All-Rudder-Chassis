@@ -3,7 +3,7 @@
 > 位置：`app/all_rudder_chassis/lib/`。基于根目录 `lib/lib_rls` 的通用 RLS。
 > 两个模块已接入 500 Hz 控制任务：每 20ms 调用一次 Update；功率 RLS 当前更新并输出预测，舵向 RLS 的 `update_enable` 暂为 0（搁置）。二者**都不写回控制参数、不进入控制链路**。
 > RLS 调度、更新/预测开关、静态功率标定阈值和归一化尺度统一在 `app_rls_parameter.h`。
-> 原 `lib_rls_chassis`（整车质量/惯量/摩擦 RLS）及 `APP_RLS_CHASSIS_*`、`APP_CHASSIS_FRIC_*` 已删除；整车 Jz 改为离线辨识。
+> 原 `lib_rls_chassis`（整车质量/惯量/摩擦 RLS）及 `APP_RLS_CHASSIS_*`、`APP_CHASSIS_FRIC_*` 已删除；`lib_chassis_jz_id` 独立进行逐频等效惯量辨识，见 [调试指南 §9](../docs/tuning_guide.md)。
 >
 > 同目录的 `lib_chassis_torque_alloc.c/.h` 是四轮底盘专用 SOCP 模型（10 变量、单次联合目标或三级字典序、摩擦圆/轮端力矩/功率约束）；其通用 IPM 内核在仓库 `lib/lib_ipm`，本文件只保留底盘建模、等式降秩、快路径和阶段调度。说明见 [lib_chassis_torque_alloc.md](lib_chassis_torque_alloc.md)。
 
@@ -56,10 +56,10 @@ LibRls<Type>Reset();               /* 恢复初值 */
 - 控制帧/观测器帧不受 RLS 参数影响；
 - RLS 数据通过 67ch RLS VOFA 帧输出（`APP_CHASSIS_VOFA_FRAME_SELECT=RLS`）：
   - CH1~4 功率 Kt_w/k1/k2/k3（k3 为手动静态项）；
-  - CH5~12 整车 Jz/尺度离线诊断：w_cmd、w_fb、w_imu、w_fwd、Mz_actual、Mz_cmd、w_test_active、w_test_time_s；
+  - CH5~10 整车 Jz/尺度离线诊断：w_cmd、w_fb、w_imu、w_fwd、Mz_actual、Mz_cmd；
   - CH14~25 舵向 LF/LB/RB/RF 的 J/B/Fc；
   - CH26 功率更新计数；CH30~33 舵向更新计数；
   - CH34 power valid；CH36 steer valid_mask；CH37 power frozen；CH39 steer frozen mask；
   - CH40~43 功率静态标定诊断；CH44~48 功率预测；
   - CH65~67 CPU。
-- 当前 `APP_CHASSIS_VOFA_FRAME_SELECT` 为 OBSERVER；记录 Jz 诊断时切到 RLS，记录控制量时切 CONTROL。
+- 普通固件记录 Jz 诊断时切到 RLS，记录控制量时切 CONTROL。`APP_CHASSIS_JZ_ID_ENABLE=1` 自动改发专用辨识帧。

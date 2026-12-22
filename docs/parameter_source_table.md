@@ -1,14 +1,14 @@
 # 参数来源填写表（robot_def.h + app_parameter.h + app_rls_parameter.h）
 
-> 范围：三个头文件中的全部参数（不含 include guard），按源文件序号排列，共 253 项。
+> 范围：三个头文件中的参数（不含 include guard），按源文件序号排列，共 251 项。
 
-> 主表保留 22 项；单独标题：`调参` 120、`优化算法设置` 3、`SW` 17、`标定零点` 14、`测量` 4、`常量计算量` 19、`不重要` 54。
+> 主表保留 22 项；单独标题：`调参` 118、`优化算法设置` 3、`SW` 17、`标定零点` 14、`测量` 4、`常量计算量` 19、`不重要` 54。
 
-> 序号沿用原表，各分区内按原序号排序；主表序号不连续是因为其他来源已移到对应标题。新增的 RLS 帧宏编号 221，RLS 专用参数头编号 222~249（整车 RLS 相关 224、235~240 已删除）；舵向调试帧/激励宏编号 250~255；整车变速旋转激励宏编号 256~258；电机能力/派生限幅宏编号 259~267；限幅余量系数编号 268。
+> 序号沿用原表，各分区内按原序号排序；主表序号不连续是因为其他来源已移到对应标题。RLS 帧宏编号 221，RLS 专用参数头编号 222~249（整车 RLS 相关 224、235~240 已删除）；舵向调试帧/激励宏编号 250~255；256~258 已删除；电机能力/派生限幅宏编号 259~267；限幅余量系数编号 268；整车逐频辨识开关编号 273。
 
 > 已把 6 个 `APP_STEER_PREDICT_*` 的来源改为 `舵向rls`（其中 3 项原先在 `优化算法设置`）；当前 `舵向rls` 未单开标题，仍在主表。
 
-> 新增 `APP_CHASSIS_VOFA_FRAME_RLS=2`、`APP_CHASSIS_VOFA_FRAME_STEER=3`、`APP_CHASSIS_VOFA_FRAME_TASK=4`；当前 `APP_CHASSIS_VOFA_FRAME_SELECT` 设为 `TASK`（采每任务耗时/栈），单任务 500Hz（力控/指令 5 分频 100Hz，舵向/观测/SOCP 500Hz）。RLS 帧只发拟合参数/静态标定/功率预测。
+> 当前 `APP_CHASSIS_VOFA_FRAME_SELECT` 设为 `SOCP_CHECK`（250 Hz 闭环验证），单任务 500Hz（力控/指令 5 分频 100Hz，舵向/观测/SOCP 500Hz）。RLS 帧只发拟合参数/静态标定/功率预测。
 >
 > 新增控制任务调度/分频参数 `APP_CHASSIS_TASK_FREQ_MS`、`APP_CHASSIS_FORCE_DIV`、`APP_CHASSIS_FORCE_DIV_INIT`（序号 270~272）；类型见下表“控制任务调度/分频参数（类型）”。
 
@@ -35,7 +35,7 @@
 
 | 来源 | 数量 | 已单独开标题 | 所在位置 |
 |---|---:|---:|---|
-| `调参` | 120 | 是 | ## 调参 |
+| `调参` | 118 | 是 | ## 调参 |
 | `不重要` | 54 | 是 | ## 不重要 |
 | `SW` | 17 | 是 | ## SW |
 | `标定零点` | 14 | 是 | ## 标定零点 |
@@ -194,20 +194,18 @@
 | 253 | app_parameter.h | `APP_STEER_TEST_AMP_RAD` | `DEG_TO_RAD(60.0f)` | 舵向测试目标幅值 (rad，舵轮侧) | 调参 |
 | 254 | app_parameter.h | `APP_STEER_TEST_FREQ_HZ` | `0.25f` | 舵向激励频率 (Hz) | 调参 |
 | 255 | app_parameter.h | `APP_STEER_TEST_ZERO_WHEEL_TORQUE` | `1u` | 测试期间轮向 0 力矩；推荐/当前为 1 | 调参 |
-| 256 | app_parameter.h | `APP_CHASSIS_W_TEST_ENABLE` | `0u` | 1 = 自动给正弦 w_cmd；vx/vy 强制 0；Jz 辨识用 | 调参 |
-| 257 | app_parameter.h | `APP_CHASSIS_W_TEST_AMP_RADPS` | `3.0f` | 正弦 w 幅值 (rad/s) | 调参 |
-| 258 | app_parameter.h | `APP_CHASSIS_W_TEST_FREQ_HZ` | `0.1f` | 正弦 w 频率 (Hz)；位置范围=AMP/(π·FREQ) | 调参 |
 | 268 | app_parameter.h | `APP_CHASSIS_WHEEL_SPEED_LIMIT_SCALE` | `0.8f` | 轮速限幅余量系数：w*r_corner+v <= scale*R*w_3508 | 调参 |
 | 270 | app_parameter.h | `APP_CHASSIS_TASK_FREQ_MS` | `2u` | uint32_t；单任务周期 (ms)，500Hz | 调参 |
 | 271 | app_parameter.h | `APP_CHASSIS_FORCE_DIV` | `5u` | uint8_t；力控/指令/超级电容分频，100Hz | 调参 |
 | 272 | app_parameter.h | `APP_CHASSIS_FORCE_DIV_INIT` | `1u` | uint8_t；首拍相位，首次 100Hz 分支在第 5 拍（10ms） | 调参 |
+| 273 | app_parameter.h | `APP_CHASSIS_JZ_ID_ENABLE` | `0u` | 1 = STOP 后使能自动原地逐频辨识等效惯量，接管控制和 VOFA | 调参 |
 
 ## 优化算法设置
 
 | # | 文件 | 参数 | 当前值 | 代码注释/备注 | 来源 |
 |---:|---|---|---|---|---|
 | 99 | app_parameter.h | `APP_CHASSIS_CONTROL_OBS_SOURCE` | `APP_CHASSIS_CONTROL_OBS_FUSED` |  | 优化算法设置 |
-| 217 | app_parameter.h | `CHASSIS_ALLOCATOR_OUTPUT_SELECT` | `CHASSIS_ALLOCATOR_OUTPUT_MIN_NORM` |  | 优化算法设置 |
+| 217 | app_parameter.h | `CHASSIS_ALLOCATOR_OUTPUT_SELECT` | `CHASSIS_ALLOCATOR_OUTPUT_SOCP` | 惯量辨识时使用 MIN_NORM | 优化算法设置 |
 | 220 | app_parameter.h | `APP_CHASSIS_ALLOC_LOAD_TRANSFER` | `1u` |  | 优化算法设置 |
 
 ## SW
@@ -276,7 +274,7 @@
 | 98 | app_parameter.h | `APP_CHASSIS_CONTROL_OBS_FUSED` | `1u` |  | 常量计算量 |
 | 183 | app_parameter.h | `APP_CHASSIS_GRAVITY` | `9.81f` | m/s² | 常量计算量 |
 | 213 | app_parameter.h | `CHASSIS_ALLOCATOR_COMPUTE_MIN_NORM` | `1` |  | 常量计算量 |
-| 214 | app_parameter.h | `CHASSIS_ALLOCATOR_COMPUTE_SOCP` | `1` | 力控有效时每拍计算 SOCP（500Hz），仅诊断 | 常量计算量 |
+| 214 | app_parameter.h | `CHASSIS_ALLOCATOR_COMPUTE_SOCP` | `1` | 力控有效时每拍计算 SOCP（500Hz） | 常量计算量 |
 | 215 | app_parameter.h | `CHASSIS_ALLOCATOR_OUTPUT_MIN_NORM` | `0` |  | 常量计算量 |
 | 216 | app_parameter.h | `CHASSIS_ALLOCATOR_OUTPUT_SOCP` | `1` |  | 常量计算量 |
 | 219 | app_parameter.h | `APP_CHASSIS_ALLOC_WHEEL_FORCE_MAX_N` | `(M3508_MAX_CURRENT_A * APP_WHEEL_TORQUE_CONSTANT * APP_WHEEL_GEAR_RATIO / CHASSIS_WHEEL_RADIUS)` | 约 125.5N；M3508 20A × Kt × gear / R | 参数计算量 |
@@ -318,7 +316,7 @@
 | 124 | app_parameter.h | `APP_CHASSIS_VOFA_SEND_DIV` | `2u` | uint8_t；单任务 500/2=250Hz | 不重要 |
 | 125 | app_parameter.h | `APP_CHASSIS_VOFA_FRAME_OBSERVER` | `0` |  | 不重要 |
 | 126 | app_parameter.h | `APP_CHASSIS_VOFA_FRAME_CONTROL` | `1` |  | 不重要 |
-| 127 | app_parameter.h | `APP_CHASSIS_VOFA_FRAME_SELECT` | `APP_CHASSIS_VOFA_FRAME_TASK` | 当前任务耗时/栈诊断帧；采完切回 OBSERVER/CONTROL/STEER | 不重要 |
+| 127 | app_parameter.h | `APP_CHASSIS_VOFA_FRAME_SELECT` | `APP_CHASSIS_VOFA_FRAME_SOCP_CHECK` | SOCP 闭环实车验证帧 | 不重要 |
 | 128 | app_parameter.h | `APP_IMU_VOFA_BASE_CH` | `26u` |  | 不重要 |
 | 129 | app_parameter.h | `APP_IMU_VOFA_ENABLE` | `0u` |  | 不重要 |
 | 130 | app_parameter.h | `APP_CHASSIS_YAW_DM_CAN_ID` | `0x001u` |  | 不重要 |

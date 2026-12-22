@@ -150,7 +150,6 @@
  *   RLS      = 功率/舵向 RLS 的拟合参数/计数/标志 + Jz 离线诊断帧（不发预测）
  *   STEER    = 舵向三级 PID 调试帧（4 舵 × 12 通道 + 公共状态）
  *   TASK     = 每任务耗时/CPU/栈诊断帧（IDLE/default/daemon/chassis）
- * 当前为采集每任务耗时/栈切到 TASK；采完切回 OBSERVER/CONTROL/STEER。
  * 单任务 500Hz；力控/指令/超级电容 5 分频到 100Hz；舵向三级 PID 和观测保持 500Hz；SOCP 是否启用由 COMPUTE_SOCP 控制。
  * 舵向调参用 STEER；调车体 3 PID 用 CONTROL；RLS 只发拟合参数/计数。 */
 #define APP_CHASSIS_VOFA_FRAME_OBSERVER 0
@@ -158,7 +157,8 @@
 #define APP_CHASSIS_VOFA_FRAME_RLS 2
 #define APP_CHASSIS_VOFA_FRAME_STEER 3
 #define APP_CHASSIS_VOFA_FRAME_TASK 4
-#define APP_CHASSIS_VOFA_FRAME_SELECT APP_CHASSIS_VOFA_FRAME_TASK
+#define APP_CHASSIS_VOFA_FRAME_SOCP_CHECK 5
+#define APP_CHASSIS_VOFA_FRAME_SELECT APP_CHASSIS_VOFA_FRAME_SOCP_CHECK
 
 #if (APP_CHASSIS_TASK_FREQ_MS == 0u)
 #error "APP_CHASSIS_TASK_FREQ_MS must be >= 1"
@@ -296,7 +296,7 @@
  *   1 = 力分配用匀速预测 g_steer_pred_rad
  *   0 = 完全退回实测 g_steer_joint_rad
  * 变速模型 g_steer_pred_ca_rad 仍是观测，不接控制。 */
-#define APP_STEER_PREDICT_IN_CONTROL 1u
+#define APP_STEER_PREDICT_IN_CONTROL 0u
 
 /*---- 舵向 PID 调试激励（仅调试舵向环时打开）----
  * 打开后，底盘使能（comm 在线 + θ 有效 + 非 STOP）时用下面的测试角度覆盖
@@ -373,15 +373,12 @@
 #define APP_CHASSIS_GYRO_W_MAX \
     (MIN(APP_CHASSIS_WHEEL_SPEED_LIMIT_SCALE * CHASSIS_WHEEL_RADIUS * CHASSIS_WHEEL_RATED_RADPS / CHASSIS_CORNER_RADIUS, GM6020_NO_LOAD_RADPS))
 
-/* 整车变速旋转自动激励（Jz 辨识用）：
- *   w_cmd = AMP_RADPS * sin(2π · FREQ_HZ · t)，vx/vy 强制 0，绕过 yaw 角度外环；
- *   位置范围 = 2·AMP/(2π·FREQ) = AMP/(π·FREQ) rad。
- *   默认 3 rad/s、0.1 Hz：周期 10 s，位置范围 9.55 rad ≈ 1.52 圈，max |alpha| ≈ 1.88 rad/s²。
- *   当前是零均值正弦（往返扫掠），不是单向连续旋转；想覆盖更多圈就降 FREQ，想加大加速度就加 AMP/FREQ。
- * 打开后仅安全场地使用；调完置 0。 */
-#define APP_CHASSIS_W_TEST_ENABLE 0u
-#define APP_CHASSIS_W_TEST_AMP_RADPS 3.0f
-#define APP_CHASSIS_W_TEST_FREQ_HZ 0.1f
+#ifndef APP_CHASSIS_JZ_ID_ENABLE
+#define APP_CHASSIS_JZ_ID_ENABLE 0u
+#endif
+#if APP_CHASSIS_JZ_ID_ENABLE && (APP_STEER_TEST_ENABLE || APP_STEER_PREDICT_IN_CONTROL)
+#error "Jz identification requires measured steering and exclusive control of the chassis"
+#endif
 /* 广义力输出限幅：按当前电机参数的能力。
  *   C620 ±20A，Kt=0.02Nm/A（电机侧），gear=268/17=15.7647，R=0.05025m
  *   单轮轮缘力 Fw = Kt*I*gear/R = 0.02*20*15.7647/0.05025 = 125.5N
@@ -401,13 +398,16 @@
  *                      单次联合目标或三级字典序 SOCP，含摩擦圆、
  *                      轮端力矩上限和功率上限；静态工作区、无堆依赖
  *   OUTPUT_SELECT    = 送给电机使用哪一路结果：MIN_NORM / SOCP
- * 当前为单任务 500Hz（力控/指令 100Hz、舵向/观测 500Hz）；SOCP 是否计算由 COMPUTE_SOCP 控制；
- * OUTPUT_SELECT=SOCP 的送电机分支在模块内直接 #error，等回退方案确定后再打开。 */
+ * 当前为单任务 500Hz（力控/指令 100Hz、舵向/观测 500Hz）。 */
 #define CHASSIS_ALLOCATOR_COMPUTE_MIN_NORM 1
 #define CHASSIS_ALLOCATOR_COMPUTE_SOCP 1
 #define CHASSIS_ALLOCATOR_OUTPUT_MIN_NORM 0
 #define CHASSIS_ALLOCATOR_OUTPUT_SOCP 1
+#if APP_CHASSIS_JZ_ID_ENABLE
 #define CHASSIS_ALLOCATOR_OUTPUT_SELECT CHASSIS_ALLOCATOR_OUTPUT_MIN_NORM
+#else
+#define CHASSIS_ALLOCATOR_OUTPUT_SELECT CHASSIS_ALLOCATOR_OUTPUT_SOCP
+#endif
 #define APP_CHASSIS_SOCP_MAX_ITER 16u
 #define APP_CHASSIS_SOCP_BUDGET_US 1000u
 #define APP_CHASSIS_SOCP_STRUCTURED_IPM 1u

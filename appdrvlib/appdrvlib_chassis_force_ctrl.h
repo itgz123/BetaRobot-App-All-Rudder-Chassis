@@ -68,13 +68,11 @@ typedef struct
     /* ---- 命令（UpdateCommands 后有效） ---- */
     float vx_cmd;  /* 车体系，已按 θ 旋转 */
     float vy_cmd;
-    float w_cmd;   /* 内环 w 速度给定（NORMAL/HOLE = 外环输出，GYRO = 固定值，W_TEST = 正弦） */
+    float w_cmd;
     float yaw_err;  /* 外环角度误差（死区内为 0） */
     float yaw_corr; /* 外环角度 PID 输出（P+I+D，不含前馈） */
     float w_ff;     /* 云台帧 w 前馈 */
     uint8_t cmd_valid; /* 1 = 链路/姿态有效且非 STOP */
-    uint8_t w_test_active; /* 1 = 变速旋转自动激励运行中 */
-    float w_test_time_s;   /* 自动激励累计时间 (s) */
 
     /* ---- 观测反馈（UpdateForce 后有效） ---- */
     float vx_fb;
@@ -152,10 +150,6 @@ typedef struct AppDrvLibChassisForceCtrlInstance
     float ff_roll_lpf;
     uint8_t ff_primed;
 
-    /* 整车变速旋转自动激励状态（APP_CHASSIS_W_TEST_*） */
-    uint8_t w_test_active;
-    float w_test_time_s;
-
     AppDrvLibChassisForceCtrlData_s data;
 } AppDrvLibChassisForceCtrlInstance_s;
 
@@ -172,8 +166,7 @@ int8_t AppDrvLibChassisForceCtrlInit(AppDrvLibChassisForceCtrlInstance_s *inst,
  * @brief 每拍命令更新（在舵角逆解之前调用）
  * @param in 云台/操作者指令 + 链路/θ有效 + θ
  * @note 会更新 data.vx_cmd/vy_cmd/w_cmd/yaw_err/yaw_corr/w_ff/cmd_valid；
- *       模式切换时复位 yaw 外环/内环 w PID；APP_CHASSIS_W_TEST_ENABLE=1 时
- *       绕过 yaw 外环，直接输出正弦 w_cmd 并强制 vx/vy=0。
+ *       模式切换时复位 yaw 外环/内环 w PID。
  */
 void AppDrvLibChassisForceCtrlUpdateCommands(AppDrvLibChassisForceCtrlInstance_s *inst,
                                              const AppDrvLibChassisForceCtrlInput_s *in,
