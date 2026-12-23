@@ -2,7 +2,7 @@
  * @file lib_chassis_torque_alloc.h
  * @brief 四轮底盘转矩矢量分配：联合目标或三级字典序 SOCP
  *
- * 建模来源：app/all_rudder_chassis/docs/四轮驱动车辆转矩矢量分配的数学建模与求解.md
+ * 建模来源：docs/四轮驱动车辆转矩矢量分配的数学建模与求解.md
  *
  * 决策变量（10 个）：
  *   x = [F_r0..F_r3, F_t0..F_t3, k_xy, k_z]
@@ -24,7 +24,7 @@
  *
  * 求解器：
  *   本模块只构建底盘专用 SOCCP 模型（变量/等式/摩擦圆/功率/阶段调度），
- *   原对偶内点法调用仓库通用模块 `lib/lib_ipm`；接口/输出/底盘模型系数为 float，
+ *   原对偶内点法调用仓库通用模块 `BetaRobot/lib/lib_ipm`；接口/输出/底盘模型系数为 float，
  *   IPM 标量类型由 LIB_IPM_USE_DOUBLE 切换（默认 float）。
  *   静态工作区、不分配堆内存、单实例、非重入。非线性约束只包含摩擦圆和功率二次式，
  *   KKT 矩阵规模最大 10+10。

@@ -17,7 +17,7 @@ void AppTaskStatsVofaSend(void);
  *   （CAN1 / idseq / PROTO_EXT：payload 即业务结构体，先过扩展缩短汉明码
  *   再算 CRC8，线上帧 = [0xA5][seq][汉明编码区 E][CRC8][0x5A]，N = sizeof(结构体)）
  *============================================*/
-/* 底盘/云台共用的状态机。**跨板枚举值**：云台侧 app/all_rudder_gimbal/app/
+/* 底盘/云台共用的状态机。**跨板枚举值**：云台侧 app/
  * app_cmd_chassis.h 里的同名枚举必须保持相同的取值顺序。 */
 typedef enum : uint8_t
 {
@@ -28,7 +28,7 @@ typedef enum : uint8_t
     CHASSIS_MODE_FREE = 4,   // 自由驱动：照常跑速度，但底盘不主动跟随云台转向
 } chassis_mode;
 
-/* 底盘状态反馈。跨板枚举值，云台侧 app/all_rudder_gimbal/app/app_cmd_chassis.h
+/* 底盘状态反馈。跨板枚举值，云台侧 app/app_cmd_chassis.h
  * 里的同名枚举必须保持相同的取值顺序。目前只有正常 / 大角度异常，后续悬空等状态在此扩展。 */
 typedef enum : uint8_t
 {
@@ -40,7 +40,7 @@ typedef enum : uint8_t
 /* 云台→底盘（13B）与底盘→云台（13B）各一结构体；两端定义须字节对齐
  * （COMM_DEF 内 _Static_assert 校验 sizeof == 约定线长）。
  * 本板（底盘）在 app_chassis/app_chassis.c 收发包，
- * 对端（云台）定义见 app/all_rudder_gimbal/app/app_cmd_chassis.h。 */
+ * 对端（云台）定义见 app/app_cmd_chassis.h。 */
 // 方向定义：vx>0 前；vy>0 左；w>0 俯视逆时针（底盘侧实车已核对：w>0 确实逆时针）
 typedef struct
 {

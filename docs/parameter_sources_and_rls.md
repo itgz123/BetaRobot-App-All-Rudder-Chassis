@@ -1,6 +1,6 @@
 # robot_def.h / app_parameter.h / app_rls_parameter.h 参数来源与 RLS 辨识依赖
 
-> 基线：`app/all_rudder_chassis/robot_def.h`、`app/all_rudder_chassis/app_parameter.h`、`app/all_rudder_chassis/app_rls_parameter.h`，2026-12-18 当前代码。
+> 基线：`robot_def.h`、`app_parameter.h`、`app_rls_parameter.h`，2026-12-18 当前代码。
 >
 > 本文只做参数台账和 RLS 依赖说明，不改控制代码。来源判断以代码注释、原有标定/辨识记录为依据；没有明确证据的项标记为 `CONFIRM`（需要机械/整车侧确认），不做猜测。
 >
@@ -234,14 +234,14 @@
 ## 6. 证据与参考
 
 - 参数文件：[robot_def.h](../robot_def.h)、[app_parameter.h](../app_parameter.h)、[app_rls_parameter.h](../app_rls_parameter.h)
-- 底盘陀螺零偏：[chassis_calibration_2026-12-14.md](../../../../data/1/analysis/chassis_calibration_2026-12-14.md)
-- 底盘 IMU 杆臂/轮速-陀螺 7% 尺度：[lever_arm_2026-12-14.md](../../../../data/1/analysis/lever_arm_2026-12-14.md)
-- 轮速/陀螺尺度仿真记录：[chassis_eskf_2026-12-15/README.md](../../../../data/1/analysis/chassis_eskf_2026-12-15/README.md)
-- 历史机械尺寸/轮径/质量注释（旧备份，仅线索）：[robot_def.h.before_revert](../../../../data/1/analysis/chassis_revert_2026-12-15/robot_def.h.before_revert)
-- RLS 方法（半舵版，方法可参考）：[rls_底盘接入分析.md](../../../../other/rls_底盘接入分析.md)
-- 旧 QP/软跟踪/功率行选型（历史参考）：[力分配QP求解器选型.md](../../../../other/力分配QP求解器选型.md)
-- 当前驱动电机反馈结构：[drv_djimotor_broadcast.h](../../../drv/drv_motor/drv_djimotor_broadcast/drv_djimotor_broadcast.h)
-- 超容反馈结构：[drv_super_cap_yq2027.h](../../../drv/drv_super_cap_yq2027/drv_super_cap_yq2027.h)
+- 底盘陀螺零偏：[chassis_calibration_2026-12-14.md](../../data/1/analysis/chassis_calibration_2026-12-14.md)
+- 底盘 IMU 杆臂/轮速-陀螺 7% 尺度：[lever_arm_2026-12-14.md](../../data/1/analysis/lever_arm_2026-12-14.md)
+- 轮速/陀螺尺度仿真记录：[chassis_eskf_2026-12-15/README.md](../../data/1/analysis/chassis_eskf_2026-12-15/README.md)
+- 历史机械尺寸/轮径/质量注释（旧备份，仅线索）：[robot_def.h.before_revert](../../data/1/analysis/chassis_revert_2026-12-15/robot_def.h.before_revert)
+- RLS 方法（半舵版，方法可参考）：[rls_底盘接入分析.md](../../other/rls_底盘接入分析.md)
+- 旧 QP/软跟踪/功率行选型（历史参考）：[力分配QP求解器选型.md](../../other/力分配QP求解器选型.md)
+- 当前驱动电机反馈结构：[drv_djimotor_broadcast.h](../BetaRobot/drv/drv_motor/drv_djimotor_broadcast/drv_djimotor_broadcast.h)
+- 超容反馈结构：[drv_super_cap_yq2027.h](../BetaRobot/drv/drv_super_cap_yq2027/drv_super_cap_yq2027.h)
 - 当前控制帧/称重占位：[app_chassis.c](../app_chassis/app_chassis.c)
 
 ## 7. 来源确认结果与剩余问题（汇总）

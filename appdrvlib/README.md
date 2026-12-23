@@ -1,7 +1,7 @@
 # appdrvlib_chassis_eskf（all_rudder IMU + ESKF 封装层）
 
 > 通用 6+n 维 ESKF 核心在
-> [`lib/lib_chassis_eskf`](../../../lib/lib_chassis_eskf/README.md)。
+> [`BetaRobot/lib/lib_chassis_eskf`](../BetaRobot/lib/lib_chassis_eskf/README.md)。
 > 本目录现在把 **drv_bmi088 + lib_imu_preproc + 6 状态 IMU ESKF + 6+n 底盘 ESKF**
 > 全部封装；app_chassis 只调用 `AppDrvLibChassisEskfInit/UpdateWithImu/GetData`。
 > 参数全部在 `app_parameter.h` / `robot_def.h`；控制反馈按
@@ -11,7 +11,7 @@
 ## 目录
 
 ```
-app/all_rudder_chassis/appdrvlib/
+appdrvlib/
   appdrvlib_chassis_eskf.c/.h   BMI088+preproc+IMU ESKF+6+n ESKF 封装 + Fn 透传
   tools/
     test_chassis_eskf.c/.sh     主机端仿真 + 自检（4 舵轮、轮速尺度变体）
@@ -105,7 +105,7 @@ WFC/法向力模型不再参与。
 ## 主机测试
 
 ```bash
-cd app/all_rudder_chassis/appdrvlib/tools
+cd appdrvlib/tools
 ./test_chassis_eskf.sh /tmp/chassis_eskf_sim
 ```
 
@@ -120,11 +120,11 @@ IMU 输入的低层适配路径；固件路径由整体编译验证。
   （若 B 的 w 也取有效轮正解，见通用 lib README 的 0.1628/0.4885）
 - 静置倾角收敛 PASS；
 - 通用 lib 自己的测试（4 全向/4 麦轮/3 全向/8 舵轮/无效 LF）见
-  `lib/lib_chassis_eskf/tools/test_chassis_eskf.sh`。
+  `BetaRobot/lib/lib_chassis_eskf/tools/test_chassis_eskf.sh`。
 
 ## 数据 / 历史结论
 
-- `data/2` 修复 CAN 后的分析见 [data/2/README.md](../../../../data/2/README.md)；
+- `data/2` 修复 CAN 后的分析见 [data/2/README.md](../../data/2/README.md)；
   上一轮 LF 反馈缺失的分析归档在 `data/2/before_canfix/`。
 - 修复后全四轮 `w_imu on w_fwd` turn 斜率约 1.020（旧 data/2 的 1.066 是 LF 缺失/
   三舵轮重建偏差）；A 的 roll/pitch 高频在门控启用后优于 drvlib B。
@@ -141,4 +141,4 @@ IMU 输入的低层适配路径；固件路径由整体编译验证。
 4. 通用 lib 的 `n_rudder/n` 由 `LibChassisConfig_s` 决定；本适配层固定 4 舵轮；
 5. 陀螺零偏仍用 `lib_imu_preproc` 离线标定，不在观测器状态里；
 6. 本层与通用 lib 的关系、量测布局、轮型支持详见
-   [`lib/lib_chassis_eskf/README.md`](../../../lib/lib_chassis_eskf/README.md)。
+   [`BetaRobot/lib/lib_chassis_eskf/README.md`](../BetaRobot/lib/lib_chassis_eskf/README.md)。

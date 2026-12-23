@@ -5,8 +5,6 @@
 static void AppTaskExecRecord(const char *name, uint32_t exec_us);
 #define BSP_APP_TASK_EXEC_HOOK(name_, exec_us_) AppTaskExecRecord(#name_, (uint32_t)(exec_us_))
 
-#include "app_cfg.h"
-//
 #include "bsp_log.h"
 #include "bsp_app.h"
 #include "bsp_dwt.h"

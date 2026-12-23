@@ -7,21 +7,21 @@ set -u
 cd "$(dirname "$0")" || exit 1
 
 CC=${CC:-gcc}
+lib=../../BetaRobot/lib
 OUT_DIR=${1:-/tmp/chassis_torque_alloc_test}
 BIN="$OUT_DIR/test_chassis_torque_alloc"
 mkdir -p "$OUT_DIR" || exit 1
 
 "$CC" -std=c2x -O2 -Wall -Wextra -Wpedantic -Wconversion -Wsign-conversion -Wshadow -Werror \
     -I .. \
-    -I ../../../../lib/lib_ipm \
-    -I ../../../../lib/lib_chassis \
-    -I ../../../../lib/lib_math \
-    -DLIB_MATH_TRIG_LUT_STANDALONE \
+    -I "$lib/lib_ipm" \
+    -I "$lib/lib_chassis" \
+    -I "$lib/lib_math" \
     -o "$BIN" \
     test_chassis_torque_alloc.c \
     ../lib_chassis_torque_alloc.c \
-    ../../../../lib/lib_ipm/lib_ipm.c \
-    ../../../../lib/lib_chassis/lib_chassis.c \
+    "$lib/lib_ipm/lib_ipm.c" \
+    "$lib/lib_chassis/lib_chassis.c" \
     -lm
 rc=$?
 if [ $rc -ne 0 ]; then

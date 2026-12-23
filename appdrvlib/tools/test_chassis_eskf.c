@@ -8,7 +8,7 @@
  *   - 准静态支持力与动态支持力 = 静态 × 置信度。
  *
  * 输出：64 通道 VOFA 布局 CSV + 真值 CSV；stdout 打印分段 RMS 指标。
- * 编译见同目录 test_chassis_eskf.sh（gcc，-DLIB_ESKF_STANDALONE 跳过 app_cfg）。
+ * 编译见同目录 test_chassis_eskf.sh。
  *
  * 真值模型（平面、无俯仰横滚，yaw 由 w 积分）：
  *   0~1s 静止；1~3s 前向加速到 2m/s；3~8s 2m/s 巡航；
@@ -202,8 +202,7 @@ int main(int argc, char **argv)
     WriteVofaHeader(fv);
     fprintf(ft, "t_us,vx,vy,w,yaw,roll,pitch,slip_lf_mps\n");
 
-    /* 全舵内核：与 LibChassisAllRudderInit 相同的 4 舵轮矩形四角配置，
-     * 这里直接填 LibChassisConfig_s，避免把 all_rudder 封装的 app_cfg 依赖带进 host 测试。 */
+    /* 全舵内核：与 LibChassisAllRudderInit 相同的 4 舵轮矩形四角配置。 */
     LibChassisInstance_s kin;
     LibChassisConfig_s kin_cfg;
     memset(&kin_cfg, 0, sizeof(kin_cfg));

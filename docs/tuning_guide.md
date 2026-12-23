@@ -134,8 +134,8 @@
 
 | 任务 | 数据 | 脚本 | 说明 |
 |---|---|---|---|
-| IMU 零偏/温漂 | IMU 标定块 CSV | `lib/lib_imu_preproc/tools/bmi088_calib.py` | 输入传感器系 gyro/温度/生效零偏 |
-| IMU 安装角（roll/pitch） | IMU 标定块 CSV | `lib/lib_imu_preproc/tools/bmi088_mount_calib.py` | yaw 不可观，沿用机械/当前矩阵 |
+| IMU 零偏/温漂 | IMU 标定块 CSV | `BetaRobot/lib/lib_imu_preproc/tools/bmi088_calib.py` | 输入传感器系 gyro/温度/生效零偏 |
+| IMU 安装角（roll/pitch） | IMU 标定块 CSV | `BetaRobot/lib/lib_imu_preproc/tools/bmi088_mount_calib.py` | yaw 不可观，沿用机械/当前矩阵 |
 | IMU 杆臂 | 25ch 杆臂帧或 OBSERVER 帧 | `data/1/analysis/lever_arm_fit.py` | 旧脚本按旧 25ch 布局写死，需改通道/数据路径 |
 | ESKF/观测器 | OBSERVER 帧 | `appdrvlib/tools/analyze_chassis_eskf.py` | 输出 report.md + 图 |
 | 姿态动态对比 | OBSERVER 帧 | `appdrvlib/tools/analyze_chassis_attitude.py` | 陀螺积分参考对比 roll/pitch |
@@ -143,7 +143,7 @@
 | 三路 RLS 综合分析 | RLS 帧 | `data/4/analyze_rls.py` | 假设三路计数/valid 一致；单路测试需改脚本 |
 | 力控/yaw 诊断 | CONTROL 帧 | 暂无通用脚本 | 可参考 `data/3/analysis_after_force_limit/analyze_yaw.py`（旧 64ch 布局） |
 | 舵向三级 PID | STEER 帧 | `appdrvlib/tools/analyze_chassis_steer.py` | 4 舵三级环统计 + 图；支持 `--only-test` |
-| 运动学/分配主机自检 | 无需日志 | `lib/lib_chassis/tools/verify_kinematics.py`、`app/all_rudder_chassis/lib/tools/test_chassis_torque_alloc.sh`、`test_chassis_eskf.sh` | 换车后先跑 |
+| 运动学/分配主机自检 | 无需日志 | `BetaRobot/lib/lib_chassis/tools/verify_kinematics.py`、`lib/tools/test_chassis_torque_alloc.sh`、`test_chassis_eskf.sh` | 换车后先跑 |
 
 **脚本缺口（后续新车建议优先补）**
 
@@ -231,7 +231,7 @@ SOCP_CHECK 帧用 CH30 核对当拍预算，CH31 是模型功率，CH42 是超�
 1. `app_parameter.h`：
    - `APP_IMU_VOFA_ENABLE = 1u`
    - `APP_IMU_VOFA_BASE_CH = 68u`
-2. `app_cfg.h`：
+2. `app/app_vofa_cfg.h`：
    - `VOFA_CHANNELS = 86u`（覆盖 CH1..CH86；CH68..CH86 为 19 通道 IMU 块）
    - 当前单任务 500Hz，`APP_CHASSIS_VOFA_SEND_DIV=2` 对应 250Hz；若扩到 86ch 再按带宽加大分频
 3. `APP_CHASSIS_VOFA_FRAME_SELECT` 选 `OBSERVER` 或 `CONTROL`（**不要选 RLS**）。
@@ -240,7 +240,7 @@ SOCP_CHECK 帧用 CH30 核对当拍预算，CH31 是模型功率，CH42 是超�
 **运行脚本**（示例，路径按批次改）：
 
 ```bash
-python3 betarobot_all_rudder_chassis/lib/lib_imu_preproc/tools/bmi088_calib.py \
+python3 betarobot_all_rudder_chassis/BetaRobot/lib/lib_imu_preproc/tools/bmi088_calib.py \
   data/<批次>/imu_static.csv --base 68 --skip 20 --tail 60
 ```
 
@@ -253,7 +253,7 @@ python3 betarobot_all_rudder_chassis/lib/lib_imu_preproc/tools/bmi088_calib.py \
 参数：`CHASSIS_IMU_X_AXIS_*`、`CHASSIS_IMU_Y_AXIS_*`、`CHASSIS_IMU_Z_AXIS_*`。
 
 ```bash
-python3 betarobot_all_rudder_chassis/lib/lib_imu_preproc/tools/bmi088_mount_calib.py \
+python3 betarobot_all_rudder_chassis/BetaRobot/lib/lib_imu_preproc/tools/bmi088_mount_calib.py \
   data/<批次>/imu_static.csv --base 68 --skip 5
 ```
 
@@ -288,7 +288,7 @@ python3 betarobot_all_rudder_chassis/lib/lib_imu_preproc/tools/bmi088_mount_cali
 - 主机自检可先用 `test_chassis_eskf.sh` 的轮速尺度参数复现：
 
 ```bash
-./betarobot_all_rudder_chassis/app/all_rudder_chassis/appdrvlib/tools/test_chassis_eskf.sh /tmp/sim_scale 0.934
+./betarobot_all_rudder_chassis/appdrvlib/tools/test_chassis_eskf.sh /tmp/sim_scale 0.934
 ```
 
 ### 3.5 ESKF/观测器噪声与门控调参
@@ -306,10 +306,10 @@ python3 betarobot_all_rudder_chassis/lib/lib_imu_preproc/tools/bmi088_mount_cali
 **脚本**：
 
 ```bash
-python3 betarobot_all_rudder_chassis/app/all_rudder_chassis/appdrvlib/tools/analyze_chassis_eskf.py \
+python3 betarobot_all_rudder_chassis/appdrvlib/tools/analyze_chassis_eskf.py \
   data/<批次>/observer.csv --mass <实测总质量kg> --out data/<批次>/analysis_eskf
 
-python3 betarobot_all_rudder_chassis/app/all_rudder_chassis/appdrvlib/tools/analyze_chassis_attitude.py \
+python3 betarobot_all_rudder_chassis/appdrvlib/tools/analyze_chassis_attitude.py \
   data/<批次>/observer.csv --out data/<批次>/analysis_att
 ```
 
@@ -341,10 +341,10 @@ python3 betarobot_all_rudder_chassis/app/all_rudder_chassis/appdrvlib/tools/anal
 
 ```bash
 cd betarobot_all_rudder_chassis
-python3 lib/lib_chassis/tools/verify_kinematics.py \
+python3 BetaRobot/lib/lib_chassis/tools/verify_kinematics.py \
   --half-len 0.1535 --half-width 0.1535 --radius 0.05025
-./app/all_rudder_chassis/lib/tools/test_chassis_torque_alloc.sh
-./app/all_rudder_chassis/appdrvlib/tools/test_chassis_eskf.sh /tmp/chassis_eskf_sim
+./lib/tools/test_chassis_torque_alloc.sh
+./appdrvlib/tools/test_chassis_eskf.sh /tmp/chassis_eskf_sim
 ```
 
 - `verify_kinematics.py`：逆解/正解往返、力分配 $J^Tf=W$、最小范数性；换车要传新几何。
@@ -397,7 +397,7 @@ python3 lib/lib_chassis/tools/verify_kinematics.py \
 - `ZERO_WHEEL_TORQUE=1` 时测试期间力控轮向输出强制 0，避免轮子同时驱动；调完把 `ENABLE` 置 0。
 - 如果 `ENABLE=0`，仍可用 STEER 帧观察正常逆解/手动 `vx/vy` 激励下的舵向响应。
 
-> 旧的 `lib/lib_chassis/tools/analyze_vofa_rudder.py`、`analyze_force_alloc.py` 是半舵/旧 27~29ch 布局，**不能直接用于当前全舵 67ch 帧**。
+> 旧的 `BetaRobot/lib/lib_chassis/tools/analyze_vofa_rudder.py`、`analyze_force_alloc.py` 是半舵/旧 27~29ch 布局，**不能直接用于当前全舵 67ch 帧**。
 
 ### 5.2 测试流程
 
@@ -406,7 +406,7 @@ python3 lib/lib_chassis/tools/verify_kinematics.py \
 3. 底盘使能后录制 10~30 s；用 VOFA+ 直接看曲线，或运行：
 
 ```bash
-python3 betarobot_all_rudder_chassis/app/all_rudder_chassis/appdrvlib/tools/analyze_chassis_steer.py \
+python3 betarobot_all_rudder_chassis/appdrvlib/tools/analyze_chassis_steer.py \
   data/<批次>/steer.csv --out data/<批次>/steer_analysis --only-test
 ```
 
@@ -433,7 +433,7 @@ python3 betarobot_all_rudder_chassis/app/all_rudder_chassis/appdrvlib/tools/anal
 - 速度环 `APP_STEER_SPEED_MAX` 是角环输出限幅；`APP_STEER_CURRENT_MAX` 是速度环输出限幅；`APP_STEER_VOLT_MAX` 是电流环输出限幅。三层限幅要逐级匹配，避免内环先饱和。
 - 4 个舵共用一套参数；如果某个舵明显慢/响，先查机械/电流/零位，而不是给四路不同 PID（当前代码也是共用）。
 
-> **当前 data/5 地面 60° 方波测试后的结果**：第一轮位置环 KP 12、KD 0.4；速度环 KP 0.6；电流环 KP 6 / KI 200；第二轮将位置环 KP 提到 14、速度限幅 8→10、电流限幅 2→2.5。第二轮地面/离地验证见 [data/5/steering_pid_analysis_round3.md](../../../../data/5/steering_pid_analysis_round3.md)：离地尾段无持续振荡，但电压/速度已接近 18 V / 10 rad/s 限幅。测试数据与模型见 [data/5/steering_pid_analysis.md](../../../../data/5/steering_pid_analysis.md) 与 [data/5/steering_pid_analysis_round2.md](../../../../data/5/steering_pid_analysis_round2.md)。
+> **当前 data/5 地面 60° 方波测试后的结果**：第一轮位置环 KP 12、KD 0.4；速度环 KP 0.6；电流环 KP 6 / KI 200；第二轮将位置环 KP 提到 14、速度限幅 8→10、电流限幅 2→2.5。第二轮地面/离地验证见 [data/5/steering_pid_analysis_round3.md](../../data/5/steering_pid_analysis_round3.md)：离地尾段无持续振荡，但电压/速度已接近 18 V / 10 rad/s 限幅。测试数据与模型见 [data/5/steering_pid_analysis.md](../../data/5/steering_pid_analysis.md) 与 [data/5/steering_pid_analysis_round2.md](../../data/5/steering_pid_analysis_round2.md)。
 
 ### 5.4 舵向预测参数（`舵向rls` 组）
 
@@ -635,7 +635,7 @@ Kt_s·I - bias = J·alpha + B·omega + Fc·sign(omega)
   - CH5 `w_cmd`，CH6 `w_fb`，CH7 `w_imu`，CH8 `w_fwd`；
   - CH9 `Mz_actual`（由反馈轮扭矩 + 实测舵角合成，仅驱动方向力）；
   - CH10 `Mz_cmd`（力控输出），CH11–13 预留。
-- `data/7/辨识惯量.csv` 是 OBSERVER 帧，只有 `w_imu/w_fwd`、没有 `Mz`；可用于确认尺度比，不能直接拟合 Jz。干净数据 `w_imu/w_fwd ≈ 1.09`。详见 [data/7/analysis_vs_scale.md](../../../../data/7/analysis_vs_scale.md)。
+- `data/7/辨识惯量.csv` 是 OBSERVER 帧，只有 `w_imu/w_fwd`、没有 `Mz`；可用于确认尺度比，不能直接拟合 Jz。干净数据 `w_imu/w_fwd ≈ 1.09`。详见 [data/7/analysis_vs_scale.md](../../data/7/analysis_vs_scale.md)。
 
 ### 9.2 采集步骤
 
@@ -697,31 +697,31 @@ CH2：0 正常，1 失能/链路或 yaw 无效，2 反馈异常，3 对舵超时
 ```bash
 cd betarobot_all_rudder_chassis
 
-python3 lib/lib_chassis/tools/verify_kinematics.py \
+python3 BetaRobot/lib/lib_chassis/tools/verify_kinematics.py \
   --half-len 0.1535 --half-width 0.1535 --radius 0.05025
 
-./app/all_rudder_chassis/lib/tools/test_chassis_torque_alloc.sh
-./app/all_rudder_chassis/appdrvlib/tools/test_chassis_eskf.sh /tmp/chassis_eskf_sim
+./lib/tools/test_chassis_torque_alloc.sh
+./appdrvlib/tools/test_chassis_eskf.sh /tmp/chassis_eskf_sim
 ```
 
 ### 11.2 IMU
 
 ```bash
 # 需要临时：APP_IMU_VOFA_ENABLE=1, APP_IMU_VOFA_BASE_CH=68, VOFA_CHANNELS=86
-python3 betarobot_all_rudder_chassis/lib/lib_imu_preproc/tools/bmi088_calib.py \
+python3 betarobot_all_rudder_chassis/BetaRobot/lib/lib_imu_preproc/tools/bmi088_calib.py \
   data/<批次>/imu_static.csv --base 68 --skip 20 --tail 60
 
-python3 betarobot_all_rudder_chassis/lib/lib_imu_preproc/tools/bmi088_mount_calib.py \
+python3 betarobot_all_rudder_chassis/BetaRobot/lib/lib_imu_preproc/tools/bmi088_mount_calib.py \
   data/<批次>/imu_static.csv --base 68 --skip 5
 ```
 
 ### 11.3 观测器/ESKF
 
 ```bash
-python3 betarobot_all_rudder_chassis/app/all_rudder_chassis/appdrvlib/tools/analyze_chassis_eskf.py \
+python3 betarobot_all_rudder_chassis/appdrvlib/tools/analyze_chassis_eskf.py \
   data/<批次>/observer.csv --mass <质量kg> --out data/<批次>/analysis_eskf
 
-python3 betarobot_all_rudder_chassis/app/all_rudder_chassis/appdrvlib/tools/analyze_chassis_attitude.py \
+python3 betarobot_all_rudder_chassis/appdrvlib/tools/analyze_chassis_attitude.py \
   data/<批次>/observer.csv --out data/<批次>/analysis_att
 ```
 

@@ -3,10 +3,6 @@
  * @brief 舵向/轮组 RLS 封装实现，模型见 lib_rls_steer.h
  */
 
-#ifndef LIB_RLS_STANDALONE
-#include "app_cfg.h"
-#endif
-
 #include "lib_rls_steer.h"
 
 #ifdef LIB_RLS_USED

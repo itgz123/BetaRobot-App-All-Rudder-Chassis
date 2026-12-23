@@ -14,6 +14,8 @@
 /*============================================
  *              编译期配置检查
  *============================================*/
+static_assert(CHASSIS_ALLOCATOR_COMPUTE_MIN_NORM == 0 || CHASSIS_ALLOCATOR_COMPUTE_MIN_NORM == 1);
+static_assert(CHASSIS_ALLOCATOR_COMPUTE_SOCP == 0 || CHASSIS_ALLOCATOR_COMPUTE_SOCP == 1);
 #if (CHASSIS_ALLOCATOR_COMPUTE_MIN_NORM == 0) && (CHASSIS_ALLOCATOR_COMPUTE_SOCP == 0)
 #error "CHASSIS_ALLOCATOR: 至少计算 min-norm 或 SOCP 一种分解"
 #endif

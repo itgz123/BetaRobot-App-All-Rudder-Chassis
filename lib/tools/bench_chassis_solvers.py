@@ -38,7 +38,7 @@ def run():
     modes.add_argument('--experimental-libs', type=Path, help='Also test ActiveSet and ADMM from the specified lib directory')
     args = parser.parse_args()
     tools = Path(__file__).resolve().parent
-    libs = tools.parents[3] / 'lib'
+    libs = tools.parents[1] / 'BetaRobot' / 'lib'
     extra = []
     if args.experimental_libs is not None:
         extra.append('-DBENCH_EXPERIMENTAL')

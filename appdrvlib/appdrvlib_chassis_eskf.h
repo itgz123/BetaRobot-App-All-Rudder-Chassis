@@ -3,11 +3,11 @@
  * @brief 全舵底盘 IMU + 6 状态 IMU ESKF + 6+n 底盘 ESKF 的一体化 appdrvlib
  *
  * ═══════════════════ 分层 ═══════════════════
- *   通用 6+n 维 ESKF 观测器：lib/lib_chassis_eskf
+ *   通用 6+n 维 ESKF 观测器：BetaRobot/lib/lib_chassis_eskf
  *   本文件：all_rudder 封装层
  *
  * 本层把整条链封装：
- *   drv/drv_bmi088 → lib_imu_preproc（BMI088KalmanEskf 内部）→
+ *   BetaRobot/drv/drv_bmi088 → lib_imu_preproc（BMI088KalmanEskf 内部）→
  *   6 状态 IMU 姿态 ESKF（独立观测） + 6+n 维底盘 ESKF（融合观测）。
  * app_chassis 只调用本文件的 Init / UpdateWithImu / GetData；参数全部来自
  * app_parameter.h（噪声/门限/IMU 配置/控制源）和 robot_def.h（安装/几何/标定）。

@@ -167,14 +167,14 @@ J_s·alpha + B_s·omega + Fc_s·sign(omega) + T_load ≈ Kt_s·I_s
 
 ## 2.7 两个 RLS 简单封装（功率/舵向，已落地；整车已删除）
 
-文件位于 `app/all_rudder_chassis/lib/`：
+文件位于 `lib/`：
 
 | 文件 | 模型/拟合参数（RLS） | 手动填写 |
 |---|---|---|
 | [lib_rls_power.h](../lib/lib_rls_power.h) | `Kt_w`、`k1`、`k2` | `k3_idle` 自动静态标定、初始物理值、update 门控；超容功率只含 4 轮向 |
 | [lib_rls_steer.h](../lib/lib_rls_steer.h) | 4 路舵向各自 `J、B、Fc` | `Kt_steer`、`bias`、初始值；alpha 由调用方差分/滤波提供 |
 
-- 两个模块都用现有 `lib/lib_rls` 求解器，静态分配、无 malloc；库默认 `update_enable=0`。当前由 `app_rls_parameter.h` 配置：功率 RLS 更新=1，舵向 RLS 更新=0（暂搁置）。
+- 两个模块都用现有 `BetaRobot/lib/lib_rls` 求解器，静态分配、无 malloc；库默认 `update_enable=0`。当前由 `app_rls_parameter.h` 配置：功率 RLS 更新=1，舵向 RLS 更新=0（暂搁置）。
 - 输入 `valid`/`valid_mask` 由调用方做新鲜度、反馈、激励、打滑/饱和/换向门控；模块不做输入低通和物理判据。
 - 已接入 500 Hz 控制任务：每 20ms 调用一次 Update；功率 RLS 更新参数并输出预测，舵向更新暂关；两者都不写回控制参数、不改电机输出。整车 Jz 逐频辨识使用独立帧，见调试指南第 9 节。
 - 已用合成数据做收敛测试：功率 3 参数、整车 x/y/yaw、舵向 4 路 J/B/Fc 均能收敛到真值（测试未写入固件）。
@@ -217,6 +217,6 @@ J_s·alpha + B_s·omega + Fc_s·sign(omega) + T_load ≈ Kt_s·I_s
 - 参数来源表：[parameter_source_table.md](parameter_source_table.md)
 - 参数来源/RLS 详细文档：[parameter_sources_and_rls.md](parameter_sources_and_rls.md)
 - 控制帧/电机反馈：[app_chassis.c](../app_chassis/app_chassis.c)
-- 电机反馈结构：[drv_djimotor_broadcast.h](../../../drv/drv_motor/drv_djimotor_broadcast/drv_djimotor_broadcast.h)
-- 超容反馈结构：[drv_super_cap_yq2027.h](../../../drv/drv_super_cap_yq2027/drv_super_cap_yq2027.h)
-- 之前 CPU 占用分析：[data/3/analysis_cpu/report.md](../../../../data/3/analysis_cpu/report.md)
+- 电机反馈结构：[drv_djimotor_broadcast.h](../BetaRobot/drv/drv_motor/drv_djimotor_broadcast/drv_djimotor_broadcast.h)
+- 超容反馈结构：[drv_super_cap_yq2027.h](../BetaRobot/drv/drv_super_cap_yq2027/drv_super_cap_yq2027.h)
+- 之前 CPU 占用分析：[data/3/analysis_cpu/report.md](../../data/3/analysis_cpu/report.md)

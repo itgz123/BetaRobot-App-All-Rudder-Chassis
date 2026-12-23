@@ -27,7 +27,6 @@
 
 // app
 #include "app_chassis.h"
-#include "app_cfg.h"
 #include "app.h"           // gimbal2chassis_data_t / chassis2gimbal_data_t / chassis_mode
 #include "app_parameter.h" // CAN 分配 / 电机 ID / 链路超时
 #include "app_rls_parameter.h" // RLS 调度 / 标定 / 更新与预测开关

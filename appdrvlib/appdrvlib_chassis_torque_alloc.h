@@ -2,9 +2,9 @@
  * @file appdrvlib_chassis_torque_alloc.h
  * @brief 全舵底盘：广义力 W=(Fx,Fy,Mz) → 4 轮轮缘力矩/侧向力分配
  *
- * 本模块是 app/lib/lib_chassis_torque_alloc 的 app 适配层，只做：
+ * 本模块是 lib/lib_chassis_torque_alloc 的 app 适配层，只做：
  *   - 用 lib_chassis 的几何/舵角算最小范数分解；
- *   - 用 app/lib/lib_chassis_torque_alloc（内部调用通用 lib_ipm）算联合目标或三级字典序 SOCP 分配；
+ *   - 用 lib/lib_chassis_torque_alloc（内部调用通用 lib_ipm）算联合目标或三级字典序 SOCP 分配；
  *   - 按编译期宏选择 selected。
  *
  * 宏（app_parameter.h）：

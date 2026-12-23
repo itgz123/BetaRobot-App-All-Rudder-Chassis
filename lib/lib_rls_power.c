@@ -3,10 +3,6 @@
  * @brief 功率 RLS 封装实现，模型见 lib_rls_power.h
  */
 
-#ifndef LIB_RLS_STANDALONE
-#include "app_cfg.h"
-#endif
-
 #include "lib_rls_power.h"
 
 #ifdef LIB_RLS_USED

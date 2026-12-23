@@ -34,7 +34,7 @@ D(k) = 0.5·(1-k)² + 0.5·(1-k)
 | 约束 | 摩擦八边形、驱动行力上限，无功率 | 精确摩擦圆、轮端力矩、凸功率二次约束 |
 | 优先级 | 单目标 min-norm，无显式优先级 | 联合加权，或三级字典序：平移 → 横摆 → 均衡 |
 | 无解 | 沿 min-norm 方向统一缩放 | 不需要无解分支；降额系数直接从解里读出 |
-| 求解器 | 对外部 QP 求解器有依赖 | 通用原对偶内点法在仓库 `lib/lib_ipm`，本模块只做底盘建模/阶段调度；静态工作区、无堆 |
+| 求解器 | 对外部 QP 求解器有依赖 | 通用原对偶内点法在仓库 `BetaRobot/lib/lib_ipm`，本模块只做底盘建模/阶段调度；静态工作区、无堆 |
 
 ## 功率约束
 
@@ -122,7 +122,7 @@ if (LibChassisTorqueAllocSolve(&in, &out) == 0) {
 ## 主机自检
 
 ```bash
-cd app/all_rudder_chassis/lib/tools
+cd lib/tools
 ./test_chassis_torque_alloc.sh
 ```
 
@@ -160,19 +160,19 @@ cd app/all_rudder_chassis/lib/tools
 
 ## PC 联合求解对比（四种 IPM 配置、主动集、ADMM）
 
-在主仓库根目录运行 `taskset -c 4 python3 app/all_rudder_chassis/lib/tools/bench_chassis_solvers.py`，
+在应用根目录运行 `taskset -c 4 python3 lib/tools/bench_chassis_solvers.py`，
 可换成可用的 CPU 编号或去掉绑核。脚本用 `CC`（默认 GCC）以 `-O3`、单精度编译临时程序，
 只在主机测试文件内包含分配器实现，以复用实际的归一化、最小范数初值和 IPM 回调，不参与固件构建。
 命令末尾加 `--ipm-only` 可只对比 `1e-4` 下的稠密、结构化、结构化加裁剪、裁剪后再加稀疏残差四种配置，均限制为 16 步；另将 0、1 号轮的
 径向力限值分别降至 12 N、24 N，重放激烈组合成输入，检查部分轮子必须保留力矩约束的情况。
 
-主仓库 `main` 默认只比较四种 IPM 配置。主动集与 ADMM 保存在主仓库 `feature/socp-solvers`，
+框架 `main` 默认只比较四种 IPM 配置。主动集与 ADMM 保存在框架 `feature/socp-solvers`，
 可从该分支导出实验库到临时目录，保留当前 `main` 的 IPM 和固件版本锁：
 
 ```bash
 experimental=$(mktemp -d)
-git archive feature/socp-solvers lib/lib_socp.h lib/lib_active_set lib/lib_addm | tar -x -C "$experimental"
-python3 app/all_rudder_chassis/lib/tools/bench_chassis_solvers.py --experimental-libs "$experimental/lib"
+git -C BetaRobot archive feature/socp-solvers lib/lib_socp.h lib/lib_active_set lib/lib_addm | tar -x -C "$experimental"
+python3 lib/tools/bench_chassis_solvers.py --experimental-libs "$experimental/lib"
 ```
 
 固定种子分别生成 10000 组常规（合力 0–100 N、横摆 ±15 N·m）和激烈（0–502 N、±109 N·m）
@@ -194,7 +194,7 @@ IPM 最多 16 个 Newton 步，主动集最多 64 轮，ADMM 最多 256 轮，�
 
 ## 参考
 
-- 数学建模：`app/all_rudder_chassis/docs/四轮驱动车辆转矩矢量分配的数学建模与求解.md`
+- 数学建模：`docs/四轮驱动车辆转矩矢量分配的数学建模与求解.md`
 - SOC 锥几何/欧氏投影：`qc_open/wheel_friction_cone`（`WfcProjectSocpCone`、
   `WfcProjectPlanar2D`）。本 lib 的摩擦圆约束采用同一套二阶锥几何，但完整问题还含
   硬等式、三级目标、轮端力矩盒和功率二次约束，所以求解用原对偶内点法而不是

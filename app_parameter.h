@@ -397,8 +397,8 @@
 
 /* 分配器能力/输出宏：
  *   COMPUTE_MIN_NORM = 每拍计算最小范数分解（lib_chassis 的 (J⁺)ᵀ·W）
- *   COMPUTE_SOCP     = 力控有效时每个 500Hz 底盘拍计算 app/lib/lib_chassis_torque_alloc
- *                      （内部调用仓库 lib/lib_ipm 的通用原对偶内点法）
+ *   COMPUTE_SOCP     = 力控有效时每个 500Hz 底盘拍计算 lib/lib_chassis_torque_alloc
+ *                      （内部调用仓库 BetaRobot/lib/lib_ipm 的通用原对偶内点法）
  *                      单次联合目标或三级字典序 SOCP，含摩擦圆、
  *                      轮端力矩上限和功率上限；静态工作区、无堆依赖
  *   OUTPUT_SELECT    = 送给电机使用哪一路结果：MIN_NORM / SOCP
