@@ -46,7 +46,7 @@
 /*============================================
  *              控制任务调度 / 分频
  *============================================*/
-/* 单任务 500Hz；力控/指令/超级电容 5 分频到 100Hz；舵向三级 PID 和观测保持 500Hz。
+/* 单任务 500Hz，默认每拍更新全部底盘控制和超级电容反馈。
  * 类型约定（宏本身是无类型整型常量，下面是使用该宏的变量类型）：
  *   APP_CHASSIS_TASK_FREQ_MS  -> 任务周期，uint32_t（ms）
  *   APP_CHASSIS_FORCE_DIV     -> 力控分频值/计数器，uint8_t
@@ -56,8 +56,8 @@
  *       VOFA_SEND_DIV 在 [1,255]。详细类型表见
  *       docs/parameter_source_table.md 的“控制任务调度/分频参数（类型）”。 */
 #define APP_CHASSIS_TASK_FREQ_MS 2u
-#define APP_CHASSIS_FORCE_DIV 5u
-#define APP_CHASSIS_FORCE_DIV_INIT 1u
+#define APP_CHASSIS_FORCE_DIV 1u
+#define APP_CHASSIS_FORCE_DIV_INIT 0u
 
 /*============================================
  *              BMI088 / ESKF
@@ -139,8 +139,7 @@
  * 通道表见 app_chassis.c 的 ChassisVofaControlSend / ChassisVofaEstimateSend /
  * ChassisVofaRlsSend。CH65~67 是 CPU 占用：任务上一拍耗时、
  * Chassis 任务最近窗口 CPU%、全系统忙%（100 - IDLE 任务）。TASK 帧包含
- * chassis/daemon/default/IDLE 的 exec/CPU/栈；力控/指令/超级电容 5 分频到 100Hz，
- * 观测和舵向三级 PID 保持 500Hz。 */
+ * chassis/daemon/default/IDLE 的 exec/CPU/栈。 */
 #define APP_CHASSIS_VOFA_CH_NUM 67u
 #define APP_CHASSIS_VOFA_SEND_DIV 2u /* uint8_t 分频值/计数器；单任务 500/2=250Hz */
 
@@ -150,7 +149,7 @@
  *   RLS      = 功率/舵向 RLS 的拟合参数/计数/标志 + Jz 离线诊断帧（不发预测）
  *   STEER    = 舵向三级 PID 调试帧（4 舵 × 12 通道 + 公共状态）
  *   TASK     = 每任务耗时/CPU/栈诊断帧（IDLE/default/daemon/chassis）
- * 单任务 500Hz；力控/指令/超级电容 5 分频到 100Hz；舵向三级 PID 和观测保持 500Hz；SOCP 是否启用由 COMPUTE_SOCP 控制。
+ * 单任务 500Hz，SOCP 是否启用由 COMPUTE_SOCP 控制。
  * 舵向调参用 STEER；调车体 3 PID 用 CONTROL；RLS 只发拟合参数/计数。 */
 #define APP_CHASSIS_VOFA_FRAME_OBSERVER 0
 #define APP_CHASSIS_VOFA_FRAME_CONTROL 1
@@ -320,6 +319,12 @@
  *============================================*/
 #define APP_CHASSIS_GRAVITY 9.81f // m/s²
 
+#define APP_CHASSIS_TRAJ_ACC_MAX \
+    (MIN(APP_CHASSIS_FVXY_MAX / APP_CHASSIS_MASS_ALL, APP_CHASSIS_ALLOC_MU * APP_CHASSIS_GRAVITY))
+#define APP_CHASSIS_TRAJ_ALPHA_MAX \
+    (MIN(APP_CHASSIS_MZ_MAX, APP_CHASSIS_ALLOC_MU * APP_CHASSIS_MASS_ALL * APP_CHASSIS_GRAVITY * CHASSIS_CORNER_RADIUS) \
+     / APP_CHASSIS_YAW_INERTIA)
+
 /* 前馈微分/滤波：指令加速度和角加速度做一阶低通 + 限幅，避免摇杆阶跃打出尖峰。
  * 坡度用加速度计估的 pitch/roll，慢低通取准静态值；符号不对时翻 SIGN。 */
 #define APP_CHASSIS_FF_ACC_LPF_RC 0.05f   // s
@@ -334,7 +339,7 @@
  *   e = (vx_cmd - vx_fb, vy_cmd - vy_fb)
  *   |F_corr| = PID_vxy(|e|)，F_corr = |F_corr| · e / |e|
  * 前馈矢量在 PID 外叠加；速度环输出限幅为修正力模长上限，最终水平合力再按
- * APP_CHASSIS_FVXY_MAX 做矢量限幅。
+ * APP_CHASSIS_MASS_ALL * APP_CHASSIS_TRAJ_ACC_MAX 做矢量限幅。
  * 初值照抄 half_rudder_chassis/app_chassis_force 的力控参数，4 舵全舵需重调。 */
 /* 加质量/坡度前馈后，闭环只负责修模型误差，速度环增益从 1000/80 降到
  * 200/10；yaw 内环也从 20/5 降到 10/2。积分限幅均压在力限幅以下。 */
@@ -364,11 +369,11 @@
 
 /* 小陀螺模式：不对齐云台 yaw，底盘按固定角速度自转 (rad/s，逆时针为正)。
  * 想反方向就填负值；当前命令 10.0，实际运行时再按下面物理上限限幅。
- * 物理上限（v=0）：w <= 0.8 * R*w_3508/rcorner，同时 w <= w_6020；
+ * 物理上限（v=0）：w <= APP_CHASSIS_WHEEL_SPEED_LIMIT_SCALE * R*w_3508/rcorner，同时 w <= w_6020；
  *   R=CHASSIS_WHEEL_RADIUS，w_3508 用 3508 额定 9085rpm 减速后约 60rad/s（空载 9400rpm 约 62.4rad/s，仅作参考），
  *   w_6020 用 6020 空载 320rpm≈33rad/s；6020 不是瓶颈。 */
 #define APP_CHASSIS_GYRO_W 10.0f
-/* 轮速上限留 20% 余量：w*r_corner + v <= 0.8 * R * w_3508。 */
+/* 横摆轮速上限留 30% 余量。 */
 #define APP_CHASSIS_WHEEL_SPEED_LIMIT_SCALE 0.7f
 #define APP_CHASSIS_GYRO_W_MAX \
     (MIN(APP_CHASSIS_WHEEL_SPEED_LIMIT_SCALE * CHASSIS_WHEEL_RADIUS * CHASSIS_WHEEL_RATED_RADPS / CHASSIS_CORNER_RADIUS, GM6020_NO_LOAD_RADPS))
@@ -398,7 +403,7 @@
  *                      单次联合目标或三级字典序 SOCP，含摩擦圆、
  *                      轮端力矩上限和功率上限；静态工作区、无堆依赖
  *   OUTPUT_SELECT    = 送给电机使用哪一路结果：MIN_NORM / SOCP
- * 当前为单任务 500Hz（力控/指令 100Hz、舵向/观测 500Hz）。 */
+ * 当前为单任务 500Hz。 */
 #define CHASSIS_ALLOCATOR_COMPUTE_MIN_NORM 1
 #define CHASSIS_ALLOCATOR_COMPUTE_SOCP 1
 #define CHASSIS_ALLOCATOR_OUTPUT_MIN_NORM 0

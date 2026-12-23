@@ -1016,6 +1016,10 @@ static void ChassisForceControl(float dt_s, const AppDrvLibChassisForceCtrlInput
 #endif
     if (blocked != 0u)
     {
+        if (s_chassis_force_ctrl.data.force_run)
+        {
+            AppDrvLibChassisForceCtrlStop(&s_chassis_force_ctrl, &g_chassis_eskf.data);
+        }
 #if (CHASSIS_ALLOCATOR_COMPUTE_SOCP != 0)
         input_ready = 0u;
 #endif
@@ -1521,7 +1525,7 @@ static void __attribute__((unused)) ChassisVofaEstimateSend(void)
  *   CH65     本任务上一拍执行耗时（µs，DWT，含本轮全部+Vofa 发送）
  *   CH66     Chassis 任务最近 1s 窗口 CPU 占用（%，FreeRTOS 运行时间统计）
  *   CH67     全系统忙%（%，1s；100 - IDLE 任务占用，含其它任务/中断）
- * 力控 100Hz，轮矩来源由 CHASSIS_ALLOCATOR_OUTPUT_SELECT 选择。 */
+ * 力控 500Hz，轮矩来源由 CHASSIS_ALLOCATOR_OUTPUT_SELECT 选择。 */
 static void __attribute__((unused)) ChassisVofaControlSend(void)
 {
     const AppDrvLibChassisForceCtrlData_s *ctrl = AppDrvLibChassisForceCtrlGetData(&s_chassis_force_ctrl);
@@ -1668,7 +1672,7 @@ static void __attribute__((unused)) ChassisVofaSteerSend(void)
 
 /* 单任务 500Hz：力控/命令/超级电容用 APP_CHASSIS_FORCE_DIV 分频；舵向三级、观测保持 500Hz。
  * 分频系数和首拍相位在 app_parameter.h；VOFA 单任务 500Hz/APP_CHASSIS_VOFA_SEND_DIV。 */
-static uint8_t s_force_div_cnt = APP_CHASSIS_FORCE_DIV_INIT; /* 首拍相位；默认让第一次 100Hz 分支在第 5 拍（10ms） */
+static uint8_t s_force_div_cnt = APP_CHASSIS_FORCE_DIV_INIT;
 
 /* ---- 保留：IMU 安装位置（杆臂）标定 VOFA（JustFloat，25ch；当前不调用）----
  * 当前 AppChassisRun 按 APP_CHASSIS_VOFA_FRAME_SELECT 调 ChassisVofaEstimateSend /
@@ -2301,7 +2305,10 @@ void AppChassisRun(float dt, uint64_t time_stamp)
     const float dt_s = dt * APP_CHASSIS_MS_TO_S; // APP_TASK_DEF 的 dt 是 ms，控制核要秒
     const uint64_t t_start_us = DWT_GetTimeUs(); // 本任务耗时起点（VOFA CH65，下一拍发）
     const uint8_t force_tick = (s_force_div_cnt == 0u) ? 1u : 0u;
-    const float dt_force_s = dt_s * (float)APP_CHASSIS_FORCE_DIV;
+    static float elapsed_s, yaw_delta_rad;
+    elapsed_s += dt_s;
+    yaw_delta_rad += g_chassis_eskf.data.control_w * dt_s;
+    const float dt_force_s = elapsed_s;
 
     // 1. 云台链路在线状态（收帧在 ISR 里完成）
     g_chassis_comm_online = ChassisCommIsOnline();
@@ -2312,7 +2319,7 @@ void AppChassisRun(float dt, uint64_t time_stamp)
     // 3. 云台 yaw → θ
     ChassisYawUpdate();
 
-    /* 4. 总使能每拍更新，保证舵向 500Hz 安全；力控在 100Hz 分频里使用。 */
+    /* 4. 总使能每拍更新。 */
     const uint8_t mode = (uint8_t)CHASSIS_COMM_GET_MODE(g_gimbal2chassis_data);
     g_chassis_enabled = (uint8_t)(g_chassis_comm_online && g_chassis_theta_valid && mode != CHASSIS_MODE_STOP);
 #if APP_CHASSIS_JZ_ID_ENABLE
@@ -2334,15 +2341,18 @@ void AppChassisRun(float dt, uint64_t time_stamp)
         .w = g_gimbal2chassis_data.w,
 #endif
         .theta = g_chassis_theta,
+        .yaw_delta_rad = yaw_delta_rad,
         .mode = mode,
         .comm_online = g_chassis_comm_online,
         .theta_valid = g_chassis_theta_valid,
     };
 
-    // 5. 100Hz：指令/yaw 双环 + 运动学逆解（舵向目标每 5 拍更新一次）
+    // 5. 速度指令、yaw 外环和运动学逆解
     if (force_tick != 0u)
     {
         AppDrvLibChassisForceCtrlUpdateCommands(&s_chassis_force_ctrl, &ctrl_in, dt_force_s);
+        elapsed_s = 0.0f;
+        yaw_delta_rad = 0.0f;
         ChassisKinematicsInverseUpdate();
     }
 
@@ -2351,7 +2361,7 @@ void AppChassisRun(float dt, uint64_t time_stamp)
     ChassisSteerControl(dt_s);
     ChassisSteerPredictionUpdate();
 
-    // 7. 500Hz 观测：轮速正解 + IMU/ESKF + 状态（供 100Hz 力控使用）
+    // 7. 500Hz 观测：轮速正解 + IMU/ESKF + 状态
     ChassisKinematicsForwardUpdate();
     ChassisObserverUpdate(dt_s);
     ChassisStateUpdate();

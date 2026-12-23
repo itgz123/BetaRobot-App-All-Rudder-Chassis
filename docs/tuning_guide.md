@@ -63,9 +63,9 @@
 
 | 开关 | 当前值 | 含义 |
 |---|---|---|
-| `APP_CHASSIS_VOFA_FRAME_SELECT` | `TASK` | 当前临时切到任务耗时/栈诊断帧；采完切回 OBSERVER/CONTROL/STEER |
-| 任务频率（app_parameter.h） | 单任务 500Hz；力控/指令/超级电容 100Hz；舵向/观测 500Hz | `APP_CHASSIS_TASK_FREQ_MS=2u`（uint32_t）；`APP_CHASSIS_FORCE_DIV=5u`、`APP_CHASSIS_FORCE_DIV_INIT=1u`（uint8_t）分频力控/指令/超级电容；舵向三级 PID 保持 500Hz；类型表见 parameter_source_table.md |
-| `CHASSIS_ALLOCATOR_COMPUTE_SOCP` | `1` | 力控有效时 Chassis 每拍同步计算 SOCP（500Hz），仅诊断；力控和电机最小范数输出仍为 100Hz |
+| `APP_CHASSIS_VOFA_FRAME_SELECT` | `SOCP_CHECK` | 闭环验证帧，250 Hz |
+| 任务频率（app_parameter.h） | 500 Hz | `APP_CHASSIS_TASK_FREQ_MS=2u`、`APP_CHASSIS_FORCE_DIV=1u`、`APP_CHASSIS_FORCE_DIV_INIT=0u`。指令、力控、观测、舵向、分配和超电反馈每拍更新 |
+| `CHASSIS_ALLOCATOR_COMPUTE_SOCP` | `1` | 普通模式每个有效控制拍求解 SOCP 并下发轮矩 |
 | `APP_CHASSIS_SOCP_BUDGET_US` | `1000u` | 从模型准备开始的软预算；每个 Newton 步前检查，不是硬截止时间 |
 | `APP_CHASSIS_SOCP_STRUCTURED_IPM` / `APP_CHASSIS_SOCP_PRUNE_TORQUE_BOUNDS` / `APP_CHASSIS_SOCP_SPARSE_RESIDUALS` | `1u` / `1u` / `1u` | 启用结构化分块、冗余力矩约束裁剪和稀疏残差 |
 | `APP_CHASSIS_SOCP_MAX_ITER` | `16u` | 联合目标单次 IPM 的 Newton 步数上限 |
@@ -94,7 +94,7 @@
 **TASK 帧通道（当前为任务耗时/栈诊断）**
 
 - CH1 `task_count`，CH2 `task_skip_cnt`，CH3 系统忙%，CH4 `stack_free_min_words`
-- CH5~9 chassis_task（500Hz；力控 100Hz、SOCP 500Hz），CH10~14 daemon_task，CH20~24 IDLE，CH27~31 defaultTask：每组依次 `last_exec_us` / 最近 1s CPU% / 栈已用字节 / 栈总字数 / 栈已用%。栈为历史高水位；IDLE 和 defaultTask 不测 `last_exec_us`。
+- CH5~9 chassis_task（力控、SOCP 均为 500Hz），CH10~14 daemon_task，CH20~24 IDLE，CH27~31 defaultTask：每组依次 `last_exec_us` / 最近 1s CPU% / 栈已用字节 / 栈总字数 / 栈已用%。栈为历史高水位；IDLE 和 defaultTask 不测 `last_exec_us`。
 - CH15/16 本次和历史最大 IPM 耗时 µs，只计 `LibIpmSolveWithBlock`，快路径本次为 0。CH17/18 上一个有有效解的 VOFA 发送拍的求解序号和 Chassis 整拍耗时 µs（含 VOFA）。CH19 第一阶段迭代数达到上限的累计次数，含最后一步收敛的情况。
 - CH25 `stack_overflow_cnt`，CH26 统计窗口 ms；CH65~67 为 chassis last_exec_us / chassis CPU% / system busy%。SOCP 关闭时 CH15~19、CH32~59、CH61~63 全 0。
 - CH32 完成求解的累计次数（含快路径和回退），CH33 本次是否快路径，CH34 最近一次求解耗时 µs，CH35/36 快路径/回退累计次数。
@@ -105,7 +105,7 @@
 - CH60 所有 Chassis 拍执行超过周期（当前 2 ms）的累计次数。CH63/64 分别为启动以来 SOCP 和 Chassis 整拍的最大耗时 µs。CH60/64 由任务框架每拍更新，不依赖 VOFA 是否发出。
 - `APP_CHASSIS_SOCP_JOINT_YAW_WEIGHT=0.5f` 时单次联合求解，CH37/48/54 对应本次迭代、累计迭代和累计预算中止；后两阶段及重试计数应为 0。解析缩放回退次数为 `ΔCH36 - ΔCH61`。权重设为 0 切回三级字典序。
 
-> 在首个有效力控拍后，SOCP 每 2 ms 用最新舵角、轮速和功率模型求解；广义力和法向力沿用最近的 100Hz 力控结果。失能或舵向屏蔽时暂停，恢复后等新的有效力控拍。VOFA 仍为 250Hz，连续有效时相邻 CH32 通常相差 2；用 ΔCH32 / 采集秒数核对频率。按 CH42=1、CH32 去重，将后续行的 CH17 与该行 CH32 匹配，再读取对应的 CH18。DWT 计时含中断，CH34 包括建模、IPM 和回退。先台架检查 CH54（软预算中止）、CH60（整拍超时）是否增长，CH63/64 覆盖未采样拍的峰值。
+> 在首个有效力控拍后，SOCP 每 2 ms 用最新舵角、轮速和功率模型求解；广义力和法向力也在当拍更新。失能或舵向屏蔽时暂停，恢复后等新的有效力控拍。VOFA 仍为 250Hz，连续有效时相邻 CH32 通常相差 2；用 ΔCH32 / 采集秒数核对频率。按 CH42=1、CH32 去重，将后续行的 CH17 与该行 CH32 匹配，再读取对应的 CH18。DWT 计时含中断，CH34 包括建模、IPM 和回退。先台架检查 CH54（软预算中止）、CH60（整拍超时）是否增长，CH63/64 覆盖未采样拍的峰值。
 
 > 注意：`ChassisVofaRlsSend` 会把 `1..VOFA_CHANNELS` 全部清零后再填参数；如果临时把 IMU 标定块放在 68 通道以后，**必须选 CONTROL 或 OBSERVER 帧**，否则 IMU 块会被 RLS 帧清零。
 
@@ -457,8 +457,21 @@ W_mz = PID_w(w_cmd, w_fb, ff_mz)
 
 - **vx/vy 不是两个独立 PID**，不要按 x/y 各自调；调的是误差模长 PID 和方向。
 - 前馈在 PID 外叠加；修正力方向与速度误差方向一致。
-- 普通模式默认 `CHASSIS_ALLOCATOR_OUTPUT_SELECT=CHASSIS_ALLOCATOR_OUTPUT_SOCP`，100 Hz 更新 W，500 Hz 分配和下发。惯量辨识保持原最小范数输出。
+- 普通模式默认 `CHASSIS_ALLOCATOR_OUTPUT_SELECT=CHASSIS_ALLOCATOR_OUTPUT_SOCP`，500 Hz 更新 W、分配和下发。惯量辨识保持原最小范数输出。
 - 当前 CONTROL 帧没有 vx/vy 模长 PID 的 `vel_err_mag`/`force_corr_mag` 通道；可用 CH4~9 算误差、CH1~2 减 CH58~59 算修正力，或 Live Watch 看 `s_chassis_force_ctrl.data`。
+
+#### 6.1.1 期望加速度限幅
+
+普通模式每 2 ms 用限速后的摇杆目标与 ESKF 速度做闭环。平动指令模长限于额定轮端线速。横摆目标上限根据最近一次有效平动反馈按 `max(0, 0.7 V − ‖v_fb‖) / r` 计算。平动松杆时速度给定当拍归零，速度环按实际速度误差制动。车辆仍需制动距离。STOP 则直接切断轮向驱动力。
+
+| `app_parameter.h` 参数 | 标称上限 | 作用 |
+|---|---:|---|
+| `APP_CHASSIS_TRAJ_ACC_MAX` | 6.87 m/s² | 水平合力上限约 96.14 N |
+| `APP_CHASSIS_TRAJ_ALPHA_MAX` | 22.44 rad/s² | 横摆力矩上限约 20.87 N·m |
+
+平动、横摆分别取电机能力与水平地面摩擦能力的较小值。PID 在输出饱和且积分继续推高输出时停止本拍积分。平动叠加前馈后再次按合力模长限幅，沿速度误差方向回退增加饱和的积分增量。两项上限不能同时保证，SOCP 仍按各轮附着、力矩与功率约束分配。SOCP 的额外降额不反馈给 PID。
+
+SOCP_CHECK 帧中，CH34–35 是平动目标，CH37–38 是实际反馈。松杆后先确认目标归零，再看 CH1–2 的合力是否沿制动方向。CH3 为期望横摆力矩，CH24–25 为 SOCP 分配比例。
 
 ### 6.2 前馈参数（先做）
 
@@ -470,7 +483,7 @@ W_mz = PID_w(w_cmd, w_fb, ff_mz)
 2. 小坡/垫高：抬头为正，`pitch>0` 时 `Fx_ff` 应为正（补偿重力），`roll>0` 时 `Fy_ff` 方向按代码 `+m g sin(roll)` 检查；符号反了先改安装/符号，不要加 PID。
 3. 指令加速度/角加速度：用缓慢加减速、旋转指令，看 `ff_fx/ff_fy/ff_mz` 是否跟随、是否被 `FF_ACC_MAX`/`FF_ALPHA_MAX` 削顶。
 4. 滤波器：`FF_*_LPF_RC` 太小会抖/打电流，太大则前馈滞后；在指令阶跃/斜坡下比较 `ff` 与需求。`SLOPE_ACC_GATE` 是冻结坡度更新的加速度门限，静止/准静态才更新坡度。
-5. 惯量前馈 `APP_CHASSIS_YAW_INERTIA` 当前是 0；等第 9 节整车 Jz 逐频辨识并复核后再填，填完必须复测力控。整车摩擦前馈和摩擦模型参数均已删除。
+5. 惯量前馈使用 `APP_CHASSIS_YAW_INERTIA=0.93f`。按第 9 节重新辨识并修改参数后，复测横摆力控。
 
 ### 6.3 w 内环（先调）
 
@@ -480,7 +493,7 @@ W_mz = PID_w(w_cmd, w_fb, ff_mz)
 
 **数据**：CONTROL 帧 CH6/CH9（w_cmd/w_fb）、CH1~3（W）、CH61~62（w PID P/I）；`data/3/analysis_after_force_limit/analyze_yaw.py` 可以作模板（旧 64ch 布局，当前帧前 64 通道基本兼容；它里面的身份检查写死了旧 KP=2/20，改增益后要同步改脚本常数）。
 
-**方法**：从小 w 阶跃（如 0.3~1 rad/s）开始，先 P 后 I；看响应是否过冲、是否持续振荡、是否顶 `APP_CHASSIS_MZ_MAX`；w 环稳定后再恢复 yaw 角度外环。
+**方法**：从小 w 阶跃（如 0.3~1 rad/s）开始，先 P 后 I；看响应是否过冲、是否持续振荡、是否达到横摆力矩限幅；w 环稳定后再恢复 yaw 角度外环。
 
 ### 6.4 yaw 角度外环
 
@@ -510,7 +523,7 @@ W_mz = PID_w(w_cmd, w_fb, ff_mz)
 
 - `APP_CHASSIS_FVXY_MAX`、`APP_CHASSIS_MZ_MAX`：当前 502 N / 109 N·m 是理论电机能力；首次调参建议用较低指令幅值，不要靠改大限幅来解决响应慢。
 - `APP_CHASSIS_ALLOC_WHEEL_FORCE_MAX_N` 是新 SOCP 用单轮力上限（由 `M3508_MAX_CURRENT_A × APP_WHEEL_TORQUE_CONSTANT × APP_WHEEL_GEAR_RATIO / CHASSIS_WHEEL_RADIUS` 计算，约 125.5 N），不影响最小范数；换 Kt/半径/减速比/电流上限后自动跟随宏。
-- 小陀螺速度：`APP_CHASSIS_GYRO_W` 当前指令 10.0；物理上限 `APP_CHASSIS_GYRO_W_MAX`≈11.18 rad/s（3508 额定 9085rpm 减速后约 60.35rad/s，r_corner≈0.21708m，轮径 0.05025m，再乘 `APP_CHASSIS_WHEEL_SPEED_LIMIT_SCALE=0.8` 留 20% 余量；空载 9400rpm≈62.44rad/s 仅作参考）；运行时按 `w*r_corner+v <= 0.8*R*w_3508` 用指令平动速度动态限幅，6020 空载 33.5rad/s 不是瓶颈。
+- 小陀螺目标为 10 rad/s。额定轮端线速约 3.033 m/s，横摆预算取 70%，角点半径约 0.21708 m，零平动时上限约 9.78 rad/s。平动和横摆的协调方式见 §6.1。
 - 调完每个环都跑一次回归：低速直线、加减速、左右转、原地旋转、斜行；记录 CONTROL 帧和 CPU 占用（CH65~67）。
 
 ---
@@ -610,7 +623,7 @@ Kt_s·I - bias = J·alpha + B·omega + Fc·sign(omega)
 
 - 整车 RLS 库/宏/输出已删除；只保留功率 RLS 和舵向 RLS。
 - `APP_CHASSIS_JZ_ID_ENABLE` 默认 0。置 1 后独占底盘控制和 VOFA；不需要改帧选择，不要同时启用舵向测试或预测角控制。实验使用分频点批量最小二乘，不是 RLS。
-- `APP_CHASSIS_YAW_INERTIA` 仍在力控惯量前馈中使用，先保持 0，Jz 辨识后再手填。
+- `APP_CHASSIS_YAW_INERTIA` 当前为 0.93 kg·m²。逐频辨识固件旁路普通模式的横摆限幅，沿用试验激励与差分前馈。
 - RLS 帧已改为“功率/舵向 RLS + Jz 离线诊断”：
   - CH5 `w_cmd`，CH6 `w_fb`，CH7 `w_imu`，CH8 `w_fwd`；
   - CH9 `Mz_actual`（由反馈轮扭矩 + 实测舵角合成，仅驱动方向力）；
@@ -622,7 +635,7 @@ Kt_s·I - bias = J·alpha + B·omega + Fc·sign(omega)
 1. 确认 IMU/轮速 `w` 尺度（`data/6`、`data/7` 均约 9%）；没有已知角度/已知 Jz 时只能得相对尺度，不能判定绝对谁对。
 2. `app_parameter.h` 中设 `APP_CHASSIS_JZ_ID_ENABLE=1u`，重新 build release 并烧录。仅在平整、附着良好且周围无人无障碍的场地落地测试，保证急停可用，保持载荷和云台状态一致。辨识固件忽略摇杆平动和旋转指令，**用 STOP 停止**。
 3. 开始录制 67 通道 VOFA，先保持 STOP，确认 CH20、CH29 均为 1，再使能。上电直接非 STOP 不启动。先以纯旋转切向对舵，驱动轮零力矩；等待至少 1 s 且连续 0.5 s 静止对准（舵误差 <2°），5 s 未就绪则退出。
-4. 自动运行一次，正常约 57.3 s（激励 53.3 s、对舵至少 1 s、三次静止各至少 1 s）。100 Hz 角速度内环，平动给定和分配器 Fx/Fy 都为 0，固定切向舵角，正负转靠驱动轮换向。最大请求力矩 4 N·m，单轮轮侧力矩超过 0.30 N·m 则中止。低速不保证无滑移或无漂移，看到异常立即 STOP。
+4. 自动运行一次，正常约 57.3 s（激励 53.3 s、对舵至少 1 s、三次静止各至少 1 s）。500 Hz 角速度内环，平动给定和分配器 Fx/Fy 都为 0，固定切向舵角，正负转靠驱动轮换向。最大请求力矩 4 N·m，单轮轮侧力矩超过 0.30 N·m 则中止。低速不保证无滑移或无漂移，看到异常立即 STOP。
 5. 等 CH1=4 或 5 后再录 2 s，切 STOP、保存 CSV。完成或中止后轮向输出清零，不自动循环，不会恢复遥控驾驶；再跑须重新 STOP→使能。实验后改回 `0u` 并重新编译烧录普通固件。
 
 ### 9.3 波形与估计量
@@ -791,7 +804,7 @@ python3 analyze_rls.py
 6. **功率 RLS 只含 4 轮向**：不要把舵向电流/速度加进模型；`chassis_power_w` 不含舵向功率。
 7. **功率 RLS 的 Kt/k1/k2 可能共线**：当前代码三参数同时拟合；没有“固定 Kt”开关。先看残差和限幅，不要用大激励硬压。
 8. **SOCP 的侧向力不是独立执行器**：只把滚动方向的轮端力矩发给驱动电机，过渡段要检查侧向力贡献。
-9. **区分两层限幅**：`APP_CHASSIS_FVXY_MAX`/`MZ_MAX` 限制期望广义力；SOCP 按摩擦圆、`APP_CHASSIS_ALLOC_WHEEL_FORCE_MAX_N` 和功率预算分配。
+9. **区分两层限幅**：电机和附着能力共同限制期望广义力；SOCP 按摩擦圆、`APP_CHASSIS_ALLOC_WHEEL_FORCE_MAX_N` 和功率预算分配。
 10. **舵向三级环在 STEER 帧，vx/vy 模长 PID 没有 VOFA 通道**：舵向调参用 STEER 帧；vx/vy 模长 PID 仍用 Live Watch（`s_chassis_force_ctrl.data`）或 CONTROL 帧的输入/前馈推算。当前 CONTROL 帧的 yaw/w PID 通道只覆盖 w 和 yaw 外环。
 11. **当前 `vx/vy` 是模长单 PID**：不要按旧经验分别调 x/y；方向一致性/多方向幅值对称性比单轴阶跃更重要。
 12. **改变 RLS 初值会同时改变归一化尺度**：功率 RLS 的 `APP_RLS_POWER_*_INIT` 与 `*_SCALE` 当前是别名；改一个必须同步检查另一个和 `PARAM_MIN/MAX`。

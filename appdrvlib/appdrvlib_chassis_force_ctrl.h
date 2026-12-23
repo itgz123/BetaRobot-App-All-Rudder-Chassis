@@ -45,6 +45,7 @@ typedef struct
     float vy;      /* 云台/操作者系 vy (m/s) */
     float w;       /* 云台帧 w 前馈 (rad/s) */
     float theta;   /* θ = 云台相对底盘角 (rad)，正 = 云台在底盘逆时针方向 */
+    float yaw_delta_rad;
     uint8_t mode;  /* chassis_mode 数值 */
     uint8_t comm_online;
     uint8_t theta_valid;
@@ -72,7 +73,7 @@ typedef struct
     float yaw_err;  /* 外环角度误差（死区内为 0） */
     float yaw_corr; /* 外环角度 PID 输出（P+I+D，不含前馈） */
     float w_ff;     /* 云台帧 w 前馈 */
-    uint8_t cmd_valid; /* 1 = 链路/姿态有效且非 STOP */
+    uint8_t cmd_valid; /* 1 = 本拍有有效指令 */
 
     /* ---- 观测反馈（UpdateForce 后有效） ---- */
     float vx_fb;
@@ -112,7 +113,7 @@ typedef struct
     float friction_radius[APP_DRVLIB_CHASSIS_FORCE_CTRL_WHEEL_NUM];
 
     /* ---- 运行诊断 ---- */
-    uint8_t force_block; /* bit0 comm 离线 / bit1 θ 无效 / bit2 STOP */
+    uint8_t force_block; /* bit0 comm 离线 / bit1 θ 无效 / bit2 STOP / bit3 指令无效 */
     uint8_t force_run;   /* 1 = 本拍进了力控 */
 
     /* ---- PID 调试 ---- */
@@ -161,6 +162,9 @@ typedef struct AppDrvLibChassisForceCtrlInstance
  */
 int8_t AppDrvLibChassisForceCtrlInit(AppDrvLibChassisForceCtrlInstance_s *inst,
                                      const AppDrvLibChassisForceCtrlConfig_s *cfg);
+
+void AppDrvLibChassisForceCtrlStop(AppDrvLibChassisForceCtrlInstance_s *inst,
+                                   const AppDrvLibChassisEskfData_s *obs);
 
 /**
  * @brief 每拍命令更新（在舵角逆解之前调用）

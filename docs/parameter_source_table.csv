@@ -65,7 +65,7 @@
 65,robot_def.h,APP_CHASSIS_MASS_RB,3.5f,,测量,测量
 66,robot_def.h,APP_CHASSIS_MASS_RF,3.5f,,测量,测量
 67,robot_def.h,APP_CHASSIS_MASS_ALL,(APP_CHASSIS_MASS_LF + APP_CHASSIS_MASS_LB + APP_CHASSIS_MASS_RB + APP_CHASSIS_MASS_RF),,常量计算量,常量计算量
-68,robot_def.h,APP_CHASSIS_YAW_INERTIA,0.0f,Jz 前馈/RLS；可用变速旋转激励辨识,rls,主表
+68,robot_def.h,APP_CHASSIS_YAW_INERTIA,0.93f,惯量前馈 (kg·m²),rls,主表
 75,app_parameter.h,APP_CHASSIS_LOG_BUF_SIZE,20u,,不重要,不重要
 76,app_parameter.h,APP_CHASSIS_MS_TO_S,0.001f,任务 dt (ms) → 控制 dt (s),常量计算量,常量计算量
 77,app_parameter.h,APP_IMU_DAEMON_RELOAD_MS,20u,,不重要,不重要
@@ -243,10 +243,12 @@
 264,robot_def.h,CHASSIS_WHEEL_RATED_RADPS,(RPM_TO_RADPS(M3508_RATED_SPEED_RPM) / APP_WHEEL_GEAR_RATIO),约 60.35 rad/s,参数计算量,常量计算量
 265,robot_def.h,CHASSIS_WHEEL_NO_LOAD_RADPS,(RPM_TO_RADPS(M3508_NO_LOAD_SPEED_RPM) / APP_WHEEL_GEAR_RATIO),约 62.44 rad/s,参数计算量,常量计算量
 266,robot_def.h,GM6020_NO_LOAD_RADPS,(RPM_TO_RADPS(GM6020_NO_LOAD_SPEED_RPM) / APP_STEER_GEAR_RATIO),约 33.5 rad/s,参数计算量,常量计算量
-267,app_parameter.h,APP_CHASSIS_GYRO_W_MAX,"MIN(APP_CHASSIS_WHEEL_SPEED_LIMIT_SCALE * CHASSIS_WHEEL_RADIUS * CHASSIS_WHEEL_RATED_RADPS / CHASSIS_CORNER_RADIUS, GM6020_NO_LOAD_RADPS)",约 11.18 rad/s；0.8 余量后 v=0 小陀螺上限；运行时按 v 动态限幅,参数计算量,常量计算量
-268,app_parameter.h,APP_CHASSIS_WHEEL_SPEED_LIMIT_SCALE,0.8f,轮速限幅余量系数：w*r_corner+v <= scale*R*w_3508,调参,调参
+267,app_parameter.h,APP_CHASSIS_GYRO_W_MAX,"MIN(APP_CHASSIS_WHEEL_SPEED_LIMIT_SCALE * CHASSIS_WHEEL_RADIUS * CHASSIS_WHEEL_RATED_RADPS / CHASSIS_CORNER_RADIUS, GM6020_NO_LOAD_RADPS)",平动为零时约 9.78 rad/s，运行时按上拍实测平动速度调整目标上限,参数计算量,常量计算量
+268,app_parameter.h,APP_CHASSIS_WHEEL_SPEED_LIMIT_SCALE,0.7f,横摆轮速预算占额定轮速的比例,调参,调参
 269,app_parameter.h,APP_CHASSIS_VOFA_FRAME_TASK,4,每任务耗时/CPU/栈诊断帧,不重要,不重要
 270,app_parameter.h,APP_CHASSIS_TASK_FREQ_MS,2u,uint32_t；单任务周期 (ms)，500Hz,调参,调参
-271,app_parameter.h,APP_CHASSIS_FORCE_DIV,5u,uint8_t；力控/指令/超级电容分频，100Hz,调参,调参
-272,app_parameter.h,APP_CHASSIS_FORCE_DIV_INIT,1u,uint8_t；首拍相位，首次 100Hz 分支在第 5 拍（10ms）,调参,调参
+271,app_parameter.h,APP_CHASSIS_FORCE_DIV,1u,指令、力控和超电反馈每拍更新 (500 Hz),调参,调参
+272,app_parameter.h,APP_CHASSIS_FORCE_DIV_INIT,0u,首拍执行,调参,调参
 273,app_parameter.h,APP_CHASSIS_JZ_ID_ENABLE,0u,1 = STOP 后使能自动原地逐频辨识等效惯量，接管控制和 VOFA,调参,调参
+274,app_parameter.h,APP_CHASSIS_TRAJ_ACC_MAX,"(MIN(APP_CHASSIS_FVXY_MAX / APP_CHASSIS_MASS_ALL, APP_CHASSIS_ALLOC_MU * APP_CHASSIS_GRAVITY))",平动合加速度上限约 6.87 m/s²,参数计算量,常量计算量
+276,app_parameter.h,APP_CHASSIS_TRAJ_ALPHA_MAX,"(MIN(APP_CHASSIS_MZ_MAX, APP_CHASSIS_ALLOC_MU * APP_CHASSIS_MASS_ALL * APP_CHASSIS_GRAVITY * CHASSIS_CORNER_RADIUS) / APP_CHASSIS_YAW_INERTIA)",横摆角加速度上限约 22.44 rad/s²,参数计算量,常量计算量

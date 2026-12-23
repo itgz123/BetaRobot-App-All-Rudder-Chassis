@@ -5,7 +5,7 @@
 
 void AppChassisInit(void);
 
-/* 单任务 500Hz：观测、IMU/ESKF、舵向三级 PID 每拍运行；力控/指令/超级电容 5 分频到 100Hz。 */
+/* 单任务 500Hz，默认每拍更新指令、观测、舵向和力控。 */
 void AppChassisRun(float dt, uint64_t time_stamp);
 
 /* 状态快照：只读，供 app 层（daemon 任务）做蜂鸣器提示等边沿判断；

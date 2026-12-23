@@ -4,7 +4,7 @@
 >
 > 本文只做参数台账和 RLS 依赖说明，不改控制代码。来源判断以代码注释、原有标定/辨识记录为依据；没有明确证据的项标记为 `CONFIRM`（需要机械/整车侧确认），不做猜测。
 >
-> 覆盖核对：`robot_def.h` 的 76 个 `#define`、`app_parameter.h` 的 158 个 `#define`、`app_rls_parameter.h` 的 22 个 `#define`（均含 include guard）已逐项核对；参数表不含 3 个 include guard，共 253 项。
+> 参数表沿用原有编号，本次补充加速度限幅参数 274、276。
 >
 > 需要逐项填写“来源”的扁平表见 [parameter_source_table.md](parameter_source_table.md)（253 项，来源已填并按来源分区），同内容 CSV 见 [parameter_source_table.csv](parameter_source_table.csv)；当前硬件下的数据/RLS 可用性见 [rls_plan_and_data_analysis.md](rls_plan_and_data_analysis.md)；调参顺序、激励工况和脚本见 [tuning_guide.md](tuning_guide.md)。
 
@@ -23,9 +23,9 @@
 | `UNUSED` | 当前代码没有使用（保留/历史） |
 | `CONFIRM` | 来源不明确，需要确认 |
 
-整车 RLS 代码/参数已删除；当前只剩一个明确的惯量占位参数：
+整车 RLS 已移除，横摆惯量由离线试验复核后手动填写。
 
-- `APP_CHASSIS_YAW_INERTIA` = 0
+- `APP_CHASSIS_YAW_INERTIA` = 0.93 kg·m²
 
 其余 `APP_CHASSIS_ALLOC_MU`、`APP_WHEEL_TORQUE_CONSTANT`、`CHASSIS_CG_HEIGHT`、`CHASSIS_IMU_GYRO_BIAS_TEMPCO_*` 等，是**可能需要 RLS/拟合/标定，但当前主要是手动值或占位**，下面单独列出。
 
@@ -66,7 +66,7 @@
 
 | 参数 | 当前值 | 用途/模型 | 依赖的测量数据 | 当前可用性与缺口 |
 |---|---:|---|---|---|
-| `APP_CHASSIS_YAW_INERTIA` | 0 | 力矩前馈 `ff_inertia_mz = Jz·alpha`；验证后手填 | 反馈轮扭矩、实测舵角、IMU 机体系角速度 | `APP_CHASSIS_JZ_ID_ENABLE` 开启逐频拟合；历史轮速/陀螺有约 9% 尺度差，须复核 |
+| `APP_CHASSIS_YAW_INERTIA` | 0.93 | 力矩前馈 `ff_inertia_mz = Jz·alpha`；验证后手填 | 反馈轮扭矩、实测舵角、IMU 机体系角速度 | `APP_CHASSIS_JZ_ID_ENABLE` 开启逐频拟合；历史轮速/陀螺有约 9% 尺度差，须复核 |
 
 > 整车广义摩擦前馈与整车 RLS 已删除。逐频试验的摩擦项只供拟合，不写回控制。
 
@@ -159,7 +159,7 @@
 | `APP_WHEEL_GEAR_RATIO` | 268/17 ≈ 15.7647 | `SW` | 自研减速箱；影响轮速/轮缘力换算；SW 已确认 | 来源已确认 |
 | `APP_STEER_GEAR_RATIO` | 1.0 | `SW` | GM6020 直驱；SW 已确认 | 来源已确认 |
 | `APP_CHASSIS_MASS_LF`、`APP_CHASSIS_MASS_LB`、`APP_CHASSIS_MASS_RB`、`APP_CHASSIS_MASS_RF`；`APP_CHASSIS_MASS_ALL` | 3.5 各 / 14.0 合计 | `SW` | 来源 SW 已确认；质量前馈、静态 N 回退、载荷转移使用；`MASS_ALL` 为求和派生；称重未接入 | 来源已确认；称重/RLS 校验待做 |
-| `APP_CHASSIS_YAW_INERTIA` | 0 | `RLS` | 注释“先给 0，后续辨识/称重后填”；`ff_inertia_mz = Jz·alpha` | 离线辨识后手填；见 §2.1 |
+| `APP_CHASSIS_YAW_INERTIA` | 0.93 | `MEAS` | 横摆惯量前馈 `ff_inertia_mz = Jz·alpha` | 离线辨识后手填，见 §2.1 |
 
 ---
 
@@ -185,7 +185,7 @@
 | `APP_CHASSIS_ESKF_ACC_SCALE` | 1.0 | `TUNE`/`CAL?` | 加速度输出尺度；注释“静态 abs(acc) 标定前先 1.0”；`data/1` 实测 abs(acc)约 9.60~9.63 | **待标定**；影响载荷/质量/力 RLS |
 | `APP_CHASSIS_ESKF_ACC_LPF_RC_S`、`APP_CHASSIS_ESKF_ACC_GATE_ON_MPS2`、`APP_CHASSIS_ESKF_ACC_GATE_OFF_MPS2` | 0.05 / 0.8 / 0.3 | `TUNE` | 加速度 LPF、重力门控阈值 | 手动 |
 | `APP_CHASSIS_VOFA_CH_NUM`、`APP_CHASSIS_VOFA_SEND_DIV` | 67 / 2 | `CFG` | 67 通道（含 CH65~67 CPU）；单任务 500Hz/2=250Hz；分频计数器 uint8_t | 遥测配置；非 RLS |
-| `APP_CHASSIS_TASK_FREQ_MS`、`APP_CHASSIS_FORCE_DIV`、`APP_CHASSIS_FORCE_DIV_INIT` | 2 / 5 / 1 | `CFG`/`TUNE` | 单任务 500Hz；力控/指令/超级电容 5 分频 100Hz；首拍相位 1；使用处类型 uint32_t / uint8_t / uint8_t | 任务调度参数；类型表见 parameter_source_table.md |
+| `APP_CHASSIS_TASK_FREQ_MS`、`APP_CHASSIS_FORCE_DIV`、`APP_CHASSIS_FORCE_DIV_INIT` | 2 / 1 / 0 | `CFG`/`TUNE` | 单任务 500Hz，力控、指令和超电反馈从首拍起逐拍更新；使用处类型 uint32_t / uint8_t / uint8_t | 任务调度参数；类型表见 parameter_source_table.md |
 | `APP_CHASSIS_VOFA_FRAME_OBSERVER`、`APP_CHASSIS_VOFA_FRAME_CONTROL`、`APP_CHASSIS_VOFA_FRAME_RLS`、`APP_CHASSIS_VOFA_FRAME_STEER`、`APP_CHASSIS_VOFA_FRAME_TASK`、`APP_CHASSIS_VOFA_FRAME_SELECT` | 0 / 1 / 2 / 3 / 4 / TASK | `CFG` | 同一个 67ch 串口流选择观测器/控制/RLS/舵向调试/每任务耗时栈诊断帧；RLS 帧发功率/舵向 2 个 RLS 的拟合参数/计数/标志 + Jz 离线诊断；整车 RLS 已删除 | 当前为 TASK（采每任务耗时/栈），采完切回 OBSERVER/CONTROL/STEER |
 | `APP_IMU_VOFA_BASE_CH`、`APP_IMU_VOFA_ENABLE` | 26 / 0 | `CFG` | ESKF 标定块通道/开关；当前关闭 | 遥测配置 |
 | `APP_CHASSIS_YAW_DM_CAN_ID`、`APP_CHASSIS_YAW_DM_MASTER_ID`、`APP_CHASSIS_YAW_DM_POS_MAX`、`APP_CHASSIS_YAW_DM_VEL_RANGE`、`APP_CHASSIS_YAW_DM_T_RANGE`、`APP_CHASSIS_YAW_DM_TIMEOUT_MS`、`APP_CHASSIS_YAW_DM_RELOAD_COUNT` | 0x001 / 0x011 / π / 30 / 10 / 1 / 0 | `HW`/`CFG` | DM4310 反馈协议/量程/ID/超时；量程为驱动缩放 | 电机/协议配置；非 RLS |
@@ -206,12 +206,14 @@
 | `APP_CHASSIS_VXY_DEADBAND`、`APP_CHASSIS_VXY_OUT_LPF_RC`、`APP_CHASSIS_W_OUT_LPF_RC` | 0.02 / 0.02 / 0.02 | `TUNE` | 速度/角速度死区与输出 LPF | 手动 |
 | `APP_CHASSIS_YAW_ANGLE_KP`、`APP_CHASSIS_YAW_ANGLE_KI`、`APP_CHASSIS_YAW_ANGLE_KD`、`APP_CHASSIS_YAW_ANGLE_I_LIMIT`、`APP_CHASSIS_YAW_ANGLE_OUT_MAX`、`APP_CHASSIS_YAW_ANGLE_DEADZONE` | 2 / 0 / 0 / 3.0 / 5.0 / 2° | `TUNE` | 外环角度 PID；外环 P-only；输出含前馈限幅；死区 | 手动；非 RLS |
 | `APP_CHASSIS_GYRO_W` | 10.0 | `TUNE` | 小陀螺固定指令；当前 10.0，运行时按 `APP_CHASSIS_GYRO_W_MAX` 和 v 动态限幅 | 手动；非 RLS |
-| `APP_CHASSIS_WHEEL_SPEED_LIMIT_SCALE` | 0.8 | `TUNE` | 轮速限幅余量系数：`w*r_corner+v <= 0.8*R*w_3508` | 手动；非 RLS |
-| `APP_CHASSIS_GYRO_W_MAX` | 约 11.18 | `CONST`（派生） | v=0 小陀螺上限（已乘0.8余量）：`0.8*R*w_3508_rated/r_corner`，并与 GM6020 空载 33.5rad/s 取小 | 由 `APP_CHASSIS_WHEEL_SPEED_LIMIT_SCALE`、`M3508_RATED_SPEED_RPM`、轮径、角点半径、减速比派生 |
+| `APP_CHASSIS_WHEEL_SPEED_LIMIT_SCALE` | 0.7 | `TUNE` | 横摆轮速预算为额定轮端线速的 70%，纯平动上限仍取额定线速 | 手动 |
+| `APP_CHASSIS_GYRO_W_MAX` | 约 9.78 | `CONST`（派生） | 零平动时取 `0.7*R*w_3508_rated/r_corner` 与 GM6020 空载上限的较小值 | 运行时再扣除平动余量 |
+| `APP_CHASSIS_TRAJ_ACC_MAX` | 6.87 | `CONST`（派生） | 平动合加速度上限 (m/s²) | 电机合力与 μmg 的较小值除以质量 |
+| `APP_CHASSIS_TRAJ_ALPHA_MAX` | 22.44 | `CONST`（派生） | 横摆角加速度上限 (rad/s²) | 电机力矩与 μmg·r 的较小值除以转动惯量 |
 | `APP_CHASSIS_JZ_ID_ENABLE` | 0 | `TUNE` | STOP 后使能自动逐频旋转、拟合等效惯量，接管控制和 VOFA | 见 `tuning_guide.md` §9；仅安全场地 |
 | `APP_CHASSIS_FVXY_MAX`、`APP_CHASSIS_MZ_MAX` | 502 / 109 | `CONST`/`HW`（派生） | 水平合力模长与 Mz 输出限幅；按 Kt/gear/R 推导的全车电机上限 | 与 `APP_WHEEL_TORQUE_CONSTANT`/轮径/减速比/电流上限联动；非 RLS |
 | `APP_CHASSIS_YAW_FB_TIMEOUT_US` | 100000 | `TUNE`/`CFG` | DM4310 yaw 反馈新鲜度窗口 | 安全配置 |
-| `CHASSIS_ALLOCATOR_COMPUTE_MIN_NORM`、`CHASSIS_ALLOCATOR_COMPUTE_SOCP`、`CHASSIS_ALLOCATOR_OUTPUT_MIN_NORM`、`CHASSIS_ALLOCATOR_OUTPUT_SOCP`、`CHASSIS_ALLOCATOR_OUTPUT_SELECT` | 1 / 1 / 0 / 1 / MIN_NORM | `CFG` | 力控有效时 SOCP 每拍 500Hz，结果只上 VOFA；电机仍用 100Hz 最小范数，SOCP 输出分支仍 #error | 测试配置；非 RLS |
+| `CHASSIS_ALLOCATOR_COMPUTE_MIN_NORM`、`CHASSIS_ALLOCATOR_COMPUTE_SOCP`、`CHASSIS_ALLOCATOR_OUTPUT_MIN_NORM`、`CHASSIS_ALLOCATOR_OUTPUT_SOCP`、`CHASSIS_ALLOCATOR_OUTPUT_SELECT` | 1 / 1 / 0 / 1 / SOCP | `CFG` | 力控有效时每拍 SOCP 分配和下发，惯量辨识使用最小范数 | 测试配置；非 RLS |
 | `APP_CHASSIS_ALLOC_MU` | 0.7 | `TUNE`/`RLS?` | 分配器摩擦圆 μ；当前 4 轮共用；代码/注释未给来源 | 需确认手动假设还是 RLS；见 §2.2 |
 | `APP_CHASSIS_ALLOC_WHEEL_FORCE_MAX_N` | 125.5 | `CONST`/`HW`（派生） | 由 `M3508_MAX_CURRENT_A` × `APP_WHEEL_TORQUE_CONSTANT` × `APP_WHEEL_GEAR_RATIO` / `CHASSIS_WHEEL_RADIUS` 得到 | 与轮径/Kt/gear/电流上限联动，非独立参数 |
 | `APP_CHASSIS_ALLOC_LOAD_TRANSFER` | 1 | `CFG` | 是否用 ESKF 加速度做载荷转移；当前打开；依赖 `CHASSIS_CG_HEIGHT`、质量 | 开关；质量已确认 SW；CG/称重待确认 |

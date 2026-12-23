@@ -1,14 +1,14 @@
 # 参数来源填写表（robot_def.h + app_parameter.h + app_rls_parameter.h）
 
-> 范围：三个头文件中的参数（不含 include guard），按源文件序号排列，共 251 项。
+> 范围：三个头文件中的参数（不含 include guard），按源文件序号排列，共 253 项。
 
-> 主表保留 22 项；单独标题：`调参` 118、`优化算法设置` 3、`SW` 17、`标定零点` 14、`测量` 4、`常量计算量` 19、`不重要` 54。
+> 主表保留 22 项；单独标题：`调参` 118、`优化算法设置` 3、`SW` 17、`标定零点` 14、`测量` 4、`常量计算量` 21、`不重要` 54。
 
-> 序号沿用原表，各分区内按原序号排序；主表序号不连续是因为其他来源已移到对应标题。RLS 帧宏编号 221，RLS 专用参数头编号 222~249（整车 RLS 相关 224、235~240 已删除）；舵向调试帧/激励宏编号 250~255；256~258 已删除；电机能力/派生限幅宏编号 259~267；限幅余量系数编号 268；整车逐频辨识开关编号 273。
+> 序号沿用原表，各分区内按原序号排序；主表序号不连续是因为其他来源已移到对应标题。RLS 帧宏编号 221，RLS 专用参数头编号 222~249（整车 RLS 相关 224、235~240 已删除）；舵向调试帧/激励宏编号 250~255；256~258 已删除；电机能力/派生限幅宏编号 259~267；限幅余量系数编号 268；整车逐频辨识开关编号 273。加速度限幅参数编号 274、276。
 
 > 已把 6 个 `APP_STEER_PREDICT_*` 的来源改为 `舵向rls`（其中 3 项原先在 `优化算法设置`）；当前 `舵向rls` 未单开标题，仍在主表。
 
-> 当前 `APP_CHASSIS_VOFA_FRAME_SELECT` 设为 `SOCP_CHECK`（250 Hz 闭环验证），单任务 500Hz（力控/指令 5 分频 100Hz，舵向/观测/SOCP 500Hz）。RLS 帧只发拟合参数/静态标定/功率预测。
+> 当前 `APP_CHASSIS_VOFA_FRAME_SELECT` 设为 `SOCP_CHECK`（250 Hz 闭环验证），单任务 500Hz（指令、力控、舵向、观测和 SOCP 每拍更新）。RLS 帧只发拟合参数/静态标定/功率预测。
 >
 > 新增控制任务调度/分频参数 `APP_CHASSIS_TASK_FREQ_MS`、`APP_CHASSIS_FORCE_DIV`、`APP_CHASSIS_FORCE_DIV_INIT`（序号 270~272）；类型见下表“控制任务调度/分频参数（类型）”。
 
@@ -26,8 +26,8 @@
 | 宏 | 当前值 | 类型 | 说明 |
 |---|---|---|---|
 | `APP_CHASSIS_TASK_FREQ_MS` | `2u` | `uint32_t` | 单任务周期 (ms)，500Hz；`APP_TASK_DEF` 的周期入参 |
-| `APP_CHASSIS_FORCE_DIV` | `5u` | `uint8_t` | 力控/指令/超级电容分频值；100Hz；分频计数器为 `uint8_t`（允许 1~255） |
-| `APP_CHASSIS_FORCE_DIV_INIT` | `1u` | `uint8_t` | 首拍相位/计数器初值，必须小于 `APP_CHASSIS_FORCE_DIV`；默认使首次 100Hz 分支在第 5 拍（10ms）执行 |
+| `APP_CHASSIS_FORCE_DIV` | `1u` | `uint8_t` | 指令、力控和超电反馈每个底盘周期更新 |
+| `APP_CHASSIS_FORCE_DIV_INIT` | `0u` | `uint8_t` | 首拍执行，必须小于 `APP_CHASSIS_FORCE_DIV` |
 | `APP_CHASSIS_VOFA_SEND_DIV` | `2u` | `uint8_t` | VOFA 分频值/计数器；250Hz（允许 1~255） |
 | `APP_CHASSIS_MS_TO_S` | `0.001f` | `float` | 任务 dt (ms) → 控制 dt (s) |
 
@@ -46,7 +46,7 @@
 | `测量` | 4 | 是 | ## 测量 |
 | `优化算法设置` | 3 | 是 | ## 优化算法设置 |
 | `官方手册` | 6 | 否 | 主表 |
-| `参数计算量` | 6 | 否 | ## 常量计算量 |
+| `参数计算量` | 8 | 否 | ## 常量计算量 |
 
 > 说明：`辨识`、`rls`、`官方手册`、`舵向rls` 仍在主表；其中 `rls` 2 项对应惯量/新分配器 μ；整车 RLS 已删除。`参数计算量` 放在 `常量计算量` 区。
 
@@ -64,7 +64,7 @@
 | 41 | robot_def.h | `CHASSIS_IMU_TEMP_REF_C` | `(15.13f)` |  | 辨识 |
 | 59 | robot_def.h | `APP_WHEEL_TORQUE_CONSTANT` | `0.02f` |  | 官方手册 |
 | 60 | robot_def.h | `APP_STEER_TORQUE_CONSTANT` | `0.741f` |  | 官方手册 |
-| 68 | robot_def.h | `APP_CHASSIS_YAW_INERTIA` | `0.0f` | Jz 前馈/离线辨识；当前 0 | rls |
+| 68 | robot_def.h | `APP_CHASSIS_YAW_INERTIA` | `0.93f` | 惯量前馈 (kg·m²) | rls |
 | 177 | app_parameter.h | `APP_STEER_PREDICT_ENABLE` | `1u` |  | 舵向rls |
 | 178 | app_parameter.h | `APP_STEER_PREDICT_DELAY_S` | `0.004f` | TODO: 用新数据拟合；先按 2 个控制周期估 | 舵向rls |
 | 179 | app_parameter.h | `APP_STEER_PREDICT_ACCEL_ENABLE` | `1u` |  | 舵向rls |
@@ -194,10 +194,10 @@
 | 253 | app_parameter.h | `APP_STEER_TEST_AMP_RAD` | `DEG_TO_RAD(60.0f)` | 舵向测试目标幅值 (rad，舵轮侧) | 调参 |
 | 254 | app_parameter.h | `APP_STEER_TEST_FREQ_HZ` | `0.25f` | 舵向激励频率 (Hz) | 调参 |
 | 255 | app_parameter.h | `APP_STEER_TEST_ZERO_WHEEL_TORQUE` | `1u` | 测试期间轮向 0 力矩；推荐/当前为 1 | 调参 |
-| 268 | app_parameter.h | `APP_CHASSIS_WHEEL_SPEED_LIMIT_SCALE` | `0.8f` | 轮速限幅余量系数：w*r_corner+v <= scale*R*w_3508 | 调参 |
+| 268 | app_parameter.h | `APP_CHASSIS_WHEEL_SPEED_LIMIT_SCALE` | `0.7f` | 横摆轮速预算占额定轮速的比例 | 调参 |
 | 270 | app_parameter.h | `APP_CHASSIS_TASK_FREQ_MS` | `2u` | uint32_t；单任务周期 (ms)，500Hz | 调参 |
-| 271 | app_parameter.h | `APP_CHASSIS_FORCE_DIV` | `5u` | uint8_t；力控/指令/超级电容分频，100Hz | 调参 |
-| 272 | app_parameter.h | `APP_CHASSIS_FORCE_DIV_INIT` | `1u` | uint8_t；首拍相位，首次 100Hz 分支在第 5 拍（10ms） | 调参 |
+| 271 | app_parameter.h | `APP_CHASSIS_FORCE_DIV` | `1u` | 指令、力控和超电反馈每拍更新 (500 Hz) | 调参 |
+| 272 | app_parameter.h | `APP_CHASSIS_FORCE_DIV_INIT` | `0u` | 首拍执行 | 调参 |
 | 273 | app_parameter.h | `APP_CHASSIS_JZ_ID_ENABLE` | `0u` | 1 = STOP 后使能自动原地逐频辨识等效惯量，接管控制和 VOFA | 调参 |
 
 ## 优化算法设置
@@ -282,7 +282,9 @@
 | 264 | robot_def.h | `CHASSIS_WHEEL_RATED_RADPS` | `(RPM_TO_RADPS(M3508_RATED_SPEED_RPM) / APP_WHEEL_GEAR_RATIO)` | 约 60.35 rad/s | 参数计算量 |
 | 265 | robot_def.h | `CHASSIS_WHEEL_NO_LOAD_RADPS` | `(RPM_TO_RADPS(M3508_NO_LOAD_SPEED_RPM) / APP_WHEEL_GEAR_RATIO)` | 约 62.44 rad/s | 参数计算量 |
 | 266 | robot_def.h | `GM6020_NO_LOAD_RADPS` | `(RPM_TO_RADPS(GM6020_NO_LOAD_SPEED_RPM) / APP_STEER_GEAR_RATIO)` | 约 33.5 rad/s | 参数计算量 |
-| 267 | app_parameter.h | `APP_CHASSIS_GYRO_W_MAX` | `MIN(APP_CHASSIS_WHEEL_SPEED_LIMIT_SCALE * CHASSIS_WHEEL_RADIUS * CHASSIS_WHEEL_RATED_RADPS / CHASSIS_CORNER_RADIUS, GM6020_NO_LOAD_RADPS)` | 约 11.18 rad/s；0.8 余量后 v=0 小陀螺上限；运行时按 v 动态限幅 | 参数计算量 |
+| 267 | app_parameter.h | `APP_CHASSIS_GYRO_W_MAX` | `MIN(APP_CHASSIS_WHEEL_SPEED_LIMIT_SCALE * CHASSIS_WHEEL_RADIUS * CHASSIS_WHEEL_RATED_RADPS / CHASSIS_CORNER_RADIUS, GM6020_NO_LOAD_RADPS)` | 平动为零时约 9.78 rad/s，运行时按上拍实测平动速度调整目标上限 | 参数计算量 |
+| 274 | app_parameter.h | `APP_CHASSIS_TRAJ_ACC_MAX` | `(MIN(APP_CHASSIS_FVXY_MAX / APP_CHASSIS_MASS_ALL, APP_CHASSIS_ALLOC_MU * APP_CHASSIS_GRAVITY))` | 平动合加速度上限约 6.87 m/s² | 参数计算量 |
+| 276 | app_parameter.h | `APP_CHASSIS_TRAJ_ALPHA_MAX` | `(MIN(APP_CHASSIS_MZ_MAX, APP_CHASSIS_ALLOC_MU * APP_CHASSIS_MASS_ALL * APP_CHASSIS_GRAVITY * CHASSIS_CORNER_RADIUS) / APP_CHASSIS_YAW_INERTIA)` | 横摆角加速度上限约 22.44 rad/s² | 参数计算量 |
 
 ## 不重要
 
