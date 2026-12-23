@@ -355,7 +355,7 @@ static uint8_t s_steer_pred_primed[APP_STEER_NUM];
  * ForceCtrlData，最小范数结果在 appdrvlib_chassis_torque_alloc 的
  * TorqueAllocData（每个力控拍更新，VOFA 控制帧可见）。 */
 static float g_chassis_theta;
-static uint8_t g_chassis_theta_valid;
+static volatile uint8_t g_chassis_theta_valid;
 static float g_chassis_vx_fwd;
 static float g_chassis_vy_fwd;
 static float g_chassis_vx_fb;
@@ -370,6 +370,7 @@ static float g_chassis_wheel_torque[APP_WHEEL_NUM];
 static float g_chassis_wheel_motor_torque[APP_WHEEL_NUM];
 /* 底盘总使能：comm 在线 + θ 有效 + 非 STOP；失能时所有电机 0 力矩 */
 static uint8_t g_chassis_enabled;
+static volatile uint8_t g_chassis_boost_enabled;
 
 /* 本任务上一拍执行耗时（DWT，µs，VOFA CH65）；含观测/舵向/力控/VOFA。
  * 由 AppChassisRun 末尾更新，下一拍 VOFA 发出（一拍延迟）。 */
@@ -1052,7 +1053,7 @@ static void ChassisForceControl(float dt_s, const AppDrvLibChassisForceCtrlInput
      * 用轮侧速度 ω_w、轮缘力 F_r=R·F 改写：
      *   I = R·F/(gear·Kt)， mechanical = R·ω_w·F_r；
      *   p_F² = k2/(gear·Kt)² · R²；k4·ω_w = k1·gear·|ω_w|。
-     * P_tot 使用固定裁判限幅宏。 */
+     * P_tot 为裁判预算加可选额外功率，再扣除预留量。 */
     const float kt_w = s_rls_power_out.kt_wheel_nm_per_a;
     const float k2_rls = s_rls_power_out.k2_w_per_a2;
     const float k1_rls = s_rls_power_out.k1_w_per_radps;
@@ -1063,7 +1064,8 @@ static void ChassisForceControl(float dt_s, const AppDrvLibChassisForceCtrlInput
         const float denom = gear * kt_w;
         const float k3_alloc = k2_rls / (denom * denom);
         alloc_in.power_enable = 1u;
-        alloc_in.power_limit_w = (float)APP_CHASSIS_SUPER_CAP_REFEREE_POWER_LIMIT_W;
+        alloc_in.power_limit_w = (float)(APP_CHASSIS_SUPER_CAP_REFEREE_POWER_LIMIT_W - APP_CHASSIS_POWER_MARGIN_W +
+                                         (g_chassis_boost_enabled ? APP_CHASSIS_POWER_BOOST_W : 0u));
         for (uint8_t i = 0u; i < (uint8_t)APP_WHEEL_NUM; i++)
         {
             const float w = s_chassis_state.wheel_speed[i];
@@ -2165,12 +2167,25 @@ uint16_t AppChassisGetDeviceOnlineMask(void)
     {
         mask |= (uint16_t)APP_CHASSIS_ONLINE_BIT_COMM;
     }
+    if (DaemonIsOnline(super_cap.daemon))
+    {
+        mask |= (uint16_t)APP_CHASSIS_ONLINE_BIT_SUPER_CAP;
+    }
+    if (g_chassis_theta_valid)
+    {
+        mask |= (uint16_t)APP_CHASSIS_ONLINE_BIT_YAW;
+    }
     return mask;
 }
 
 uint8_t AppChassisIsEnabled(void)
 {
     return g_chassis_enabled;
+}
+
+uint8_t AppChassisIsBoostEnabled(void)
+{
+    return g_chassis_boost_enabled;
 }
 
 uint8_t AppChassisIsCommOnline(void)
@@ -2219,6 +2234,7 @@ void AppChassisInit(void)
         s_steer_pred_primed[i] = 0u;
     }
     g_chassis_enabled = 0u;
+    g_chassis_boost_enabled = 0u;
     s_steer_test_active = 0u;
     s_steer_test_time_s = 0.0f;
     s_steer_test_target_rad = 0.0f;
@@ -2320,7 +2336,8 @@ void AppChassisRun(float dt, uint64_t time_stamp)
     ChassisYawUpdate();
 
     /* 4. 总使能每拍更新。 */
-    const uint8_t mode = (uint8_t)CHASSIS_COMM_GET_MODE(g_gimbal2chassis_data);
+    const gimbal2chassis_data_t command = g_gimbal2chassis_data;
+    const uint8_t mode = (uint8_t)CHASSIS_COMM_GET_MODE(command);
     g_chassis_enabled = (uint8_t)(g_chassis_comm_online && g_chassis_theta_valid && mode != CHASSIS_MODE_STOP);
 #if APP_CHASSIS_JZ_ID_ENABLE
     g_chassis_enabled = (uint8_t)(g_chassis_enabled && mode <= CHASSIS_MODE_FREE &&
@@ -2330,15 +2347,17 @@ void AppChassisRun(float dt, uint64_t time_stamp)
         ChassisJzAbort(&s_jz, JZ_FEEDBACK);
         g_chassis_enabled = 0u;
     }
+#else
+    g_chassis_boost_enabled = (uint8_t)(g_chassis_enabled && mode <= CHASSIS_MODE_FREE && CHASSIS_COMM_GET_BOOST(command));
 #endif
 
     const AppDrvLibChassisForceCtrlInput_s ctrl_in = {
 #if APP_CHASSIS_JZ_ID_ENABLE
         .w = s_jz.command,
 #else
-        .vx = g_gimbal2chassis_data.vx,
-        .vy = g_gimbal2chassis_data.vy,
-        .w = g_gimbal2chassis_data.w,
+        .vx = command.vx,
+        .vy = command.vy,
+        .w = command.w,
 #endif
         .theta = g_chassis_theta,
         .yaw_delta_rad = yaw_delta_rad,

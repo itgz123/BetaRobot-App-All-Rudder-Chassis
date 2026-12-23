@@ -167,18 +167,25 @@ data/<YYYYMMDD>_<测试名>/
 - 调参前后的参数都要落盘，方便回滚。
 - 不要把 `data/4/vofa+.csv` 这种历史文件覆盖成新数据；要新建批次目录。
 
-### 1.6 蜂鸣器状态提示音
+### 1.6 蜂鸣器与额外功率
 
-底盘蜂鸣器提示音由 app 层（daemon 1ms 任务）统一播放，使用 `lib_music_simple` 的提示音：
+`app/app.c` 中的 `ChassisStatusBuzzerPoll` 在 1 ms daemon 任务内统一播放两种音效。开机、普通使能、失能和关闭额外功率均无独立提示音。
 
-| 事件 | 音效 | 优先级 | 触发条件 |
-|---|---|---|---|
-| 开机 | `MUSIC_EFFECT_STARTUP`（上行琶音） | 低 | daemon 任务首拍，只响一次 |
-| 使能 | `MUSIC_EFFECT_OK`（上行两音） | 低 | `g_chassis_enabled` 0→1 |
-| 失能 | `MUSIC_EFFECT_POWEROFF`（下行三连音） | 低 | `g_chassis_enabled` 1→0 |
-| 设备掉线 | `MUSIC_EFFECT_ALARM`（三短音） | 高 | 位置掩码任一位 1→0：8 个电机 / BMI088 IMU / 云台 comm；每个掉线边沿提示一次，不循环 |
+| 事件 | 音效 | 触发条件 |
+|---|---|---|
+| 模块离线 | `MUSIC_EFFECT_SHORT`，单声短鸣 | 启动后先留 1 s 等待反馈。任一路离线后每秒响一次，多路共用同一节拍，全部恢复后不再触发 |
+| 开启额外功率 | `MUSIC_EFFECT_OK`，上行双音 | 每次进入额外功率档播放一次。若掉线音正在播放，等待它结束后在额外功率仍开启时播放 |
 
-实现位置：`app/app.c` 的 `ChassisStatusBuzzerPoll()`；底盘控制任务通过 `AppChassisIsEnabled()` / `AppChassisGetDeviceOnlineMask()` 提供状态快照，不跨任务调用蜂鸣器。`AppChassisGetDeviceOnlineMask()` 位定义：bit0~3 轮向 LF/LB/RB/RF，bit4~7 舵向 LF/LB/RB/RF，bit8 BMI088 IMU，bit9 云台 comm。当前监控这 10 路；超级电容和 Yaw DM4310 未纳入本次提示范围。掉线通常同时导致失能，此时高优先级掉线音会丢弃/压住低优先级提示音，避免两段重叠。
+`AppChassisGetDeviceOnlineMask` 的 bit0–3、4–7 分别对应四轮向和四舵向，顺序均为 LF/LB/RB/RF。bit8–11 依次为 BMI088、云台通信、超级电容和云台 yaw DM4310。yaw 以 100 ms 反馈新鲜度判断，其余使用各自的 daemon 超时。
+
+云台在 `DRIVE_BOOST` 档设置 `mode_boost` 的 bit3。正常运行时，底盘读取该位切换 SOCP 功率上限。STOP、云台失联、yaw 反馈失效、非法模式和惯量辨识均不启用额外功率。
+
+| 档位 | 超电 CAN 裁判输入预算 | 额外负载预算 | 预留 | SOCP 上限 |
+|---|---:|---:|---:|---:|
+| 普通 | 75 W | 0 W | 5 W | 70 W |
+| 额外功率 | 75 W | 100 W | 5 W | 170 W |
+
+SOCP_CHECK 帧用 CH30 核对当拍预算，CH31 是模型功率，CH42 是超电反馈的负载功率。实测功率需检查 CH65 bit14，额外功率能否持续提供还取决于超电储能和硬件保护。
 
 ---
 
@@ -746,7 +753,7 @@ python3 analyze_rls.py
 - [ ] 轮子/舵机安装、转向零位、轮向方向、CAN ID 与总线负载
 - [ ] 电池/超级电容/急停/限幅；架空时先确认轮子转向正确
 - [ ] 读一遍 `robot_def.h` 的几何/减速比/质量/零位/方向
-- [ ] 确认蜂鸣器：开机/使能/失能四种提示音，以及任一电机/IMU/comm 掉线提示
+- [ ] 确认任一模块掉线每秒单响，额外功率开启时双音提示一次，CH30 随档位切换为 70 或 170 W
 
 ### B. 测量
 

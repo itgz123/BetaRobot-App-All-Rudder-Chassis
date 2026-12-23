@@ -152,7 +152,7 @@
 159,app_parameter.h,APP_CHASSIS_SUPER_CAP_CAN_TIMEOUT_MS,1u,,不重要,不重要
 160,app_parameter.h,APP_CHASSIS_SUPER_CAP_DAEMON_RELOAD_MS,100u,,不重要,不重要
 161,app_parameter.h,APP_CHASSIS_SUPER_CAP_SEND_PERIOD_MS,20u,,不重要,不重要
-162,app_parameter.h,APP_CHASSIS_SUPER_CAP_REFEREE_POWER_LIMIT_W,70u,,不重要,不重要
+162,app_parameter.h,APP_CHASSIS_SUPER_CAP_REFEREE_POWER_LIMIT_W,75u,超电裁判输入预算 (W),不重要,不重要
 163,app_parameter.h,APP_STEER_REV_HYST_RAD,0.0873f,±180° 等价解回切迟滞 (5°),调参,调参
 164,app_parameter.h,APP_STEER_ANGLE_KP,14.0f,data/5 第一轮 8→12、第二轮 12→14,调参,调参
 165,app_parameter.h,APP_STEER_ANGLE_KI,0.0f,,调参,调参
@@ -252,3 +252,5 @@
 273,app_parameter.h,APP_CHASSIS_JZ_ID_ENABLE,0u,1 = STOP 后使能自动原地逐频辨识等效惯量，接管控制和 VOFA,调参,调参
 274,app_parameter.h,APP_CHASSIS_TRAJ_ACC_MAX,"(MIN(APP_CHASSIS_FVXY_MAX / APP_CHASSIS_MASS_ALL, APP_CHASSIS_ALLOC_MU * APP_CHASSIS_GRAVITY))",平动合加速度上限约 6.87 m/s²,参数计算量,常量计算量
 276,app_parameter.h,APP_CHASSIS_TRAJ_ALPHA_MAX,"(MIN(APP_CHASSIS_MZ_MAX, APP_CHASSIS_ALLOC_MU * APP_CHASSIS_MASS_ALL * APP_CHASSIS_GRAVITY * CHASSIS_CORNER_RADIUS) / APP_CHASSIS_YAW_INERTIA)",横摆角加速度上限约 22.44 rad/s²,参数计算量,常量计算量
+278,app_parameter.h,APP_CHASSIS_POWER_BOOST_W,100u,额外功率档增加的负载预算 (W),调参,调参
+279,app_parameter.h,APP_CHASSIS_POWER_MARGIN_W,5u,SOCP 两档统一预留功率 (W),调参,调参

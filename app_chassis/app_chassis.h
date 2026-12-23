@@ -11,6 +11,7 @@ void AppChassisRun(float dt, uint64_t time_stamp);
 /* 状态快照：只读，供 app 层（daemon 任务）做蜂鸣器提示等边沿判断；
  * 8 位读写本身原子，控制任务每拍更新。 */
 uint8_t AppChassisIsEnabled(void);
+uint8_t AppChassisIsBoostEnabled(void);
 uint8_t AppChassisIsCommOnline(void);
 
 /* 设备在线位掩码：
@@ -18,10 +19,12 @@ uint8_t AppChassisIsCommOnline(void);
  *   bit4~7：舵向 GM6020 LF/LB/RB/RF
  *   bit8：BMI088 IMU
  *   bit9：云台 comm 链路
- * 任一位为 0 表示该设备/链路 daemon 判离线。 */
-#define APP_CHASSIS_ONLINE_MASK_ALL 0x03FFu
+ *   bit10：超电，bit11：云台 yaw DM4310 反馈新鲜度。 */
+#define APP_CHASSIS_ONLINE_MASK_ALL 0x0FFFu
 #define APP_CHASSIS_ONLINE_BIT_IMU (1u << 8)
 #define APP_CHASSIS_ONLINE_BIT_COMM (1u << 9)
+#define APP_CHASSIS_ONLINE_BIT_SUPER_CAP (1u << 10)
+#define APP_CHASSIS_ONLINE_BIT_YAW (1u << 11)
 uint16_t AppChassisGetDeviceOnlineMask(void);
 
 void AppChassisSocpVofaWrite(void);

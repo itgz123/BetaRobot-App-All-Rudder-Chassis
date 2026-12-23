@@ -1,10 +1,10 @@
 # 参数来源填写表（robot_def.h + app_parameter.h + app_rls_parameter.h）
 
-> 范围：三个头文件中的参数（不含 include guard），按源文件序号排列，共 253 项。
+> 范围：三个头文件中的参数（不含 include guard），按源文件序号排列，共 255 项。
 
-> 主表保留 22 项；单独标题：`调参` 118、`优化算法设置` 3、`SW` 17、`标定零点` 14、`测量` 4、`常量计算量` 21、`不重要` 54。
+> 主表保留 22 项；单独标题：`调参` 120、`优化算法设置` 3、`SW` 17、`标定零点` 14、`测量` 4、`常量计算量` 21、`不重要` 54。
 
-> 序号沿用原表，各分区内按原序号排序；主表序号不连续是因为其他来源已移到对应标题。RLS 帧宏编号 221，RLS 专用参数头编号 222~249（整车 RLS 相关 224、235~240 已删除）；舵向调试帧/激励宏编号 250~255；256~258 已删除；电机能力/派生限幅宏编号 259~267；限幅余量系数编号 268；整车逐频辨识开关编号 273。加速度限幅参数编号 274、276。
+> 序号沿用原表，各分区内按原序号排序；主表序号不连续是因为其他来源已移到对应标题。RLS 帧宏编号 221，RLS 专用参数头编号 222~249（整车 RLS 相关 224、235~240 已删除）；舵向调试帧/激励宏编号 250~255；256~258 已删除；电机能力/派生限幅宏编号 259~267；限幅余量系数编号 268；整车逐频辨识开关编号 273。加速度限幅参数编号 274、276。功率增量与预留量编号 278、279。
 
 > 已把 6 个 `APP_STEER_PREDICT_*` 的来源改为 `舵向rls`（其中 3 项原先在 `优化算法设置`）；当前 `舵向rls` 未单开标题，仍在主表。
 
@@ -35,7 +35,7 @@
 
 | 来源 | 数量 | 已单独开标题 | 所在位置 |
 |---|---:|---:|---|
-| `调参` | 118 | 是 | ## 调参 |
+| `调参` | 120 | 是 | ## 调参 |
 | `不重要` | 54 | 是 | ## 不重要 |
 | `SW` | 17 | 是 | ## SW |
 | `标定零点` | 14 | 是 | ## 标定零点 |
@@ -199,6 +199,8 @@
 | 271 | app_parameter.h | `APP_CHASSIS_FORCE_DIV` | `1u` | 指令、力控和超电反馈每拍更新 (500 Hz) | 调参 |
 | 272 | app_parameter.h | `APP_CHASSIS_FORCE_DIV_INIT` | `0u` | 首拍执行 | 调参 |
 | 273 | app_parameter.h | `APP_CHASSIS_JZ_ID_ENABLE` | `0u` | 1 = STOP 后使能自动原地逐频辨识等效惯量，接管控制和 VOFA | 调参 |
+| 278 | app_parameter.h | `APP_CHASSIS_POWER_BOOST_W` | `100u` | 额外功率档增加的负载预算 (W) | 调参 |
+| 279 | app_parameter.h | `APP_CHASSIS_POWER_MARGIN_W` | `5u` | SOCP 两档统一预留功率 (W) | 调参 |
 
 ## 优化算法设置
 
@@ -341,7 +343,7 @@
 | 159 | app_parameter.h | `APP_CHASSIS_SUPER_CAP_CAN_TIMEOUT_MS` | `1u` |  | 不重要 |
 | 160 | app_parameter.h | `APP_CHASSIS_SUPER_CAP_DAEMON_RELOAD_MS` | `100u` |  | 不重要 |
 | 161 | app_parameter.h | `APP_CHASSIS_SUPER_CAP_SEND_PERIOD_MS` | `20u` |  | 不重要 |
-| 162 | app_parameter.h | `APP_CHASSIS_SUPER_CAP_REFEREE_POWER_LIMIT_W` | `70u` |  | 不重要 |
+| 162 | app_parameter.h | `APP_CHASSIS_SUPER_CAP_REFEREE_POWER_LIMIT_W` | `75u` | 超电裁判输入预算 (W) | 不重要 |
 | 212 | app_parameter.h | `APP_CHASSIS_YAW_FB_TIMEOUT_US` | `100000u` | yaw DM4310 反馈新鲜度窗口 | 不重要 |
 | 221 | app_parameter.h | `APP_CHASSIS_VOFA_FRAME_RLS` | `2` | RLS 专用帧 | 不重要 |
 | 250 | app_parameter.h | `APP_CHASSIS_VOFA_FRAME_STEER` | `3` | 舵向三级 PID 调试帧 | 不重要 |

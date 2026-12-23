@@ -4,9 +4,9 @@
 >
 > 本文只做参数台账和 RLS 依赖说明，不改控制代码。来源判断以代码注释、原有标定/辨识记录为依据；没有明确证据的项标记为 `CONFIRM`（需要机械/整车侧确认），不做猜测。
 >
-> 参数表沿用原有编号，本次补充加速度限幅参数 274、276。
+> 参数表沿用原有编号，功率增量与预留量编号 278、279。
 >
-> 需要逐项填写“来源”的扁平表见 [parameter_source_table.md](parameter_source_table.md)（253 项，来源已填并按来源分区），同内容 CSV 见 [parameter_source_table.csv](parameter_source_table.csv)；当前硬件下的数据/RLS 可用性见 [rls_plan_and_data_analysis.md](rls_plan_and_data_analysis.md)；调参顺序、激励工况和脚本见 [tuning_guide.md](tuning_guide.md)。
+> 需要逐项填写“来源”的扁平表见 [parameter_source_table.md](parameter_source_table.md)（255 项，来源已填并按来源分区），同内容 CSV 见 [parameter_source_table.csv](parameter_source_table.csv)；当前硬件下的数据/RLS 可用性见 [rls_plan_and_data_analysis.md](rls_plan_and_data_analysis.md)；调参顺序、激励工况和脚本见 [tuning_guide.md](tuning_guide.md)。
 
 ## 0. 分类标签
 
@@ -193,7 +193,8 @@
 | `APP_STEER_TEST_ENABLE`、`APP_STEER_TEST_SQUARE`、`APP_STEER_TEST_AMP_RAD`、`APP_STEER_TEST_FREQ_HZ`、`APP_STEER_TEST_ZERO_WHEEL_TORQUE` | 0 / 1 / DEG_TO_RAD(60) / 0.25 / 1 | `TUNE` | 舵向 PID 调试自动激励开关/波形/幅值/频率/测试时轮向 0 力矩；当前调完关闭 | 当前手动调试；非 RLS；抬轮/地面按需 |
 | `APP_CHASSIS_VXY_KD`、`APP_CHASSIS_W_KD`、`APP_CHASSIS_W_PID_DEADBAND`、`APP_CHASSIS_YAW_ANGLE_PID_DEADBAND` | 0 | `TUNE` | 速度/角速度 PID 微分项和死区；当前全 0 | 手动；非 RLS |
 | `APP_CHASSIS_COMM_TX_ID`、`APP_CHASSIS_COMM_RX_ID`、`APP_CHASSIS_COMM_CAN_TIMEOUT_MS`、`APP_CHASSIS_COMM_DAEMON_RELOAD_MS`、`APP_CHASSIS_MOTOR_DAEMON_RELOAD_MS`、`APP_CHASSIS_MOTOR_CAN_TIMEOUT_MS` | 0x110 / 0x100 / 1 / 10 / 100 / 1 | `HW`/`CFG` | 云台 comm CAN ID/超时；电机反馈看门狗 | 通信/看门狗配置 |
-| `APP_CHASSIS_SUPER_CAP_TX_ID`、`APP_CHASSIS_SUPER_CAP_RX_ID`、`APP_CHASSIS_SUPER_CAP_CAN_TIMEOUT_MS`、`APP_CHASSIS_SUPER_CAP_DAEMON_RELOAD_MS`、`APP_CHASSIS_SUPER_CAP_SEND_PERIOD_MS`、`APP_CHASSIS_SUPER_CAP_REFEREE_POWER_LIMIT_W` | 0x061 / 0x052 / 1 / 100 / 20 / 70 | `HW`/`CFG` | 超容 YQ2027 协议/周期；70W 为裁判/上游功率上限设置（当前只发使能+反馈接入；送电机的最小范数未做功率约束，新 SOCP 并行计算包含功率行但未接入电机） | 超容/规则配置；功率 RLS 需另加测量日志 |
+| `APP_CHASSIS_SUPER_CAP_TX_ID`、`APP_CHASSIS_SUPER_CAP_RX_ID`、`APP_CHASSIS_SUPER_CAP_CAN_TIMEOUT_MS`、`APP_CHASSIS_SUPER_CAP_DAEMON_RELOAD_MS`、`APP_CHASSIS_SUPER_CAP_SEND_PERIOD_MS`、`APP_CHASSIS_SUPER_CAP_REFEREE_POWER_LIMIT_W` | 0x061 / 0x052 / 1 / 100 / 20 / 75 | `HW`/`CFG` | YQ2027 超电通信和固定 75 W 裁判输入预算 | 额外功率档不改变上游输入预算 |
+| `APP_CHASSIS_POWER_BOOST_W`、`APP_CHASSIS_POWER_MARGIN_W` | 100 / 5 | `TUNE` | 额外功率增量与 SOCP 预留功率，单位 W | 普通 70 W，额外功率 170 W，见调参指南 §1.6 |
 | `APP_STEER_REV_HYST_RAD` | 0.0873 | `TUNE` | ±180° 等价解回切迟滞（5°） | 手动；非 RLS |
 | `APP_STEER_ANGLE_KP`、`APP_STEER_ANGLE_KI`、`APP_STEER_ANGLE_KD`、`APP_STEER_ANGLE_D_LPF_RC`、`APP_STEER_SPEED_MAX` | 14 / 0 / 0.40 / 0.02 / 10.0 | `TUNE` | 舵向位置环 PID/限幅；data/5 第一轮 KP 8→12、KD 0.2→0.4；第二轮 KP 12→14、SPEED_MAX 8→10 | 手动；非 RLS |
 | `APP_STEER_SPEED_KP`、`APP_STEER_SPEED_KI`、`APP_STEER_SPEED_I_LIMIT`、`APP_STEER_CURRENT_MAX` | 0.6 / 0.20 / 1.0 / 2.5 | `TUNE` | 舵向速度环 PID/输出限幅；data/5 第一轮 KP 0.5→0.6；第二轮 CURRENT_MAX 2→2.5 | 手动；非 RLS |

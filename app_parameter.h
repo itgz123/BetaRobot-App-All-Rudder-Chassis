@@ -235,14 +235,19 @@
  *              超级电容 YQ2027
  *============================================*/
 /* 挂在轮向电机同一路 CAN（robot_def.h 的 APP_CHASSIS_WHEEL_CAN）。协议默认 0x061/0x052。
- * 参数沿用 half_rudder：20ms 一帧、70W 裁判上限、DCDC 使能、主动充电 255。
- * 当前只做"使能 + 反馈接入"，不做功率限制/能量管理/boost 功率分配。 */
+ * 超电命令使用固定裁判上限，额外功率和预留量只用于 SOCP 负载预算。 */
 #define APP_CHASSIS_SUPER_CAP_TX_ID 0x061u
 #define APP_CHASSIS_SUPER_CAP_RX_ID 0x052u
 #define APP_CHASSIS_SUPER_CAP_CAN_TIMEOUT_MS 1u
 #define APP_CHASSIS_SUPER_CAP_DAEMON_RELOAD_MS 100u
 #define APP_CHASSIS_SUPER_CAP_SEND_PERIOD_MS 20u
-#define APP_CHASSIS_SUPER_CAP_REFEREE_POWER_LIMIT_W 70u
+#define APP_CHASSIS_SUPER_CAP_REFEREE_POWER_LIMIT_W 75u
+#define APP_CHASSIS_POWER_BOOST_W 100u
+#define APP_CHASSIS_POWER_MARGIN_W 5u
+
+#if APP_CHASSIS_POWER_MARGIN_W >= APP_CHASSIS_SUPER_CAP_REFEREE_POWER_LIMIT_W
+#error "Chassis power margin must be smaller than the referee limit"
+#endif
 
 /*============================================
  *              舵向 3 级 PID（位置 → 速度 → 电流）
