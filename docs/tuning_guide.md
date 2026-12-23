@@ -467,16 +467,16 @@ W_mz = PID_w(w_cmd, w_fb, ff_mz)
 - 普通模式默认 `CHASSIS_ALLOCATOR_OUTPUT_SELECT=CHASSIS_ALLOCATOR_OUTPUT_SOCP`，500 Hz 更新 W、分配和下发。惯量辨识保持原最小范数输出。
 - 当前 CONTROL 帧没有 vx/vy 模长 PID 的 `vel_err_mag`/`force_corr_mag` 通道；可用 CH4~9 算误差、CH1~2 减 CH58~59 算修正力，或 Live Watch 看 `s_chassis_force_ctrl.data`。
 
-#### 6.1.1 期望加速度限幅
+#### 6.1.1 速度指令与闭环输出限幅
 
 普通模式每 2 ms 用限速后的摇杆目标与 ESKF 速度做闭环。平动指令模长限于额定轮端线速。横摆目标上限根据最近一次有效平动反馈按 `max(0, 0.7 V − ‖v_fb‖) / r` 计算。平动松杆时速度给定当拍归零，速度环按实际速度误差制动。车辆仍需制动距离。STOP 则直接切断轮向驱动力。
 
 | `app_parameter.h` 参数 | 标称上限 | 作用 |
 |---|---:|---|
-| `APP_CHASSIS_TRAJ_ACC_MAX` | 6.87 m/s² | 水平合力上限约 96.14 N |
-| `APP_CHASSIS_TRAJ_ALPHA_MAX` | 22.44 rad/s² | 横摆力矩上限约 20.87 N·m |
+| `APP_CHASSIS_FVXY_MAX` | 502 N | 平动修正力与水平合力的模长上限 |
+| `APP_CHASSIS_MZ_MAX` | ±109 N·m | 横摆力矩输出范围 |
 
-平动、横摆分别取电机能力与水平地面摩擦能力的较小值。PID 在输出饱和且积分继续推高输出时停止本拍积分。平动叠加前馈后再次按合力模长限幅，沿速度误差方向回退增加饱和的积分增量。两项上限不能同时保证，SOCP 仍按各轮附着、力矩与功率约束分配。SOCP 的额外降额不反馈给 PID。
+平动 PID 的修正力和叠加前馈后的合力都按模长限幅。横摆速率 PID 对含前馈的力矩限幅。PID 在自身输出饱和且积分继续推高输出时停止本拍积分。平动合力限幅及 SOCP 因附着、轮端力矩或功率约束产生的降额均不反馈给积分器。
 
 SOCP_CHECK 帧中，CH34–35 是平动目标，CH37–38 是实际反馈。松杆后先确认目标归零，再看 CH1–2 的合力是否沿制动方向。CH3 为期望横摆力矩，CH24–25 为 SOCP 分配比例。
 

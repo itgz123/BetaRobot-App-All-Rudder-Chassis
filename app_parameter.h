@@ -324,12 +324,6 @@
  *============================================*/
 #define APP_CHASSIS_GRAVITY 9.81f // m/s²
 
-#define APP_CHASSIS_TRAJ_ACC_MAX \
-    (MIN(APP_CHASSIS_FVXY_MAX / APP_CHASSIS_MASS_ALL, APP_CHASSIS_ALLOC_MU * APP_CHASSIS_GRAVITY))
-#define APP_CHASSIS_TRAJ_ALPHA_MAX \
-    (MIN(APP_CHASSIS_MZ_MAX, APP_CHASSIS_ALLOC_MU * APP_CHASSIS_MASS_ALL * APP_CHASSIS_GRAVITY * CHASSIS_CORNER_RADIUS) \
-     / APP_CHASSIS_YAW_INERTIA)
-
 /* 前馈微分/滤波：指令加速度和角加速度做一阶低通 + 限幅，避免摇杆阶跃打出尖峰。
  * 坡度用加速度计估的 pitch/roll，慢低通取准静态值；符号不对时翻 SIGN。 */
 #define APP_CHASSIS_FF_ACC_LPF_RC 0.05f   // s
@@ -344,7 +338,7 @@
  *   e = (vx_cmd - vx_fb, vy_cmd - vy_fb)
  *   |F_corr| = PID_vxy(|e|)，F_corr = |F_corr| · e / |e|
  * 前馈矢量在 PID 外叠加；速度环输出限幅为修正力模长上限，最终水平合力再按
- * APP_CHASSIS_MASS_ALL * APP_CHASSIS_TRAJ_ACC_MAX 做矢量限幅。
+ * APP_CHASSIS_FVXY_MAX 做矢量限幅。
  * 初值照抄 half_rudder_chassis/app_chassis_force 的力控参数，4 舵全舵需重调。 */
 /* 加质量/坡度前馈后，闭环只负责修模型误差，速度环增益从 1000/80 降到
  * 200/10；yaw 内环也从 20/5 降到 10/2。积分限幅均压在力限幅以下。 */

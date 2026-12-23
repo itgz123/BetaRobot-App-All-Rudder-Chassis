@@ -250,7 +250,5 @@
 271,app_parameter.h,APP_CHASSIS_FORCE_DIV,1u,指令、力控和超电反馈每拍更新 (500 Hz),调参,调参
 272,app_parameter.h,APP_CHASSIS_FORCE_DIV_INIT,0u,首拍执行,调参,调参
 273,app_parameter.h,APP_CHASSIS_JZ_ID_ENABLE,0u,1 = STOP 后使能自动原地逐频辨识等效惯量，接管控制和 VOFA,调参,调参
-274,app_parameter.h,APP_CHASSIS_TRAJ_ACC_MAX,"(MIN(APP_CHASSIS_FVXY_MAX / APP_CHASSIS_MASS_ALL, APP_CHASSIS_ALLOC_MU * APP_CHASSIS_GRAVITY))",平动合加速度上限约 6.87 m/s²,参数计算量,常量计算量
-276,app_parameter.h,APP_CHASSIS_TRAJ_ALPHA_MAX,"(MIN(APP_CHASSIS_MZ_MAX, APP_CHASSIS_ALLOC_MU * APP_CHASSIS_MASS_ALL * APP_CHASSIS_GRAVITY * CHASSIS_CORNER_RADIUS) / APP_CHASSIS_YAW_INERTIA)",横摆角加速度上限约 22.44 rad/s²,参数计算量,常量计算量
 278,app_parameter.h,APP_CHASSIS_POWER_BOOST_W,100u,额外功率档增加的负载预算 (W),调参,调参
 279,app_parameter.h,APP_CHASSIS_POWER_MARGIN_W,5u,SOCP 两档统一预留功率 (W),调参,调参

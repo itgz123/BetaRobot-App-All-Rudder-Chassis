@@ -1,10 +1,10 @@
 # 参数来源填写表（robot_def.h + app_parameter.h + app_rls_parameter.h）
 
-> 范围：三个头文件中的参数（不含 include guard），按源文件序号排列，共 255 项。
+> 范围：三个头文件中的参数（不含 include guard），按源文件序号排列，共 253 项。
 
-> 主表保留 22 项；单独标题：`调参` 120、`优化算法设置` 3、`SW` 17、`标定零点` 14、`测量` 4、`常量计算量` 21、`不重要` 54。
+> 主表保留 22 项；单独标题：`调参` 120、`优化算法设置` 3、`SW` 17、`标定零点` 14、`测量` 4、`常量计算量` 19、`不重要` 54。
 
-> 序号沿用原表，各分区内按原序号排序；主表序号不连续是因为其他来源已移到对应标题。RLS 帧宏编号 221，RLS 专用参数头编号 222~249（整车 RLS 相关 224、235~240 已删除）；舵向调试帧/激励宏编号 250~255；256~258 已删除；电机能力/派生限幅宏编号 259~267；限幅余量系数编号 268；整车逐频辨识开关编号 273。加速度限幅参数编号 274、276。功率增量与预留量编号 278、279。
+> 序号沿用原表，各分区内按原序号排序；主表序号不连续是因为其他来源已移到对应标题。RLS 帧宏编号 221，RLS 专用参数头编号 222~249（整车 RLS 相关 224、235~240 已删除）；舵向调试帧/激励宏编号 250~255；256~258 已删除；电机能力/派生限幅宏编号 259~267；限幅余量系数编号 268；整车逐频辨识开关编号 273。功率增量与预留量编号 278、279。
 
 > 已把 6 个 `APP_STEER_PREDICT_*` 的来源改为 `舵向rls`（其中 3 项原先在 `优化算法设置`）；当前 `舵向rls` 未单开标题，仍在主表。
 
@@ -46,7 +46,7 @@
 | `测量` | 4 | 是 | ## 测量 |
 | `优化算法设置` | 3 | 是 | ## 优化算法设置 |
 | `官方手册` | 6 | 否 | 主表 |
-| `参数计算量` | 8 | 否 | ## 常量计算量 |
+| `参数计算量` | 6 | 否 | ## 常量计算量 |
 
 > 说明：`辨识`、`rls`、`官方手册`、`舵向rls` 仍在主表；其中 `rls` 2 项对应惯量/新分配器 μ；整车 RLS 已删除。`参数计算量` 放在 `常量计算量` 区。
 
@@ -285,8 +285,6 @@
 | 265 | robot_def.h | `CHASSIS_WHEEL_NO_LOAD_RADPS` | `(RPM_TO_RADPS(M3508_NO_LOAD_SPEED_RPM) / APP_WHEEL_GEAR_RATIO)` | 约 62.44 rad/s | 参数计算量 |
 | 266 | robot_def.h | `GM6020_NO_LOAD_RADPS` | `(RPM_TO_RADPS(GM6020_NO_LOAD_SPEED_RPM) / APP_STEER_GEAR_RATIO)` | 约 33.5 rad/s | 参数计算量 |
 | 267 | app_parameter.h | `APP_CHASSIS_GYRO_W_MAX` | `MIN(APP_CHASSIS_WHEEL_SPEED_LIMIT_SCALE * CHASSIS_WHEEL_RADIUS * CHASSIS_WHEEL_RATED_RADPS / CHASSIS_CORNER_RADIUS, GM6020_NO_LOAD_RADPS)` | 平动为零时约 9.78 rad/s，运行时按上拍实测平动速度调整目标上限 | 参数计算量 |
-| 274 | app_parameter.h | `APP_CHASSIS_TRAJ_ACC_MAX` | `(MIN(APP_CHASSIS_FVXY_MAX / APP_CHASSIS_MASS_ALL, APP_CHASSIS_ALLOC_MU * APP_CHASSIS_GRAVITY))` | 平动合加速度上限约 6.87 m/s² | 参数计算量 |
-| 276 | app_parameter.h | `APP_CHASSIS_TRAJ_ALPHA_MAX` | `(MIN(APP_CHASSIS_MZ_MAX, APP_CHASSIS_ALLOC_MU * APP_CHASSIS_MASS_ALL * APP_CHASSIS_GRAVITY * CHASSIS_CORNER_RADIUS) / APP_CHASSIS_YAW_INERTIA)` | 横摆角加速度上限约 22.44 rad/s² | 参数计算量 |
 
 ## 不重要
 

@@ -1,3 +1,0 @@
-[submodule "third_party/daqp"]
-	path = third_party/daqp
-	url = https://github.com/darnstrom/daqp.git

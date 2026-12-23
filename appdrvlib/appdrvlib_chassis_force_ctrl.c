@@ -14,7 +14,8 @@
  *   |F_corr| = PID_vxy(|e|)
  *   F_corr = |F_corr| · e / |e|
  *   W_xy = F_ff + F_corr
- * 平动 PID 和叠加前馈后的合力均按质量乘以平动加速度上限限幅。
+ * 前馈矢量在 PID 外叠加；死区/滤波/限幅由模长 PID 承担（输出限幅为 0..FVXY_MAX），
+ * 叠加后的水平合力再按 FVXY_MAX 做一次矢量限幅。
  */
 
 #include "appdrvlib_chassis_force_ctrl.h"
@@ -55,11 +56,6 @@ static void ControlUpdatePidDebug(AppDrvLibChassisForceCtrlInstance_s *inst)
 
 static void ControlPidInit(AppDrvLibChassisForceCtrlInstance_s *inst)
 {
-#if APP_CHASSIS_JZ_ID_ENABLE
-    const float yaw_limit = APP_CHASSIS_MZ_MAX;
-#else
-    const float yaw_limit = APP_CHASSIS_YAW_INERTIA * APP_CHASSIS_TRAJ_ALPHA_MAX;
-#endif
     const PID_Init_Config_s vxy_cfg = {
         .kp = APP_CHASSIS_VXY_KP,
         .ki = APP_CHASSIS_VXY_KI,
@@ -67,7 +63,7 @@ static void ControlPidInit(AppDrvLibChassisForceCtrlInstance_s *inst)
         .integral_limit = APP_CHASSIS_VXY_I_LIMIT,
         .deadband = APP_CHASSIS_VXY_DEADBAND,
         .out_lpf_rc = APP_CHASSIS_VXY_OUT_LPF_RC,
-        .out_max = APP_CHASSIS_MASS_ALL * APP_CHASSIS_TRAJ_ACC_MAX,
+        .out_max = APP_CHASSIS_FVXY_MAX,
         .out_min = 0.0f, // 修正力模长非负；方向由速度误差决定
         .config_mask = PID_ENABLE_INTEGRAL_LIMIT | PID_ENABLE_DEADBAND | PID_ENABLE_OUTPUT_FILTER | PID_ENABLE_OUTPUT_LIMIT,
     };
@@ -89,8 +85,8 @@ static void ControlPidInit(AppDrvLibChassisForceCtrlInstance_s *inst)
         .integral_limit = APP_CHASSIS_W_I_LIMIT,
         .deadband = APP_CHASSIS_W_PID_DEADBAND, // yaw 不能开死区：lib_pid 死区分支会把积分清零
         .out_lpf_rc = APP_CHASSIS_W_OUT_LPF_RC,
-        .out_max = yaw_limit,
-        .out_min = -yaw_limit,
+        .out_max = APP_CHASSIS_MZ_MAX,
+        .out_min = -APP_CHASSIS_MZ_MAX,
         .config_mask = PID_ENABLE_INTEGRAL_LIMIT | PID_ENABLE_OUTPUT_FILTER | PID_ENABLE_OUTPUT_LIMIT,
     };
 
@@ -179,7 +175,7 @@ static void ControlFfUpdate(AppDrvLibChassisForceCtrlInstance_s *inst,
     const float ax_raw = (d->vx_cmd - prev_vx) / dt_s;
     const float ay_raw = (d->vy_cmd - prev_vy) / dt_s;
     const float accel = Lib_Math_Sqrt(ax_raw * ax_raw + ay_raw * ay_raw);
-    const float limit = fminf(APP_CHASSIS_FF_ACC_MAX, APP_CHASSIS_TRAJ_ACC_MAX);
+    const float limit = APP_CHASSIS_FF_ACC_MAX;
     const float scale = accel > limit ? limit / accel : 1.0f;
     const float alpha_raw = Lib_Math_Clamp((d->w_cmd - inst->ff_prev_w_cmd) / dt_s,
                                            -APP_CHASSIS_FF_ALPHA_MAX, APP_CHASSIS_FF_ALPHA_MAX);
@@ -238,7 +234,7 @@ static void ControlForcePidUpdate(AppDrvLibChassisForceCtrlInstance_s *inst,
     d->vel_err_mag = err_mag;
 
     /* 模长 PID：setpoint=误差模长，measure=0 → error=|e|。
-     * 死区在 lib_pid 里按 |error| 处理，输出为非负修正力模长。 */
+     * 死区在 lib_pid 里按 |error| 处理；输出为修正力模长，限制在 [0, FVXY_MAX]。 */
     const float corr_mag = LibPIDCalculate(&inst->pid_vxy, err_mag, 0.0f, 0.0f, dt_s);
     d->force_corr_mag = corr_mag;
 
@@ -257,14 +253,9 @@ static void ControlForcePidUpdate(AppDrvLibChassisForceCtrlInstance_s *inst,
     float wrench_fx = d->ff_fx + corr_fx;
     float wrench_fy = d->ff_fy + corr_fy;
     const float wrench_mag = Lib_Math_Sqrt(wrench_fx * wrench_fx + wrench_fy * wrench_fy);
-    if (wrench_mag > inst->pid_vxy.out_max)
+    if (wrench_mag > APP_CHASSIS_FVXY_MAX)
     {
-        const float scale = inst->pid_vxy.out_max / wrench_mag;
-        if (err_mag > CTRL_VEL_DIR_EPS)
-        {
-            const float projected = (wrench_fx * err_x + wrench_fy * err_y) / err_mag;
-            LibPIDTrackSaturation(&inst->pid_vxy, projected, projected * scale, 0.0f);
-        }
+        const float scale = APP_CHASSIS_FVXY_MAX / wrench_mag;
         wrench_fx *= scale;
         wrench_fy *= scale;
     }
