@@ -7,7 +7,7 @@
  *   - 质量/惯量/重力前馈（整车广义摩擦不再作为 PID 前馈）；
  *   - vx/vy 速度误差矢量：模长单 PID 出修正力模长，方向取速度误差方向；
  *   - w 速度 PID → Mz；
- *   - 4 轮法向支持力（静态 + 载荷转移，再乘 ESKF 置信度）。
+ *   - 4 轮法向支持力（总支持力按 ESKF 置信度归一化分配）。
  *
  * vx/vy 闭环结构（不是 x/y 两个独立 PID）：
  *   e = (vx_cmd - vx_fb, vy_cmd - vy_fb)
@@ -27,12 +27,6 @@
 #include "robot_def.h"
 #include "app.h" /* chassis_mode */
 #include "lib_math.h"
-
-/* 轮序（与 app_chassis 的 AppWheel_e / lib_chassis 一致）：LF/LB/RB/RF */
-#define CTRL_WHEEL_LF 0
-#define CTRL_WHEEL_LB 1
-#define CTRL_WHEEL_RB 2
-#define CTRL_WHEEL_RF 3
 
 /* 速度误差矢量的方向判定下限（避免 0/0；死区由 PID 的 VXY_DEADBAND 处理） */
 #define CTRL_VEL_DIR_EPS 1e-6f
@@ -265,122 +259,26 @@ static void ControlForcePidUpdate(AppDrvLibChassisForceCtrlInstance_s *inst,
     d->wrench_mz = LibPIDCalculate(&inst->pid_w, d->w_cmd, obs->control_w, d->ff_mz, dt_s);
 }
 
-/* 力分配用每轮法向支持力：静态支持力 + 加速度载荷转移，再乘 ESKF 置信度。
- *   静态基准：有称重（support_valid）用 fn_static；否则用四轮质量分布 m_i·g。
- *   载荷转移：ax>0 向前加速 → 载荷后移；ay>0 向左加速/左转 → 载荷右移。
- *             每轮变化 = m·a·h/(2·轴距)、m·a·h/(2·轮距)（与 wheel_friction_cone
- *             的 4 轮公式一致；质心高度用 CHASSIS_CG_HEIGHT，轴距/轮距由几何取）。
- *   置信度：摩擦圆半径按 N_i·conf_i 收缩（打滑/掉线轮少出力）。
- * 某轮 N_i=0 时 分配器摩擦圆闭合，该轮只能出 0 力（这是有意的）。 */
+/* 按轮速置信度分配总支持力。imu_acc 是保留重力投影的车体系比力。 */
 static void ControlNormalForceUpdate(AppDrvLibChassisForceCtrlInstance_s *inst,
                                      const AppDrvLibChassisEskfData_s *obs)
 {
     AppDrvLibChassisForceCtrlData_s *d = &inst->data;
-    float base[APP_DRVLIB_CHASSIS_FORCE_CTRL_WHEEL_NUM];
-    float base_sum = 0.0f;
-
-    if (obs->support_valid != 0u)
-    {
-        for (uint8_t i = 0u; i < (uint8_t)APP_DRVLIB_CHASSIS_FORCE_CTRL_WHEEL_NUM; i++)
-        {
-            base[i] = obs->fn_static[i];
-        }
-    }
-    else
-    {
-        base[CTRL_WHEEL_LF] = APP_CHASSIS_MASS_LF * APP_CHASSIS_GRAVITY;
-        base[CTRL_WHEEL_LB] = APP_CHASSIS_MASS_LB * APP_CHASSIS_GRAVITY;
-        base[CTRL_WHEEL_RB] = APP_CHASSIS_MASS_RB * APP_CHASSIS_GRAVITY;
-        base[CTRL_WHEEL_RF] = APP_CHASSIS_MASS_RF * APP_CHASSIS_GRAVITY;
-    }
-
-    for (uint8_t i = 0u; i < (uint8_t)APP_DRVLIB_CHASSIS_FORCE_CTRL_WHEEL_NUM; i++)
-    {
-        if (!(base[i] > 0.0f))
-        {
-            base[i] = 0.0f;
-        }
-        base_sum += base[i];
-    }
-    if (base_sum <= 1e-3f)
-    {
-        /* 称重全 0/无效：退回名义质量分布，保证摩擦圆不会全闭 */
-        base[CTRL_WHEEL_LF] = APP_CHASSIS_MASS_LF * APP_CHASSIS_GRAVITY;
-        base[CTRL_WHEEL_LB] = APP_CHASSIS_MASS_LB * APP_CHASSIS_GRAVITY;
-        base[CTRL_WHEEL_RB] = APP_CHASSIS_MASS_RB * APP_CHASSIS_GRAVITY;
-        base[CTRL_WHEEL_RF] = APP_CHASSIS_MASS_RF * APP_CHASSIS_GRAVITY;
-        base_sum = 0.0f;
-        for (uint8_t i = 0u; i < (uint8_t)APP_DRVLIB_CHASSIS_FORCE_CTRL_WHEEL_NUM; i++)
-        {
-            base_sum += base[i];
-        }
-    }
-
-    float fn[APP_DRVLIB_CHASSIS_FORCE_CTRL_WHEEL_NUM];
-    for (uint8_t i = 0u; i < (uint8_t)APP_DRVLIB_CHASSIS_FORCE_CTRL_WHEEL_NUM; i++)
-    {
-        fn[i] = base[i];
-    }
-
-#if (APP_CHASSIS_ALLOC_LOAD_TRANSFER != 0u)
-    float ax = obs->acc_filt[0];
-    float ay = obs->acc_filt[1];
-    if (!isfinite(ax))
-    {
-        ax = 0.0f;
-    }
-    if (!isfinite(ay))
-    {
-        ay = 0.0f;
-    }
-    ax = Lib_Math_Clamp(ax, -APP_CHASSIS_FF_ACC_MAX, APP_CHASSIS_FF_ACC_MAX);
-    ay = Lib_Math_Clamp(ay, -APP_CHASSIS_FF_ACC_MAX, APP_CHASSIS_FF_ACC_MAX);
-
-    const float wheelbase = 2.0f * CHASSIS_HALF_LEN;
-    const float track = 2.0f * CHASSIS_HALF_WIDTH;
-    if ((wheelbase > 0.0f) && (track > 0.0f))
-    {
-        const float df_lon = APP_CHASSIS_MASS_ALL * ax * CHASSIS_CG_HEIGHT / (2.0f * wheelbase);
-        const float df_lat = APP_CHASSIS_MASS_ALL * ay * CHASSIS_CG_HEIGHT / (2.0f * track);
-        fn[CTRL_WHEEL_LF] = base[CTRL_WHEEL_LF] - df_lon - df_lat;
-        fn[CTRL_WHEEL_LB] = base[CTRL_WHEEL_LB] + df_lon - df_lat;
-        fn[CTRL_WHEEL_RB] = base[CTRL_WHEEL_RB] + df_lon + df_lat;
-        fn[CTRL_WHEEL_RF] = base[CTRL_WHEEL_RF] - df_lon + df_lat;
-    }
-#endif
-
+    const float fz = obs->imu_acc[2];
+    const float total = (obs->imu_valid && isfinite(fz) && fz > 0.0f) ? APP_CHASSIS_MASS_ALL * fz : 0.0f;
+    float weight[APP_DRVLIB_CHASSIS_FORCE_CTRL_WHEEL_NUM];
     float sum = 0.0f;
-    for (uint8_t i = 0u; i < (uint8_t)APP_DRVLIB_CHASSIS_FORCE_CTRL_WHEEL_NUM; i++)
+    for (uint8_t i = 0u; i < APP_DRVLIB_CHASSIS_FORCE_CTRL_WHEEL_NUM; i++)
     {
-        if (!(fn[i] > 0.0f))
-        {
-            fn[i] = 0.0f;
-        }
-        sum += fn[i];
-    }
-    if (sum > 1e-3f)
-    {
-        const float k = base_sum / sum;
-        for (uint8_t i = 0u; i < (uint8_t)APP_DRVLIB_CHASSIS_FORCE_CTRL_WHEEL_NUM; i++)
-        {
-            fn[i] *= k;
-        }
+        const float c = obs->conf[i];
+        weight[i] = (obs->wheel_valid[i] && isfinite(c)) ? Lib_Math_Clamp(c, 0.0f, 1.0f) : 0.0f;
+        sum += weight[i];
     }
 
-    for (uint8_t i = 0u; i < (uint8_t)APP_DRVLIB_CHASSIS_FORCE_CTRL_WHEEL_NUM; i++)
+    for (uint8_t i = 0u; i < APP_DRVLIB_CHASSIS_FORCE_CTRL_WHEEL_NUM; i++)
     {
-        float c = obs->conf[i];
-        if (!(c >= 0.0f))
-        {
-            c = 0.0f;
-        }
-        c = (c > 1.0f) ? 1.0f : c;
-        d->normal_force[i] = fn[i] * c;
+        d->normal_force[i] = (sum > 0.0f) ? total * (weight[i] / sum) : 0.0f;
         d->friction_radius[i] = inst->mu * d->normal_force[i];
-        if (!(d->friction_radius[i] >= 0.0f))
-        {
-            d->friction_radius[i] = 0.0f;
-        }
     }
 }
 

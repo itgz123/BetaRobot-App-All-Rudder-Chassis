@@ -206,7 +206,6 @@
 217,app_parameter.h,CHASSIS_ALLOCATOR_OUTPUT_SELECT,CHASSIS_ALLOCATOR_OUTPUT_SOCP,惯量辨识时使用 MIN_NORM,优化算法设置,优化算法设置
 218,app_parameter.h,APP_CHASSIS_ALLOC_MU,0.7f,,rls,主表
 219,app_parameter.h,APP_CHASSIS_ALLOC_WHEEL_FORCE_MAX_N,(M3508_MAX_CURRENT_A * APP_WHEEL_TORQUE_CONSTANT * APP_WHEEL_GEAR_RATIO / CHASSIS_WHEEL_RADIUS),约 125.5N；M3508 20A × Kt × gear / R,参数计算量,常量计算量
-220,app_parameter.h,APP_CHASSIS_ALLOC_LOAD_TRANSFER,1u,,优化算法设置,优化算法设置
 221,app_parameter.h,APP_CHASSIS_VOFA_FRAME_RLS,2,RLS 专用帧,不重要,不重要
 222,app_rls_parameter.h,APP_RLS_UPDATE_PERIOD_S,0.02f,20 ms 更新周期,调参,调参
 223,app_rls_parameter.h,APP_RLS_POWER_UPDATE_ENABLE,1u,功率 RLS 更新使能,调参,调参

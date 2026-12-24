@@ -373,7 +373,7 @@
  *   w_6020 用 6020 空载 320rpm≈33rad/s；6020 不是瓶颈。 */
 #define APP_CHASSIS_GYRO_W 10.0f
 /* 横摆轮速上限留 30% 余量。 */
-#define APP_CHASSIS_WHEEL_SPEED_LIMIT_SCALE 0.7f
+#define APP_CHASSIS_WHEEL_SPEED_LIMIT_SCALE 0.9f
 #define APP_CHASSIS_GYRO_W_MAX \
     (MIN(APP_CHASSIS_WHEEL_SPEED_LIMIT_SCALE * CHASSIS_WHEEL_RADIUS * CHASSIS_WHEEL_RATED_RADPS / CHASSIS_CORNER_RADIUS, GM6020_NO_LOAD_RADPS))
 
@@ -421,12 +421,10 @@
 #define APP_CHASSIS_SOCP_RETRY_STAGE_MAX_ITER 12u
 
 /* ---- 力分配（最小范数/新 SOCP 共用） ---- */
-/* 摩擦圆半径 μ·N；N 由静态质量分布 + 加速度载荷转移、再乘 ESKF 置信度得到。 */
+/* 摩擦圆半径 μ·N；总支持力 m·max(fz, 0) 按各轮 ESKF 置信度归一化分配。 */
 #define APP_CHASSIS_ALLOC_MU 0.7f
 /* 单轮驱动行力上限：M3508 20A × Kt × gear / R ≈ 125.5N */
 #define APP_CHASSIS_ALLOC_WHEEL_FORCE_MAX_N \
     (M3508_MAX_CURRENT_A * APP_WHEEL_TORQUE_CONSTANT * APP_WHEEL_GEAR_RATIO / CHASSIS_WHEEL_RADIUS)
-/* 1 = 用 ESKF 滤波后的车体系加速度做载荷转移；0 = 只用静态支持力 */
-#define APP_CHASSIS_ALLOC_LOAD_TRANSFER 1u
 
 #endif // !__APP_PARAMETER_H

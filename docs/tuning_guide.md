@@ -51,7 +51,7 @@
 4. **先内环后外环**：舵向 `电流 → 速度 → 角度`；底盘 `w 内环 → yaw 角度外环`；`vx/vy` 是并行速度环，但要在 `w=0` 的低耦合工况下单独调。
 5. **先前馈后 PID**：质量/坡度/惯量前馈先把模型项吃掉，PID 只修残差；前馈符号、尺度没确认就上大增益，容易把问题掩盖成积分饱和/振荡。整车广义摩擦前馈和摩擦模型参数已移除。
 6. **RLS 放后面**：当前保留的功率/舵向 RLS 输出**都还没有写回控制**；它们不会让车立刻变好，但需要干净、稳定的工况数据。功率 RLS 最简单，可先做；舵向 RLS 要抬轮。整车 Jz 使用独立的逐频拟合。
-7. **新 SOCP/μ/CG 放最后**：当前 `CHASSIS_ALLOCATOR_OUTPUT_SELECT=MIN_NORM`，新 SOCP 只上 VOFA；`APP_CHASSIS_ALLOC_MU`、`CHASSIS_CG_HEIGHT`、`APP_CHASSIS_ALLOC_LOAD_TRANSFER` 现在不影响电机输出。不要先花时间调它们。
+7. **SOCP 摩擦圆**在普通模式下影响实际轮矩。先验证 IMU 的 Z 轴比力和各轮置信度，再调整 `APP_CHASSIS_ALLOC_MU`。
 
 > 当前已知的尺度风险：`data/1` 的转动试验中 IMU 陀螺 z 比轮速正解 w 高约 7%；`data/6` 干净变速旋转/原位小陀螺仍见约 9%。在调 `w`/`vx`/`vy` 之前，先做第 2.5 节的“尺度一致性核对”，否则反馈尺度误差会直接变成速度环稳态误差或 yaw 漂移。
 
@@ -199,7 +199,7 @@ SOCP_CHECK 帧用 CH30 核对当拍预算，CH31 是模型功率，CH42 是超�
 | `APP_CHASSIS_MASS_ALL` | 自动求和 | 四个质量相加，核对总质量 |
 | `CHASSIS_HALF_LEN/WIDTH`、`CHASSIS_WHEEL_RADIUS` | 逆解/正解、轮缘力矩换算 | 机械图纸/卡尺；换车必须复核 |
 | `APP_WHEEL_GEAR_RATIO`、`APP_WHEEL_TORQUE_CONSTANT` | 轮向力矩 ↔ 电流、功率 RLS、Jz 逐频辨识 | 手册/实物；先用手册值，不改再谈辨识 |
-| `CHASSIS_CG_HEIGHT` | 载荷转移/法向力（影响 SOCP 轮矩分配） | 机械量或四秤倾斜法；没有条件就保留名义值并标 TODO |
+| `CHASSIS_CG_HEIGHT` | 质心高度（当前轮载分配未使用） | 机械量或四秤倾斜法；没有条件就保留名义值并标 TODO |
 
 ### 2.2 四轮静态载荷
 
@@ -318,8 +318,8 @@ python3 betarobot_all_rudder_chassis/appdrvlib/tools/analyze_chassis_attitude.py
 1. 先确认 `control_att_valid/control_vel_valid` 稳定为 1，低置信事件不频繁。
 2. 调 `APP_CHASSIS_ESKF_R_*`/`Q_*`/`P0_*`：静态信 IMU、动态信轮速；先让静态不飘、动态不滞后，再谈噪声。
 3. 调 `APP_CHASSIS_ESKF_SLIP_*`/`CONF_*`：只在明显打滑/冲击工况看；不要为了“看起来平滑”把置信度压低到正常行驶也掉。
-4. `APP_CHASSIS_ESKF_ACC_SCALE`：静态下比较预处理 acc 模长与 g；若明显偏离，改 scale 后再复测杆臂和加速度载荷转移。
-5. `APP_CHASSIS_ESKF_ACC_GATE_ON/OFF`、`ACC_LPF_RC`：影响坡度/载荷转移的加速度可信度；先保证静态和稳态不误门控，再调阈值。
+4. `APP_CHASSIS_ESKF_ACC_SCALE`：静态下比较预处理 acc 模长与 g；若明显偏离，改 scale 后再复测杆臂和运动加速度。
+5. `APP_CHASSIS_ESKF_ACC_GATE_ON/OFF`、`ACC_LPF_RC`：影响姿态门控和运动加速度滤波；先保证静态和稳态不误门控，再调阈值。
 6. `APP_CHASSIS_CONTROL_OBS_SOURCE`：默认 `FUSED`；只有在 OBSERVER 帧里确认两套观测都合理、且需要对比时才临时切 `INDEPENDENT`，调完切回。
 
 > 注意：`APP_IMU_GYRO_GATE`、`APP_IMU_BIAS_EST_DISABLE`、`APP_IMU_Q_*`、`APP_IMU_R_ACC` 主要影响独立 IMU ESKF/姿态；`APP_CHASSIS_ESKF_*` 直接决定控制反馈。修改任何一组都要重新看 OBSERVER 帧。
@@ -685,7 +685,7 @@ CH2：0 正常，1 失能/链路或 yaw 无效，2 反馈异常，3 对舵超时
 
 - `APP_CHASSIS_ALLOC_MU=0.7`：轮胎附着摩擦圆，不是整车广义摩擦模型；整车广义摩擦参数已删除。需要滑移/轮力/称重数据，当前没有可靠传感器，建议保持手动值或做专门滑移试验。
 - `CHASSIS_CG_HEIGHT=0.10`：当前无称重，靠 IMU+电机不可可靠辨识；可用四秤+倾斜法/机械量，或保持名义值。
-- `APP_CHASSIS_ALLOC_LOAD_TRANSFER`、`APP_CHASSIS_ESKF_ACC_SCALE`、`APP_CHASSIS_ESKF_ACC_GATE_*` 影响法向力和摩擦圆，进而影响实际下发的轮矩。
+- 总支持力取整车质量乘以非负 Z 轴比力，按 ESKF 置信度归一化分配。检查 `SOCP_CHECK` 的 CH8～11 与 CH43～46。
 - 先架空核对方向和 STOP，再低速验证。未收敛或拒绝输出时发零轮矩，不回退到最小范数。详见 [SOCP 实车验证](SOCP力分配模型、数据来源与实车验证.md)。
 
 ---
