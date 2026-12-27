@@ -70,6 +70,7 @@ int8_t AppDrvLibChassisTorqueAllocInit(AppDrvLibChassisTorqueAllocInstance_s *in
     lib_cfg.max_iter = APP_CHASSIS_SOCP_MAX_ITER;
     lib_cfg.solve_budget_us = APP_CHASSIS_SOCP_BUDGET_US;
     lib_cfg.joint_yaw_weight = APP_CHASSIS_SOCP_JOINT_YAW_WEIGHT;
+    lib_cfg.feedforward_power_fraction = APP_CHASSIS_SOCP_FF_POWER_FRACTION;
     lib_cfg.use_structured_ipm = APP_CHASSIS_SOCP_STRUCTURED_IPM;
     lib_cfg.prune_redundant_torque_bounds = APP_CHASSIS_SOCP_PRUNE_TORQUE_BOUNDS;
     lib_cfg.use_sparse_residuals = APP_CHASSIS_SOCP_SPARSE_RESIDUALS;
@@ -138,7 +139,7 @@ static void SelectSocpOutput(AppDrvLibChassisTorqueAllocInstance_s *inst,
     for (uint8_t wheel = 0u; wheel < APP_DRVLIB_CHASSIS_TORQUE_ALLOC_WHEEL_NUM; wheel++)
     {
         const float limit = inst->wheel_force_max_n * inst->chassis.cfg.wheel[wheel].radius;
-        if (!(fabsf(out->wheel_torque_nm[wheel]) <= limit) || !isfinite(out->lateral_force_n[wheel]) ||
+        if (!(fabsf(out->drive_torque_nm[wheel]) <= limit) || !isfinite(out->lateral_force_n[wheel]) ||
             !(out->friction_utilization[wheel] <= 1.001f))
         {
             return;
@@ -148,7 +149,7 @@ static void SelectSocpOutput(AppDrvLibChassisTorqueAllocInstance_s *inst,
     for (uint8_t wheel = 0u; wheel < APP_DRVLIB_CHASSIS_TORQUE_ALLOC_WHEEL_NUM; wheel++)
     {
         data->steer_angle[wheel] = in->steer_angle_rad[wheel];
-        data->selected.wheel_torque[wheel] = out->wheel_torque_nm[wheel];
+        data->selected.wheel_torque[wheel] = out->drive_torque_nm[wheel];
         data->selected.lateral_force[wheel] = out->lateral_force_n[wheel];
     }
     data->output_is_socp = 1u;

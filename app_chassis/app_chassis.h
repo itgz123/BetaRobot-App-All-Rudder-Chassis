@@ -3,6 +3,16 @@
 
 #include <stdint.h>
 
+/* 轮序沿用 lib_chassis 的四轮约定 LF/LB/RB/RF（顺时针一圈） */
+typedef enum : uint8_t
+{
+    APP_WHEEL_LF = 0,
+    APP_WHEEL_LB,
+    APP_WHEEL_RB,
+    APP_WHEEL_RF,
+    APP_WHEEL_NUM,
+} AppWheel_e;
+
 void AppChassisInit(void);
 
 /* 单任务 500Hz，默认每拍更新指令、观测、舵向和力控。 */

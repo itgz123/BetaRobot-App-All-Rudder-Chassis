@@ -15,6 +15,8 @@ cmake --build --preset Release
 - `robot_def.h`：硬件、几何、安装方向和电机零位。`app_parameter.h`：任务频率、控制参数、分配器和遥测帧选择。`app_rls_parameter.h`：辨识参数。
 - `app/app_vofa_cfg.h`：应用和驱动共用的 UART10 与 67 个用户通道。默认 `SOCP_CHECK` 帧，500 Hz 控制任务每两拍发送一次。
 
+架空标定 M3508 的轮端惯量和双向摩擦时，把 `app_parameter.h` 中的 `APP_CHASSIS_WHEEL_ID_ENABLE` 改为 1，按原流程编译烧录。详见 [单轮架空辨识](docs/单轮架空辨识.md)。
+
 主机自检使用 GCC，不需要连接开发板：
 
 ```bash

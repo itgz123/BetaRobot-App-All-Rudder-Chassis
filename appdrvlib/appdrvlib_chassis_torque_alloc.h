@@ -48,7 +48,7 @@ typedef struct
     /* 新 SOCP 分配器是否初始化成功 */
     uint8_t socp_ready;
 
-    /* 送电机的 selected */
+    /* 送电机的 selected，SOCP 的 wheel_torque 已含轮端前馈 */
     LibChassisTorque_s selected;
     uint8_t alloc_ok;
     uint8_t output_is_socp;

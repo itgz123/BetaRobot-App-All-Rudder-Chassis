@@ -27,6 +27,7 @@
 
 // app
 #include "app_chassis.h"
+#include "wheel_id_parameter.h"
 #include "app.h"           // gimbal2chassis_data_t / chassis2gimbal_data_t / chassis_mode
 #include "app_parameter.h" // CAN 分配 / 电机 ID / 链路超时
 #include "app_rls_parameter.h" // RLS 调度 / 标定 / 更新与预测开关
@@ -56,6 +57,13 @@
 #include "bsp_freertos_status.h" // 任务 CPU 占用（Chassis / IDLE 最近窗口）
 // std
 #include <string.h>
+#if APP_CHASSIS_WHEEL_ID_ENABLE
+#include "wheel_id.h"
+#if APP_CHASSIS_JZ_ID_ENABLE || APP_STEER_TEST_ENABLE || APP_IMU_VOFA_ENABLE || APP_STEER_VOFA_ENABLE
+#error "Wheel identification requires exclusive motor output and telemetry"
+#endif
+static volatile uint8_t s_wheel_id_received_command;
+#endif
 #if APP_CHASSIS_JZ_ID_ENABLE
 #include "lib_chassis_jz_id.h"
 static ChassisJzId s_jz;
@@ -66,7 +74,7 @@ static volatile uint8_t s_jz_received_command;
 #if (APP_IMU_VOFA_ENABLE != 0u) && ((APP_IMU_VOFA_BASE_CH) + 18u) > VOFA_CHANNELS
 #error "APP_IMU_VOFA_BASE_CH + 18 exceeds VOFA_CHANNELS"
 #endif
-#if (APP_CHASSIS_VOFA_CH_NUM > VOFA_CHANNELS)
+#if !APP_CHASSIS_WHEEL_ID_ENABLE && (APP_CHASSIS_VOFA_CH_NUM > VOFA_CHANNELS)
 #error "APP_CHASSIS_VOFA_CH_NUM exceeds VOFA_CHANNELS"
 #endif
 #if (APP_IMU_VOFA_ENABLE != 0u) && ((APP_IMU_VOFA_BASE_CH) <= APP_CHASSIS_VOFA_CH_NUM)
@@ -144,16 +152,6 @@ DRV_DJIMOTOR_BROADCAST_INSTANCE_DEF(steer_lb);
 DRV_DJIMOTOR_BROADCAST_INSTANCE_DEF(steer_rb);
 DRV_DJIMOTOR_BROADCAST_INSTANCE_DEF(steer_rf);
 DRV_DJIMOTOR_BROADCAST_GROUP_DEF(steer_group);
-
-/* 轮序沿用 lib_chassis 的四轮约定 LF/LB/RB/RF（顺时针一圈） */
-typedef enum : uint8_t
-{
-    APP_WHEEL_LF = 0,
-    APP_WHEEL_LB,
-    APP_WHEEL_RB,
-    APP_WHEEL_RF,
-    APP_WHEEL_NUM,
-} AppWheel_e;
 
 typedef enum : uint8_t
 {
@@ -348,7 +346,7 @@ static uint8_t s_steer_pred_primed[APP_STEER_NUM];
  *   g_chassis_w_fb          控制选中角速度（独立 IMU 或融合）(rad/s)
  *   g_chassis_ik_steer_target[4]  逆解期望舵角（舵轮侧 rad）
  *   g_chassis_ik_wheel_speed[4]   逆解期望轮速大小（轮侧 rad/s，无符号）
- *   g_chassis_wheel_torque     控制器输出：轮缘力矩 (N·m，沿当前舵向)
+ *   g_chassis_wheel_torque     轮端总力矩 (N·m，SOCP 选中时含传动补偿)
  *   g_chassis_wheel_motor_torque 换到电机侧并乘方向后的下发值 (N·m)
  * §3 的命令/yaw 双环/前馈/速度力 PID/法向力在 appdrvlib_chassis_force_ctrl 的
  * ForceCtrlData，最小范数结果在 appdrvlib_chassis_torque_alloc 的
@@ -400,6 +398,9 @@ static float s_power_cal_sum_w;
 static void GimbalRecvOnFrame(const uint8_t *payload)
 {
     memcpy(&g_gimbal2chassis_data, payload, sizeof(g_gimbal2chassis_data));
+#if APP_CHASSIS_WHEEL_ID_ENABLE
+    s_wheel_id_received_command = 1u;
+#endif
 #if APP_CHASSIS_JZ_ID_ENABLE
     s_jz_received_command = 1u;
 #endif
@@ -1041,6 +1042,16 @@ static void ChassisForceControl(float dt_s, const AppDrvLibChassisForceCtrlInput
 #endif
         alloc_in.normal_force_n[i] = ctrl->normal_force[i];
         alloc_in.omega_radps[i] = s_chassis_state.wheel_speed[i];
+#if CHASSIS_ALLOCATOR_OUTPUT_SELECT == CHASSIS_ALLOCATOR_OUTPUT_SOCP
+        /* 与整车前馈共用限幅滤波后的指令加速度。零轮载保持零驱动。 */
+        if (ctrl->normal_force[i] > 0.0f)
+        {
+            const LibChassisWheel_s *wheel = &s_chassis_ik.cfg.wheel[i];
+            alloc_in.feedforward_nm[i] = WheelDriveFeedforwardNm(i, alloc_in.omega_radps[i], alloc_in.steer_angle_rad[i],
+                                                                 wheel->x, wheel->y, wheel->radius,
+                                                                 ctrl->ax_cmd, ctrl->ay_cmd, ctrl->alpha_cmd);
+        }
+#endif
     }
     alloc_in.wrench_fx_n = ctrl->wrench_fx;
     alloc_in.wrench_fy_n = ctrl->wrench_fy;
@@ -1049,8 +1060,8 @@ static void ChassisForceControl(float dt_s, const AppDrvLibChassisForceCtrlInput
 #if (CHASSIS_ALLOCATOR_COMPUTE_SOCP != 0)
     /* 把现有 4 轮向功率 RLS 映射到分配器的凸功率约束。
      *   P = Kt·I·ω + k1·|ω_motor| + k2·I² + k3_idle
-     * 用轮侧速度 ω_w、轮缘力 F_r=R·F 改写：
-     *   I = R·F/(gear·Kt)， mechanical = R·ω_w·F_r；
+     * 用实测轮速 ω_w、驱动总力 F_d = F_r + τ_ff/R 改写，分配器展开偏置项：
+     *   I = R·F_d/(gear·Kt)， mechanical = R·ω_w·F_d；
      *   p_F² = k2/(gear·Kt)² · R²；k4·ω_w = k1·gear·|ω_w|。
      * P_tot 为裁判预算加可选额外功率，再扣除预留量。 */
     const float kt_w = s_rls_power_out.kt_wheel_nm_per_a;
@@ -1166,7 +1177,7 @@ static void ChassisVofaSetCpuChannels(void)
 }
 
 #if !APP_CHASSIS_JZ_ID_ENABLE && (APP_CHASSIS_VOFA_FRAME_SELECT == APP_CHASSIS_VOFA_FRAME_SOCP_CHECK)
-#if !CHASSIS_ALLOCATOR_COMPUTE_SOCP || APP_CHASSIS_VOFA_SEND_DIV != 2u || VOFA_CHANNELS != 67
+#if !APP_CHASSIS_WHEEL_ID_ENABLE && (!CHASSIS_ALLOCATOR_COMPUTE_SOCP || APP_CHASSIS_VOFA_SEND_DIV != 2u || VOFA_CHANNELS != 67)
 #error "SOCP_CHECK requires SOCP enabled, two chassis ticks per frame and 67 channels"
 #endif
 static float s_socp_check_sample[33];
@@ -1184,7 +1195,8 @@ static void ChassisSocpCheckCapture(const LibChassisTorqueAllocInput_s *input,
                            ((uint32_t)s_chassis_allocator.data.output_is_socp << 15) |
                            ((uint32_t)out->min_norm_violation_mask << 16) |
                            ((uint32_t)(solve_us > APP_CHASSIS_SOCP_BUDGET_US) << 20) |
-                           ((uint32_t)(solve_us > 2000u) << 21);
+                           ((uint32_t)(solve_us > 2000u) << 21) |
+                           ((uint32_t)(out->valid && out->feedforward_scale < 1.0f) << 22);
     if (s_vofa_send_div_cnt == 0u)
     {
         s_socp_check_prev_flags = flags;
@@ -2194,6 +2206,10 @@ uint8_t AppChassisIsCommOnline(void)
 
 void AppChassisInit(void)
 {
+#if APP_CHASSIS_WHEEL_ID_ENABLE
+    s_wheel_id_received_command = 0u;
+    WheelIdInit();
+#endif
 #if APP_CHASSIS_JZ_ID_ENABLE
     s_jz = (ChassisJzId){0};
     s_jz_received_command = 0u;
@@ -2314,6 +2330,42 @@ void AppChassisInit(void)
     ChassisRlsInit();
 }
 
+#if APP_CHASSIS_WHEEL_ID_ENABLE
+static void ChassisWheelIdRun(float dt_s, uint8_t mode)
+{
+    static_assert((unsigned)APP_CHASSIS_WHEEL_ID_INDEX < APP_WHEEL_NUM && VOFA_CHANNELS == 23);
+    const unsigned i = APP_CHASSIS_WHEEL_ID_INDEX;
+    const DrvDJIMotorBroadcastData_s *wheel = &g_chassis_wheel_data[i];
+    const float direction = (float)s_wheel_dir[i];
+    ChassisSteerDisable(dt_s);
+    DrvDJIMotorBroadcastGroupSend(&steer_group);
+    ChassisKinematicsForwardUpdate();
+    ChassisObserverUpdate(dt_s);
+    ChassisStateUpdate();
+    const bool online = s_wheel_id_received_command && g_chassis_comm_online;
+    const WheelIdSample sample = {
+        .position = direction * wheel->position,
+        .speed = direction * wheel->speed,
+        .current = direction * wheel->current,
+        .feedback_us = wheel->timestamp_us,
+        .stop = online && mode == CHASSIS_MODE_STOP,
+        .enabled = online && mode != CHASSIS_MODE_STOP && mode <= CHASSIS_MODE_FREE,
+        .valid = !wheel->error && wheel->temperature < APP_CHASSIS_WHEEL_ID_TEMP_TRIP_C && g_chassis_imu_valid &&
+                 g_chassis_state == CHASSIS_STATE_NORMAL,
+    };
+    memset(g_chassis_wheel_torque, 0, sizeof(g_chassis_wheel_torque));
+    g_chassis_wheel_torque[i] = WheelIdStep(&sample, DWT_GetTimeUs());
+    g_chassis_enabled = (uint8_t)WheelIdRunning();
+    const uint64_t command_us = DWT_GetTimeUs();
+    ChassisWheelOutput(g_chassis_enabled);
+    WheelIdSend(&sample, command_us, g_chassis_wheel_torque[i]);
+    ChassisSuperCapUpdate(dt_s);
+    /* 架空轮速不代表车体运动。 */
+    g_chassis_vx_fb = g_chassis_vy_fb = g_chassis_w_fb = 0.0f;
+    ChassisSendFeedback();
+}
+#endif
+
 void AppChassisRun(float dt, uint64_t time_stamp)
 {
     (void)time_stamp;
@@ -2337,6 +2389,10 @@ void AppChassisRun(float dt, uint64_t time_stamp)
     /* 4. 总使能每拍更新。 */
     const gimbal2chassis_data_t command = g_gimbal2chassis_data;
     const uint8_t mode = (uint8_t)CHASSIS_COMM_GET_MODE(command);
+#if APP_CHASSIS_WHEEL_ID_ENABLE
+    ChassisWheelIdRun(dt_s, mode);
+    return;
+#endif
     g_chassis_enabled = (uint8_t)(g_chassis_comm_online && g_chassis_theta_valid && mode != CHASSIS_MODE_STOP);
 #if APP_CHASSIS_JZ_ID_ENABLE
     g_chassis_enabled = (uint8_t)(g_chassis_enabled && mode <= CHASSIS_MODE_FREE &&

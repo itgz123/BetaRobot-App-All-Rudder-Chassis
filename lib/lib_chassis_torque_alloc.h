@@ -17,9 +17,9 @@
  *   3) 固定 k_xy、k_z，min Σ(F_ri² + F_ti²)
  *
  * 约束：
- *   3 条整车等式（Fx/Fy/Mz）、4 轮轮端转矩盒 |R·F_ri| <= M_i、
+ *   3 条整车等式（Fx/Fy/Mz）、4 轮轮端转矩盒 |R·F_ri + feedforward_scale·τ_ff,i| <= M_i、
  *   4 个轮胎摩擦圆 F_ri² + F_ti² <= (μ·F_Ni)²、
- *   1 条总功率上限 Σ(p_i·F_ri² + q_i·F_ri) <= P_avail、
+ *   1 条总功率上限 ΣP_i <= P_limit、
  *   k_xy/k_z 盒约束 0..1。
  *
  * 求解器：
@@ -30,11 +30,11 @@
  *   KKT 矩阵规模最大 10+10。
  *
  * 功率模型：
- *   P_i = k1_i + k2_i·ω_i² + k3_i·(R_i·F_ri)² + k4_i·ω_i + k_mech_i·F_ri
- *   P_avail = P_limit - Σ(k1_i + k2_i·ω_i² + k4_i·ω_i)
- *   p_i = k3_i·R_i²，q_i = k_mech_i。
- *   文档中的 P_i=k1+k2ω²+k3R²F_r²+k4ω 对应 q_i=0；k_mech_i 是可选扩展，
- *   用于把 qc_open/RLS 功率模型里的机械功率项(R·ω·F_r)纳入同一凸约束。
+ *   b_i = feedforward_scale·τ_ff,i/R_i，F_di = F_ri + b_i。仅功率与驱动力矩使用 F_di。
+ *   P_i = k1_i + k2_i·ω_i² + k3_i·(R_i·F_di)² + k4_i·ω_i + k_mech_i·F_di
+ *   展开后 p_i = k3_i·R_i²，q_i = k_mech_i + 2p_i·b_i。
+ *   P_avail = P_limit - Σ(k1_i + k2_i·ω_i² + k4_i·ω_i)。
+ *   Σ(p_i·F_ri² + q_i·F_ri + p_i·b_i² + k_mech_i·b_i) <= P_avail。
  *
  * 退化处理：
  *   - F_Ni<=0 或 μ<=0 的轮子径向/切向力都固定为 0；
@@ -112,6 +112,7 @@ typedef struct
     uint8_t use_structured_ipm;
     uint8_t prune_redundant_torque_bounds;
     uint8_t use_sparse_residuals;
+    float feedforward_power_fraction; /* 前馈允许占用的 P_avail 比例，0 禁用预限幅，启用时取 (0,1) */
 } LibChassisTorqueAllocConfig_s;
 
 /* 每拍输入 */
@@ -143,8 +144,11 @@ typedef struct
     float k3_w_per_nm2[LIB_CHASSIS_TORQUE_ALLOC_WHEEL_NUM];
     float k4_w_per_radps[LIB_CHASSIS_TORQUE_ALLOC_WHEEL_NUM];
 
-    /* 可选机械功率线性项 q_i [W/N]，乘 F_ri；不用时置 0 */
+    /* 可选机械功率线性项 q_i [W/N]，乘 F_di；不用时置 0 */
     float k_mech_w_per_n[LIB_CHASSIS_TORQUE_ALLOC_WHEEL_NUM];
+
+    /* 有符号轮端前馈 [N·m]，默认 0。绝对值不得超过轮端上限。 */
+    float feedforward_nm[LIB_CHASSIS_TORQUE_ALLOC_WHEEL_NUM];
 } LibChassisTorqueAllocInput_s;
 
 /* 输出 */
@@ -153,7 +157,9 @@ typedef struct
     /* 最终分配（LF/LB/RB/RF 由调用方轮序决定） */
     float radial_force_n[LIB_CHASSIS_TORQUE_ALLOC_WHEEL_NUM];
     float lateral_force_n[LIB_CHASSIS_TORQUE_ALLOC_WHEEL_NUM];
-    float wheel_torque_nm[LIB_CHASSIS_TORQUE_ALLOC_WHEEL_NUM];
+    float wheel_torque_nm[LIB_CHASSIS_TORQUE_ALLOC_WHEEL_NUM]; /* 接地轮矩 R·Fr */
+    float drive_torque_nm[LIB_CHASSIS_TORQUE_ALLOC_WHEEL_NUM]; /* 电机折算到轮端 R·Fr + feedforward_scale·τ_ff */
+    float feedforward_scale; /* 本拍四轮前馈统一比例，与 k_xy、k_z 无关 */
 
     /* 最终使用的降额系数与各级原始解 */
     float k_xy;

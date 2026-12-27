@@ -140,6 +140,9 @@ static void CheckConstraints(const char *name,
         const float s = sinf(theta);
         const float fr = out->radial_force_n[i];
         const float ft = out->lateral_force_n[i];
+        const float drive = TEST_RADIUS * fr + out->feedforward_scale * in->feedforward_nm[i];
+        CHECK(fabsf(out->wheel_torque_nm[i] - TEST_RADIUS * fr) < 1e-5f, "contact torque");
+        CHECK(fabsf(out->drive_torque_nm[i] - drive) < 1e-5f, "drive includes feedforward once");
         fx += fr * c - ft * s;
         fy += fr * s + ft * c;
         mz += px[i] * (fr * s + ft * c) - py[i] * (fr * c - ft * s);
@@ -148,8 +151,8 @@ static void CheckConstraints(const char *name,
             const float w = in->omega_radps[i];
             power += in->k1_w[i] + in->k2_w_per_radps2[i] * w * w +
                      in->k4_w_per_radps[i] * w +
-                     in->k3_w_per_nm2[i] * (TEST_RADIUS * TEST_RADIUS) * fr * fr +
-                     in->k_mech_w_per_n[i] * fr;
+                     in->k3_w_per_nm2[i] * drive * drive +
+                     in->k_mech_w_per_n[i] * (drive / TEST_RADIUS);
         }
     }
 
@@ -177,7 +180,7 @@ static void CheckConstraints(const char *name,
                     name, (unsigned)i, (double)force, (double)fric);
             g_fails++;
         }
-        if (fabsf(out->radial_force_n[i] * TEST_RADIUS) > TEST_TORQUE_MAX + ineq_tol)
+        if (fabsf(out->drive_torque_nm[i]) > TEST_TORQUE_MAX + ineq_tol)
         {
             fprintf(stderr, "FAIL %-20s wheel %u torque > limit\n", name, (unsigned)i);
             g_fails++;
@@ -196,6 +199,7 @@ static void CheckConstraints(const char *name,
 
     if ((in->power_enable != 0u) && (out->power_model_valid != 0u))
     {
+        CHECK(fabsf(power - out->power_w) < 1e-3f, "power matches total drive torque");
         if (power > in->power_limit_w + ineq_tol)
         {
             fprintf(stderr, "FAIL %-20s power %.4f > %.4f\n",
@@ -723,6 +727,81 @@ static void TestTorqueLimited(void)
     CheckConstraints("torque-limited", &in, &out, 1e-2f, 2e-2f);
 }
 
+static void TestFeedforward(uint8_t structured)
+{
+    LibChassisTorqueAllocConfig_s cfg;
+    LibChassisTorqueAllocInput_s in;
+    LibChassisTorqueAllocOutput_s out;
+    const float loads[4] = {34.3f, 34.3f, 34.3f, 34.3f};
+    TestConfig(&cfg);
+    cfg.joint_yaw_weight = 0.5f;
+    cfg.max_iter = TEST_JOINT_MAX_ITER;
+    cfg.use_structured_ipm = structured;
+    cfg.use_sparse_residuals = structured;
+    cfg.prune_redundant_torque_bounds = structured;
+    CHECK(LibChassisTorqueAllocInit(&cfg) == 0, "init drive feedforward");
+    TestInput(&in, loads, 0.0f, 0.0f, 0.0f);
+    in.power_enable = 1u;
+    in.power_limit_w = 70.0f;
+    for (int i = 0; i < 4; ++i)
+    {
+        in.k1_w[i] = 1.0f;
+        in.k3_w_per_nm2[i] = 2.0f;
+        in.omega_radps[i] = 20.0f;
+        in.k_mech_w_per_n[i] = TEST_RADIUS * in.omega_radps[i];
+        in.feedforward_nm[i] = 0.4f;
+    }
+    CHECK(LibChassisTorqueAllocSolve(&in, &out) == 0 && out.min_norm_fast_path, "zero contact fast path");
+    CHECK(fabsf(out.power_w - 37.28f) < 0.001f, "nonzero power at zero wrench");
+    CheckConstraints("zero contact", &in, &out, 1e-3f, 1e-3f);
+    in.wrench_fx_n = 50.0f;
+    CHECK(LibChassisTorqueAllocSolve(&in, &out) == 0 && out.converged && !out.min_norm_fast_path &&
+          out.min_norm_violation_mask == LIB_CHASSIS_TORQUE_ALLOC_VIOL_POWER, "feedforward activates power row");
+    CHECK(out.k_xy > 0.57f && out.k_xy < 0.60f && fabsf(out.power_w - 70.0f) < 0.02f,
+          "IPM handles copper cross term and constant");
+    CheckConstraints("shifted power", &in, &out, 0.01f, 0.01f);
+    in.power_limit_w = 15.0f;
+    in.wrench_fx_n = -40.0f;
+    CHECK(LibChassisTorqueAllocSolve(&in, &out) == 0 && out.min_norm_fast_path && out.power_w < 0.0f,
+          "braking feasible even when feedforward alone exceeds budget");
+    CheckConstraints("braking", &in, &out, 0.01f, 0.01f);
+    cfg.feedforward_power_fraction = 0.95f;
+    in.wrench_fx_n = 0.0f;
+    CHECK(LibChassisTorqueAllocInit(&cfg) == 0 && LibChassisTorqueAllocSolve(&in, &out) == 0 &&
+          out.min_norm_fast_path && out.feedforward_scale > 0.0f && out.feedforward_scale < 1.0f &&
+          fabsf(out.power_w - (4.0f + 0.95f * 11.0f)) < 0.001f, "feedforward capped before solving");
+    CheckConstraints("capped feedforward", &in, &out, 0.01f, 0.01f);
+    in.wrench_fx_n = 50.0f;
+    CHECK(LibChassisTorqueAllocSolve(&in, &out) == 0 && out.converged && out.k_xy > 0.0f &&
+          out.feedforward_scale < 1.0f && fabsf(out.power_w - 15.0f) < 0.02f, "use remaining budget");
+    CheckConstraints("capped power IPM", &in, &out, 0.01f, 0.01f);
+    in.power_limit_w = 70.0f;
+    cfg.now_us = TestNowUs;
+    cfg.solve_budget_us = 1u;
+    CHECK(LibChassisTorqueAllocInit(&cfg) == 0 && LibChassisTorqueAllocSolve(&in, &out) == 0 &&
+          out.fallback == LIB_CHASSIS_TORQUE_ALLOC_FALLBACK_SCALED, "scaled power fallback");
+    CheckConstraints("scaled power", &in, &out, 0.01f, 0.01f);
+
+    /* μN < 25 N，但加上 5 N 前馈后必须保留力矩盒。反向制动可用更多余量。 */
+    cfg.solve_budget_us = 0u;
+    for (int i = 0; i < 4; ++i) cfg.torque_max_nm[i] = 25.0f * TEST_RADIUS;
+    CHECK(LibChassisTorqueAllocInit(&cfg) == 0, "init shifted torque");
+    for (int sign = -1; sign <= 1; sign += 2)
+    {
+        TestInput(&in, loads, (float)sign * 92.0f, 0.0f, 0.0f);
+        for (int i = 0; i < 4; ++i) in.feedforward_nm[i] = (float)sign * 5.0f * TEST_RADIUS;
+        CHECK(LibChassisTorqueAllocSolve(&in, &out) == 0 && out.converged &&
+              out.min_norm_violation_mask == LIB_CHASSIS_TORQUE_ALLOC_VIOL_TORQUE, "shifted torque bound kept");
+        CHECK(fabsf(out.k_xy - 80.0f/92.0f) < 0.001f, "asymmetric drive limit");
+        CheckConstraints("shifted torque", &in, &out, 0.01f, 0.01f);
+        in.wrench_fx_n *= -1.0f;
+        CHECK(LibChassisTorqueAllocSolve(&in, &out) == 0 && out.min_norm_fast_path, "opposing torque fits");
+        CheckConstraints("opposing torque", &in, &out, 0.01f, 0.01f);
+    }
+    in.feedforward_nm[0] = NAN;
+    CHECK(LibChassisTorqueAllocSolve(&in, &out) < 0 && !out.valid, "NaN feedforward rejected");
+}
+
 static void TestPowerZero(void)
 {
     LibChassisTorqueAllocConfig_s cfg;
@@ -834,6 +913,8 @@ int main(void)
     TestPrunedTorqueBounds(0u);
     TestPrunedTorqueBounds(1u);
     TestPowerZero();
+    TestFeedforward(0u);
+    TestFeedforward(1u);
     TestPriority();
     TestPowerModelInvalid();
     TestRandom("priority", 0.0f, 0u, 0u, 0u);

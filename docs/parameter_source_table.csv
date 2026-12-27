@@ -251,3 +251,48 @@
 273,app_parameter.h,APP_CHASSIS_JZ_ID_ENABLE,0u,1 = STOP 后使能自动原地逐频辨识等效惯量，接管控制和 VOFA,调参,调参
 278,app_parameter.h,APP_CHASSIS_POWER_BOOST_W,100u,额外功率档增加的负载预算 (W),调参,调参
 279,app_parameter.h,APP_CHASSIS_POWER_MARGIN_W,5u,SOCP 两档统一预留功率 (W),调参,调参
+280,app_parameter.h,APP_CHASSIS_WHEEL_ID_ENABLE,0u,1 = 架空单轮辨识，云台在线且模式有效非 STOP 时启动,调参,调参
+281,app_parameter.h,APP_CHASSIS_WHEEL_ID_INDEX,2u,0 左前 LF、1 左后 LB、2 右后 RB、3 右前 RF,调参,调参
+282,app_parameter.h,APP_CHASSIS_WHEEL_ID_FF_ENABLE,0u,单轮试验 0 纯反馈、1 惯量和双向平均摩擦前馈,调参,调参
+283,app_parameter.h,APP_CHASSIS_WHEEL_ID_POS_KP,15.0f,位置环比例增益 (1/s),调参,调参
+284,app_parameter.h,APP_CHASSIS_WHEEL_ID_POS_OUT_MAX,26.0f,位置环输出限幅 (rad/s),调参,调参
+285,app_parameter.h,APP_CHASSIS_WHEEL_ID_VEL_KP,0.07f,速度环比例增益 (N·m·s/rad),调参,调参
+286,app_parameter.h,APP_CHASSIS_WHEEL_ID_VEL_KI,0.4f,速度环积分增益 (N·m/rad),调参,调参
+287,app_parameter.h,APP_CHASSIS_WHEEL_ID_VEL_I_LIMIT,0.35f,速度环积分限幅 (N·m),调参,调参
+288,app_parameter.h,APP_CHASSIS_WHEEL_ID_DT_MAX_S,0.004f,PID 计算步长上限 (s),调参,调参
+289,app_chassis/wheel_id_parameter.h,wheel_id_parameters[APP_WHEEL_LF].inertia,0.00415f,轮端等效惯量 (kg·m²),辨识,主表
+290,app_chassis/wheel_id_parameter.h,wheel_id_parameters[APP_WHEEL_LF].friction_coulomb_pos,0.157f,正向库仑摩擦 (N·m),辨识,主表
+291,app_chassis/wheel_id_parameter.h,wheel_id_parameters[APP_WHEEL_LF].friction_coulomb_neg,0.1431f,反向库仑摩擦 (N·m),辨识,主表
+292,app_chassis/wheel_id_parameter.h,wheel_id_parameters[APP_WHEEL_LF].friction_viscous_pos,0.01155f,正向黏性摩擦 (N·m·s/rad),辨识,主表
+293,app_chassis/wheel_id_parameter.h,wheel_id_parameters[APP_WHEEL_LF].friction_viscous_neg,0.01102f,反向黏性摩擦 (N·m·s/rad),辨识,主表
+294,app_chassis/wheel_id_parameter.h,wheel_id_parameters[APP_WHEEL_LF].friction_speed_deadband,0.4f,tanh 过零速度尺度 (rad/s),调参,调参
+295,app_parameter.h,APP_CHASSIS_WHEEL_ID_SETTLE_US,1000000u,启动静置时间 (μs),调参,调参
+296,app_parameter.h,APP_CHASSIS_WHEEL_ID_START_SPEED_MAX,0.5f,静置结束允许的轮速上限 (rad/s),调参,调参
+297,app_parameter.h,APP_CHASSIS_WHEEL_ID_SPEED_MAX,30.0f,轮速保护阈值 (rad/s),调参,调参
+298,app_parameter.h,APP_CHASSIS_WHEEL_ID_CURRENT_LIMIT_A,3.0f,电机指令限流 (A),调参,调参
+299,app_parameter.h,APP_CHASSIS_WHEEL_ID_CURRENT_TRIP_A,5.0f,电机反馈电流保护阈值 (A),调参,调参
+300,app_parameter.h,APP_CHASSIS_WHEEL_ID_TEMP_TRIP_C,70,电机温度保护阈值 (℃),调参,调参
+301,app_parameter.h,APP_CHASSIS_WHEEL_ID_POS_ERROR_MAX,0.8f,位置跟踪误差上限 (rad),调参,调参
+302,app_parameter.h,APP_CHASSIS_WHEEL_ID_FB_TIMEOUT_US,4000u,反馈年龄上限 (μs),调参,调参
+303,app_parameter.h,APP_CHASSIS_WHEEL_ID_MAX_GAP_US,5000u,解绕及控制间隔上限 (μs),调参,调参
+304,app_parameter.h,APP_CHASSIS_WHEEL_ID_JERK,±12 rad / 0.3 s / 5 档,往返速度 2、5、10、16、22 rad/s，加速度和 jerk 见头文件,调参,调参
+305,app_parameter.h,APP_CHASSIS_WHEEL_ID_SINE_SWEEP,1～4 Hz / 0.16 rad,位置正弦扫频，每档 6 s，间隔 0.5 s,调参,调参
+306,app_parameter.h,APP_CHASSIS_SOCP_FF_POWER_FRACTION,0.95f,前馈功率占可用预算的比例上限，0 关闭预限幅,调参,调参
+307,app_chassis/wheel_id_parameter.h,wheel_id_parameters[APP_WHEEL_LB].inertia,0.00424f,轮端等效惯量 (kg·m²),辨识,主表
+308,app_chassis/wheel_id_parameter.h,wheel_id_parameters[APP_WHEEL_LB].friction_coulomb_pos,0.0820f,正向库仑摩擦 (N·m),辨识,主表
+309,app_chassis/wheel_id_parameter.h,wheel_id_parameters[APP_WHEEL_LB].friction_coulomb_neg,0.0760f,反向库仑摩擦 (N·m),辨识,主表
+310,app_chassis/wheel_id_parameter.h,wheel_id_parameters[APP_WHEEL_LB].friction_viscous_pos,0.00595f,正向黏性摩擦 (N·m·s/rad),辨识,主表
+311,app_chassis/wheel_id_parameter.h,wheel_id_parameters[APP_WHEEL_LB].friction_viscous_neg,0.00546f,反向黏性摩擦 (N·m·s/rad),辨识,主表
+312,app_chassis/wheel_id_parameter.h,wheel_id_parameters[APP_WHEEL_LB].friction_speed_deadband,0.4f,tanh 过零速度尺度 (rad/s),调参,调参
+313,app_chassis/wheel_id_parameter.h,wheel_id_parameters[APP_WHEEL_RB].inertia,0.00405f,轮端等效惯量 (kg·m²),辨识,主表
+314,app_chassis/wheel_id_parameter.h,wheel_id_parameters[APP_WHEEL_RB].friction_coulomb_pos,0.1299f,正向库仑摩擦 (N·m),辨识,主表
+315,app_chassis/wheel_id_parameter.h,wheel_id_parameters[APP_WHEEL_RB].friction_coulomb_neg,0.1175f,反向库仑摩擦 (N·m),辨识,主表
+316,app_chassis/wheel_id_parameter.h,wheel_id_parameters[APP_WHEEL_RB].friction_viscous_pos,0.01198f,正向黏性摩擦 (N·m·s/rad),辨识,主表
+317,app_chassis/wheel_id_parameter.h,wheel_id_parameters[APP_WHEEL_RB].friction_viscous_neg,0.01157f,反向黏性摩擦 (N·m·s/rad),辨识,主表
+318,app_chassis/wheel_id_parameter.h,wheel_id_parameters[APP_WHEEL_RB].friction_speed_deadband,0.4f,tanh 过零速度尺度 (rad/s),调参,调参
+319,app_chassis/wheel_id_parameter.h,wheel_id_parameters[APP_WHEEL_RF].inertia,0.00407f,轮端等效惯量 (kg·m²),辨识,主表
+320,app_chassis/wheel_id_parameter.h,wheel_id_parameters[APP_WHEEL_RF].friction_coulomb_pos,0.0819f,正向库仑摩擦 (N·m),辨识,主表
+321,app_chassis/wheel_id_parameter.h,wheel_id_parameters[APP_WHEEL_RF].friction_coulomb_neg,0.0786f,反向库仑摩擦 (N·m),辨识,主表
+322,app_chassis/wheel_id_parameter.h,wheel_id_parameters[APP_WHEEL_RF].friction_viscous_pos,0.01069f,正向黏性摩擦 (N·m·s/rad),辨识,主表
+323,app_chassis/wheel_id_parameter.h,wheel_id_parameters[APP_WHEEL_RF].friction_viscous_neg,0.01018f,反向黏性摩擦 (N·m·s/rad),辨识,主表
+324,app_chassis/wheel_id_parameter.h,wheel_id_parameters[APP_WHEEL_RF].friction_speed_deadband,0.4f,tanh 过零速度尺度 (rad/s),调参,调参

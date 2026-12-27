@@ -6,7 +6,7 @@
 >
 > 参数表沿用原有编号，功率增量与预留量编号 278、279。
 >
-> 需要逐项填写“来源”的扁平表见 [parameter_source_table.md](parameter_source_table.md)（252 项，来源已填并按来源分区），同内容 CSV 见 [parameter_source_table.csv](parameter_source_table.csv)；当前硬件下的数据/RLS 可用性见 [rls_plan_and_data_analysis.md](rls_plan_and_data_analysis.md)；调参顺序、激励工况和脚本见 [tuning_guide.md](tuning_guide.md)。
+> 需要逐项填写“来源”的扁平表见 [parameter_source_table.md](parameter_source_table.md)（278 项，来源已填并按来源分区），同内容 CSV 见 [parameter_source_table.csv](parameter_source_table.csv)；当前硬件下的数据/RLS 可用性见 [rls_plan_and_data_analysis.md](rls_plan_and_data_analysis.md)；调参顺序、激励工况和脚本见 [tuning_guide.md](tuning_guide.md)。
 
 ## 0. 分类标签
 
@@ -209,6 +209,13 @@
 | `APP_CHASSIS_WHEEL_SPEED_LIMIT_SCALE` | 0.7 | `TUNE` | 横摆轮速预算为额定轮端线速的 70%，纯平动上限仍取额定线速 | 手动 |
 | `APP_CHASSIS_GYRO_W_MAX` | 约 9.78 | `CONST`（派生） | 零平动时取 `0.7*R*w_3508_rated/r_corner` 与 GM6020 空载上限的较小值 | 运行时再扣除平动余量 |
 | `APP_CHASSIS_JZ_ID_ENABLE` | 0 | `TUNE` | STOP 后使能自动逐频旋转、拟合等效惯量，接管控制和 VOFA | 见 `tuning_guide.md` §9；仅安全场地 |
+| `APP_CHASSIS_WHEEL_ID_ENABLE` | 0 | `TUNE` | 1 = 架空单轮辨识，云台在线且模式有效非 STOP 时启动 | [单轮架空辨识](单轮架空辨识.md) |
+| `APP_CHASSIS_WHEEL_ID_INDEX` | 2 | `TUNE` | 0 左前 LF、1 左后 LB、2 右后 RB、3 右前 RF | [单轮架空辨识](单轮架空辨识.md) |
+| `APP_CHASSIS_WHEEL_ID_FF_ENABLE` | 0 | `TUNE` | 单轮试验 0 纯反馈、1 惯量和双向平均摩擦前馈 | [单轮架空辨识](单轮架空辨识.md) |
+| `APP_CHASSIS_WHEEL_ID_POS_*`、`VEL_*`、`DT_MAX_S` | P 15，PI 0.07 / 0.4 | `TUNE` | 速度 Ki 从 0.8 降至 0.4，单变量复测 | [单轮架空辨识](单轮架空辨识.md) |
+| `wheel_id_parameters[4]` | 见参数主表 | `MEAS` | 四轮轮端惯量和双向摩擦 | lf.csv、lb.csv、rb.csv、rf.csv |
+| APP_CHASSIS_SOCP_FF_POWER_FRACTION | 0.95 | TUNE | 限制前馈自身功率，整车预算不变 | 四组旧录波离线回放 |
+| `WheelIdParameter.friction_speed_deadband`、保护阈值、`JERK`、`SINE_SWEEP` | 见调参表 | `TUNE` | 过零尺度、架空保护和两段激励 | [单轮架空辨识](单轮架空辨识.md) |
 | `APP_CHASSIS_FVXY_MAX`、`APP_CHASSIS_MZ_MAX` | 502 / 109 | `CONST`/`HW`（派生） | 水平合力模长与 Mz 输出限幅；按 Kt/gear/R 推导的全车电机上限 | 与 `APP_WHEEL_TORQUE_CONSTANT`/轮径/减速比/电流上限联动；非 RLS |
 | `APP_CHASSIS_YAW_FB_TIMEOUT_US` | 100000 | `TUNE`/`CFG` | DM4310 yaw 反馈新鲜度窗口 | 安全配置 |
 | `CHASSIS_ALLOCATOR_COMPUTE_MIN_NORM`、`CHASSIS_ALLOCATOR_COMPUTE_SOCP`、`CHASSIS_ALLOCATOR_OUTPUT_MIN_NORM`、`CHASSIS_ALLOCATOR_OUTPUT_SOCP`、`CHASSIS_ALLOCATOR_OUTPUT_SELECT` | 1 / 1 / 0 / 1 / SOCP | `CFG` | 力控有效时每拍 SOCP 分配和下发，惯量辨识使用最小范数 | 测试配置；非 RLS |
