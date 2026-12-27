@@ -377,6 +377,24 @@
 #define APP_CHASSIS_GYRO_W_MAX \
     (MIN(APP_CHASSIS_WHEEL_SPEED_LIMIT_SCALE * CHASSIS_WHEEL_RADIUS * CHASSIS_WHEEL_RATED_RADPS / CHASSIS_CORNER_RADIUS, GM6020_NO_LOAD_RADPS))
 
+/* 顶墙动摩擦辨识。车体 +X 顶紧固定挡板，收到 STOP 再使能，单次运行。 */
+#ifndef APP_CHASSIS_MU_ID_ENABLE
+#define APP_CHASSIS_MU_ID_ENABLE 0u
+#endif
+#if APP_CHASSIS_MU_ID_ENABLE != 0 && APP_CHASSIS_MU_ID_ENABLE != 1
+#error "APP_CHASSIS_MU_ID_ENABLE must be 0 or 1"
+#endif
+#define APP_CHASSIS_MU_ID_MAX_NM 3.00f        // 每轮轮端力矩上限，约 9.52 A
+#define APP_CHASSIS_MU_ID_CURRENT_TRIP_A 11.0f // 顶墙辨识单轮反馈电流保护，A
+#define APP_CHASSIS_MU_ID_UP_NM_S 0.40f       // 加载斜率
+#define APP_CHASSIS_MU_ID_DOWN_NM_S 10.0f     // 卸载斜率
+#define APP_CHASSIS_MU_ID_TARGET_RADPS 2.0f   // 轮端稳速目标，约 0.10 m/s
+#define APP_CHASSIS_MU_ID_SETTLE_US 200000u   // 四轮连续稳速时间
+#define APP_CHASSIS_MU_ID_SAMPLE_US 500000u   // 连续采样窗口
+#define APP_CHASSIS_MU_ID_BAND_RADPS 0.50f    // 稳速允许偏差
+#define APP_CHASSIS_MU_ID_KP 0.28f            // 轮端速度 PI，N·m/(rad/s)
+#define APP_CHASSIS_MU_ID_KI 3.5f             // N·m/rad
+
 /* 单轮架空辨识。设为 1 后，云台在线且处于有效非 STOP 模式即启动，接管电机与 VOFA。 */
 #ifndef APP_CHASSIS_WHEEL_ID_ENABLE
 #define APP_CHASSIS_WHEEL_ID_ENABLE 0u
@@ -478,7 +496,7 @@
 
 /* ---- 力分配（最小范数/新 SOCP 共用） ---- */
 /* 摩擦圆半径 μ·N；总支持力 m·max(fz, 0) 按各轮 ESKF 置信度归一化分配。 */
-#define APP_CHASSIS_ALLOC_MU 0.7f
+#define APP_CHASSIS_ALLOC_MU 0.9f
 /* 单轮驱动行力上限：M3508 20A × Kt × gear / R ≈ 125.5N */
 #define APP_CHASSIS_ALLOC_WHEEL_FORCE_MAX_N \
     (M3508_MAX_CURRENT_A * APP_WHEEL_TORQUE_CONSTANT * APP_WHEEL_GEAR_RATIO / CHASSIS_WHEEL_RADIUS)

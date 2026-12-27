@@ -204,7 +204,7 @@
 215,app_parameter.h,CHASSIS_ALLOCATOR_OUTPUT_MIN_NORM,0,,常量计算量,常量计算量
 216,app_parameter.h,CHASSIS_ALLOCATOR_OUTPUT_SOCP,1,,常量计算量,常量计算量
 217,app_parameter.h,CHASSIS_ALLOCATOR_OUTPUT_SELECT,CHASSIS_ALLOCATOR_OUTPUT_SOCP,惯量辨识时使用 MIN_NORM,优化算法设置,优化算法设置
-218,app_parameter.h,APP_CHASSIS_ALLOC_MU,0.7f,,rls,主表
+218,app_parameter.h,APP_CHASSIS_ALLOC_MU,1.2f,,rls,主表
 219,app_parameter.h,APP_CHASSIS_ALLOC_WHEEL_FORCE_MAX_N,(M3508_MAX_CURRENT_A * APP_WHEEL_TORQUE_CONSTANT * APP_WHEEL_GEAR_RATIO / CHASSIS_WHEEL_RADIUS),约 125.5N；M3508 20A × Kt × gear / R,参数计算量,常量计算量
 221,app_parameter.h,APP_CHASSIS_VOFA_FRAME_RLS,2,RLS 专用帧,不重要,不重要
 222,app_rls_parameter.h,APP_RLS_UPDATE_PERIOD_S,0.02f,20 ms 更新周期,调参,调参
@@ -296,3 +296,14 @@
 322,app_chassis/wheel_id_parameter.h,wheel_id_parameters[APP_WHEEL_RF].friction_viscous_pos,0.01069f,正向黏性摩擦 (N·m·s/rad),辨识,主表
 323,app_chassis/wheel_id_parameter.h,wheel_id_parameters[APP_WHEEL_RF].friction_viscous_neg,0.01018f,反向黏性摩擦 (N·m·s/rad),辨识,主表
 324,app_chassis/wheel_id_parameter.h,wheel_id_parameters[APP_WHEEL_RF].friction_speed_deadband,0.4f,tanh 过零速度尺度 (rad/s),调参,调参
+325,app_parameter.h,APP_CHASSIS_MU_ID_ENABLE,0u,1 = 顶墙动摩擦辨识，在线 STOP 后再使能启动,调参,调参
+326,app_parameter.h,APP_CHASSIS_MU_ID_MAX_NM,3.00f,每轮轮端力矩上限 (N·m),调参,调参
+327,app_parameter.h,APP_CHASSIS_MU_ID_UP_NM_S,0.40f,力矩上限增加斜率 (N·m/s),调参,调参
+328,app_parameter.h,APP_CHASSIS_MU_ID_DOWN_NM_S,10.0f,每轮卸载斜率 (N·m/s),调参,调参
+329,app_parameter.h,APP_CHASSIS_MU_ID_TARGET_RADPS,2.0f,滑转轮端目标速度 (rad/s),调参,调参
+330,app_parameter.h,APP_CHASSIS_MU_ID_SETTLE_US,200000u,四轮连续稳速时间 (μs),调参,调参
+331,app_parameter.h,APP_CHASSIS_MU_ID_SAMPLE_US,500000u,连续采样窗口 (μs),调参,调参
+332,app_parameter.h,APP_CHASSIS_MU_ID_BAND_RADPS,0.50f,稳速允许偏差 (rad/s),调参,调参
+333,app_parameter.h,APP_CHASSIS_MU_ID_KP,0.28f,轮端速度比例增益 (N·m·s/rad),调参,调参
+334,app_parameter.h,APP_CHASSIS_MU_ID_KI,3.5f,轮端速度积分增益 (N·m/rad),调参,调参
+335,app_parameter.h,APP_CHASSIS_MU_ID_CURRENT_TRIP_A,11.0f,顶墙辨识单轮反馈过流阈值 (A),调参,调参

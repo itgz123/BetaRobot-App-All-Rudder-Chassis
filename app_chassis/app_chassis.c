@@ -57,24 +57,32 @@
 #include "bsp_freertos_status.h" // 任务 CPU 占用（Chassis / IDLE 最近窗口）
 // std
 #include <string.h>
+#if APP_CHASSIS_MU_ID_ENABLE
+#include "mu_id.h"
+#if APP_CHASSIS_WHEEL_ID_ENABLE || APP_CHASSIS_JZ_ID_ENABLE || APP_STEER_TEST_ENABLE || APP_IMU_VOFA_ENABLE || APP_STEER_VOFA_ENABLE
+#error "Wall friction identification requires exclusive motor output and telemetry"
+#endif
+static MuId s_mu;
+#endif
+#if APP_CHASSIS_MU_ID_ENABLE || APP_CHASSIS_WHEEL_ID_ENABLE || APP_CHASSIS_JZ_ID_ENABLE
+static volatile uint8_t s_id_received_command;
+#endif
 #if APP_CHASSIS_WHEEL_ID_ENABLE
 #include "wheel_id.h"
 #if APP_CHASSIS_JZ_ID_ENABLE || APP_STEER_TEST_ENABLE || APP_IMU_VOFA_ENABLE || APP_STEER_VOFA_ENABLE
 #error "Wheel identification requires exclusive motor output and telemetry"
 #endif
-static volatile uint8_t s_wheel_id_received_command;
 #endif
 #if APP_CHASSIS_JZ_ID_ENABLE
 #include "lib_chassis_jz_id.h"
 static ChassisJzId s_jz;
 static ChassisJzSample s_jz_sample;
-static volatile uint8_t s_jz_received_command;
 #endif
 
 #if (APP_IMU_VOFA_ENABLE != 0u) && ((APP_IMU_VOFA_BASE_CH) + 18u) > VOFA_CHANNELS
 #error "APP_IMU_VOFA_BASE_CH + 18 exceeds VOFA_CHANNELS"
 #endif
-#if !APP_CHASSIS_WHEEL_ID_ENABLE && (APP_CHASSIS_VOFA_CH_NUM > VOFA_CHANNELS)
+#if !APP_CHASSIS_WHEEL_ID_ENABLE && !APP_CHASSIS_MU_ID_ENABLE && (APP_CHASSIS_VOFA_CH_NUM > VOFA_CHANNELS)
 #error "APP_CHASSIS_VOFA_CH_NUM exceeds VOFA_CHANNELS"
 #endif
 #if (APP_IMU_VOFA_ENABLE != 0u) && ((APP_IMU_VOFA_BASE_CH) <= APP_CHASSIS_VOFA_CH_NUM)
@@ -398,11 +406,8 @@ static float s_power_cal_sum_w;
 static void GimbalRecvOnFrame(const uint8_t *payload)
 {
     memcpy(&g_gimbal2chassis_data, payload, sizeof(g_gimbal2chassis_data));
-#if APP_CHASSIS_WHEEL_ID_ENABLE
-    s_wheel_id_received_command = 1u;
-#endif
-#if APP_CHASSIS_JZ_ID_ENABLE
-    s_jz_received_command = 1u;
+#if APP_CHASSIS_MU_ID_ENABLE || APP_CHASSIS_WHEEL_ID_ENABLE || APP_CHASSIS_JZ_ID_ENABLE
+    s_id_received_command = 1u;
 #endif
 }
 
@@ -584,6 +589,10 @@ static void ChassisSteerControlUpdate(float dt_s)
         g_steer_speed_raw[i] = sd.speed * (float)s_steer_dir[i] / APP_STEER_GEAR_RATIO;
 
         const float alpha = g_steer_target_rad[i] * APP_STEER_GEAR_RATIO;
+#if APP_CHASSIS_MU_ID_ENABLE
+        /* 四轮统一用标定零点，禁止 ±π 等价解反转推力。 */
+        const int8_t rev = 0;
+#else
         int8_t rev = (g_steer_reverse[i] != 0) ? 1 : 0;
         if (sd.timestamp_us != 0u)
         {
@@ -602,6 +611,7 @@ static void ChassisSteerControlUpdate(float dt_s)
         {
             rev = 0; // 没有反馈时先按正解走，别凭空翻 180°
         }
+#endif
         g_steer_reverse[i] = rev;
 
         const float target_motor = alpha + ((rev != 0) ? M_PI : 0.0f);
@@ -1177,7 +1187,7 @@ static void ChassisVofaSetCpuChannels(void)
 }
 
 #if !APP_CHASSIS_JZ_ID_ENABLE && (APP_CHASSIS_VOFA_FRAME_SELECT == APP_CHASSIS_VOFA_FRAME_SOCP_CHECK)
-#if !APP_CHASSIS_WHEEL_ID_ENABLE && (!CHASSIS_ALLOCATOR_COMPUTE_SOCP || APP_CHASSIS_VOFA_SEND_DIV != 2u || VOFA_CHANNELS != 67)
+#if !APP_CHASSIS_WHEEL_ID_ENABLE && !APP_CHASSIS_MU_ID_ENABLE && (!CHASSIS_ALLOCATOR_COMPUTE_SOCP || APP_CHASSIS_VOFA_SEND_DIV != 2u || VOFA_CHANNELS != 67)
 #error "SOCP_CHECK requires SOCP enabled, two chassis ticks per frame and 67 channels"
 #endif
 static float s_socp_check_sample[33];
@@ -1909,7 +1919,7 @@ static void ChassisJzObserve(float dt_s, uint8_t mode)
     const uint64_t now = DWT_GetTimeUs();
     ChassisJzSample sample = {
         .enabled = g_chassis_enabled,
-        .stop = (uint8_t)(s_jz_received_command && g_chassis_comm_online && mode == CHASSIS_MODE_STOP),
+        .stop = (uint8_t)(s_id_received_command && g_chassis_comm_online && mode == CHASSIS_MODE_STOP),
         .valid = (uint8_t)(obs->imu_valid && obs->control_vel_valid && obs->control_att_valid &&
                            AppDrvLibChassisEskfIsImuOnline(&g_chassis_eskf) && g_chassis_forward_valid &&
                            fabsf(obs->control_roll) < 0.15f && fabsf(obs->control_pitch) < 0.15f &&
@@ -2206,13 +2216,17 @@ uint8_t AppChassisIsCommOnline(void)
 
 void AppChassisInit(void)
 {
+#if APP_CHASSIS_MU_ID_ENABLE || APP_CHASSIS_WHEEL_ID_ENABLE || APP_CHASSIS_JZ_ID_ENABLE
+    s_id_received_command = 0u;
+#endif
+#if APP_CHASSIS_MU_ID_ENABLE
+    s_mu = (MuId){0};
+#endif
 #if APP_CHASSIS_WHEEL_ID_ENABLE
-    s_wheel_id_received_command = 0u;
     WheelIdInit();
 #endif
 #if APP_CHASSIS_JZ_ID_ENABLE
     s_jz = (ChassisJzId){0};
-    s_jz_received_command = 0u;
 #endif
     g_chassis_comm_online = 0u;
     g_chassis_pitch = 0.0f;
@@ -2342,7 +2356,7 @@ static void ChassisWheelIdRun(float dt_s, uint8_t mode)
     ChassisKinematicsForwardUpdate();
     ChassisObserverUpdate(dt_s);
     ChassisStateUpdate();
-    const bool online = s_wheel_id_received_command && g_chassis_comm_online;
+    const bool online = s_id_received_command && g_chassis_comm_online;
     const WheelIdSample sample = {
         .position = direction * wheel->position,
         .speed = direction * wheel->speed,
@@ -2363,6 +2377,86 @@ static void ChassisWheelIdRun(float dt_s, uint8_t mode)
     /* 架空轮速不代表车体运动。 */
     g_chassis_vx_fb = g_chassis_vy_fb = g_chassis_w_fb = 0.0f;
     ChassisSendFeedback();
+}
+#endif
+
+#if APP_CHASSIS_MU_ID_ENABLE
+static void ChassisMuIdSend(const MuIdSample *s, uint64_t now_us)
+{
+    static_assert(VOFA_CHANNELS == 36 && APP_WHEEL_NUM == 4);
+    static uint32_t sequence;
+    VofaSetChannel(1, (float)s_mu.phase);
+    VofaSetChannel(2, (float)s_mu.fault);
+    VofaSetChannel(3, s_mu.ceiling_nm);
+    VofaSetChannel(4, (float)s_mu.speed_mask);
+    VofaSetChannel(5, (float)s_mu.sample_us * 0.001f);
+    VofaSetChannel(6, s_mu.force_n);
+    VofaSetChannel(7, s_mu.mu);
+    VofaSetChannel(8, s->power_w);
+    for (uint8_t i = 0; i < APP_WHEEL_NUM; ++i)
+    {
+        VofaSetChannel((uint8_t)(9u + i), s->omega[i]);
+        VofaSetChannel((uint8_t)(13u + i), s->current[i]);
+        VofaSetChannel((uint8_t)(17u + i), s->angle[i]);
+        VofaSetChannel((uint8_t)(21u + i), s_mu.command_nm[i]);
+        VofaSetChannel((uint8_t)(25u + i), s_mu.fault_omega[i]);
+        VofaSetChannel((uint8_t)(29u + i), s->motor_rad[i]);
+    }
+    VofaSetChannel(33, g_chassis_eskf.data.imu_yaw_rate_body);
+    VofaSetChannel(34, g_chassis_eskf.data.imu_acc[0]);
+    VofaSetChannel(35, (float)(now_us & 0xffffffu));
+    VofaSetChannel(36, (float)(sequence++ & 0xffffffu));
+    VofaSend();
+}
+
+static void ChassisMuIdRun(float dt_s, uint8_t mode)
+{
+    ChassisKinematicsForwardUpdate();
+    ChassisObserverUpdate(dt_s);
+    ChassisStateUpdate();
+    ChassisSuperCapUpdate(dt_s);
+    const uint64_t now_us = DWT_GetTimeUs();
+    const bool online = s_id_received_command && g_chassis_comm_online;
+    const bool power_valid = g_super_cap_data.protocol_valid && g_super_cap_data.dcdc_enabled &&
+                             ChassisFeedbackFresh(g_super_cap_data.timestamp_us, now_us);
+    MuIdSample s = {
+        .online = online,
+        .stop = mode == CHASSIS_MODE_STOP,
+        .enabled = mode != CHASSIS_MODE_STOP && mode <= CHASSIS_MODE_FREE,
+        .valid = power_valid && dt_s > 0.0f && dt_s <= APP_STEER_DT_MAX_S && g_chassis_imu_valid &&
+                 AppDrvLibChassisEskfIsImuOnline(&g_chassis_eskf) && g_chassis_state == CHASSIS_STATE_NORMAL &&
+                 fabsf(g_chassis_imu_euler_pitch) < 0.15f && fabsf(g_chassis_imu_euler_roll) < 0.15f &&
+                 fabsf(g_chassis_eskf.data.imu_yaw_rate_body) < 0.3f,
+        .power_w = power_valid ? g_super_cap_data.chassis_power_w : -1.0f,
+    };
+    for (unsigned i = 0; i < APP_WHEEL_NUM; ++i)
+    {
+        const DrvDJIMotorBroadcastData_s *wheel = &g_chassis_wheel_data[i];
+        const DrvDJIMotorBroadcastData_s *steer = &g_chassis_steer_data[i];
+        g_steer_target_rad[i] = 0.0f;
+        s.angle[i] = Lib_Math_WrapAngleNegPIToPI(steer->position - s_steer_zero[i]) * (float)s_steer_dir[i] / APP_STEER_GEAR_RATIO;
+        s.feedback_us[i] = wheel->timestamp_us;
+        s.motor_rad[i] = wheel->position * (float)s_wheel_dir[i];
+        s.omega[i] = s_chassis_state.wheel_speed[i];
+        s.current[i] = wheel->current * (float)s_wheel_dir[i];
+        if (!steer->timestamp_us || now_us - steer->timestamp_us > 10000u || wheel->error || steer->error ||
+            wheel->temperature >= 70 || steer->temperature >= 70 || !isfinite(steer->speed) || !isfinite(steer->current))
+            s.valid = false;
+    }
+    g_chassis_enabled = (uint8_t)MuIdStep(&s_mu, &s, now_us);
+    for (unsigned i = 0; i < APP_WHEEL_NUM; ++i)
+        g_chassis_wheel_torque[i] = s_mu.command_nm[i];
+    ChassisWheelOutput(g_chassis_enabled);
+    ChassisSteerControl(dt_s);
+    /* 顶墙轮速包含滑移，不能回传为车身平动速度。 */
+    g_chassis_vx_fb = g_chassis_vy_fb = 0.0f;
+    g_chassis_w_fb = g_chassis_eskf.data.imu_yaw_rate_body;
+    ChassisSendFeedback();
+    if (++s_vofa_send_div_cnt >= APP_CHASSIS_VOFA_SEND_DIV)
+    {
+        s_vofa_send_div_cnt = 0u;
+        ChassisMuIdSend(&s, now_us);
+    }
 }
 #endif
 
@@ -2391,6 +2485,9 @@ void AppChassisRun(float dt, uint64_t time_stamp)
     const uint8_t mode = (uint8_t)CHASSIS_COMM_GET_MODE(command);
 #if APP_CHASSIS_WHEEL_ID_ENABLE
     ChassisWheelIdRun(dt_s, mode);
+    return;
+#elif APP_CHASSIS_MU_ID_ENABLE
+    ChassisMuIdRun(dt_s, mode);
     return;
 #endif
     g_chassis_enabled = (uint8_t)(g_chassis_comm_online && g_chassis_theta_valid && mode != CHASSIS_MODE_STOP);

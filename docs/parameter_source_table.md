@@ -1,10 +1,10 @@
 # 参数来源填写表（robot_def.h + app_parameter.h + app_rls_parameter.h）
 
-> 范围：三个主头文件和 [wheel_id_parameter.h](../app_chassis/wheel_id_parameter.h) 中的参数（不含 include guard），按源文件序号排列，共 278 项。
+> 范围：三个主头文件和 [wheel_id_parameter.h](../app_chassis/wheel_id_parameter.h) 中的参数（不含 include guard），按源文件序号排列，共 308 项。
 
-> 主表保留 27 项；单独标题：`调参` 141、`优化算法设置` 2、`SW` 17、`标定零点` 14、`测量` 4、`常量计算量` 19、`不重要` 54。
+> 主表保留 42 项；单独标题：`调参` 156、`优化算法设置` 2、`SW` 17、`标定零点` 14、`测量` 4、`常量计算量` 19、`不重要` 54。
 
-> 序号沿用原表，各分区内按原序号排序；主表序号不连续是因为其他来源已移到对应标题。RLS 帧宏编号 221，RLS 专用参数头编号 222~249（整车 RLS 相关 224、235~240 已删除）；舵向调试帧/激励宏编号 250~255；256~258 已删除；电机能力/派生限幅宏编号 259~267；限幅余量系数编号 268；整车逐频辨识开关编号 273。功率增量与预留量编号 278、279。单轮辨识、前馈、激励和保护参数编号 280～305。289～294 为 LF 轮端模型，306 为 SOCP 前馈功率占比上限，307～324 为 LB、RB、RF 轮端模型。
+> 序号沿用原表，各分区内按原序号排序；主表序号不连续是因为其他来源已移到对应标题。RLS 帧宏编号 221，RLS 专用参数头编号 222~249（整车 RLS 相关 224、235~240 已删除）；舵向调试帧/激励宏编号 250~255；256~258 已删除；电机能力/派生限幅宏编号 259~267；限幅余量系数编号 268；整车逐频辨识开关编号 273。功率增量与预留量编号 278、279。单轮辨识、前馈、激励和保护参数编号 280～305。289～294 为 LF 轮端模型，306 为 SOCP 前馈功率占比上限，307～324 为 LB、RB、RF 轮端模型。325～335 为顶墙动摩擦辨识参数。
 
 > 已把 6 个 `APP_STEER_PREDICT_*` 的来源改为 `舵向rls`（其中 3 项原先在 `优化算法设置`）；当前 `舵向rls` 未单开标题，仍在主表。
 
@@ -35,12 +35,12 @@
 
 | 来源 | 数量 | 已单独开标题 | 所在位置 |
 |---|---:|---:|---|
-| `调参` | 141 | 是 | ## 调参 |
+| `调参` | 156 | 是 | ## 调参 |
 | `不重要` | 54 | 是 | ## 不重要 |
 | `SW` | 17 | 是 | ## SW |
 | `标定零点` | 14 | 是 | ## 标定零点 |
 | `常量计算量` | 13 | 是 | ## 常量计算量 |
-| `辨识` | 13 | 否 | 主表 |
+| `辨识` | 28 | 否 | 主表 |
 | `rls` | 2 | 否 | 主表 |
 | `舵向rls` | 6 | 否 | 主表 |
 | `测量` | 4 | 是 | ## 测量 |
@@ -71,7 +71,7 @@
 | 180 | app_parameter.h | `APP_STEER_PREDICT_ACCEL_LPF_TAU_S` | `0.02f` |  | 舵向rls |
 | 181 | app_parameter.h | `APP_STEER_PREDICT_ACCEL_GAIN` | `1.0f` |  | 舵向rls |
 | 182 | app_parameter.h | `APP_STEER_PREDICT_IN_CONTROL` | `1u` |  | 舵向rls |
-| 218 | app_parameter.h | `APP_CHASSIS_ALLOC_MU` | `0.7f` |  | rls |
+| 218 | app_parameter.h | `APP_CHASSIS_ALLOC_MU` | `1.2f` |  | rls |
 | 259 | robot_def.h | `M3508_MAX_CURRENT_A` | `20.0f` | C620/M3508 电流量程 | 官方手册 |
 | 260 | robot_def.h | `M3508_NO_LOAD_SPEED_RPM` | `9400.0f` | M3508 空载转速 | 官方手册 |
 | 261 | robot_def.h | `M3508_RATED_SPEED_RPM` | `9085.0f` | M3508 额定转速 | 官方手册 |
@@ -246,6 +246,17 @@
 | 312 | app_chassis/wheel_id_parameter.h | `wheel_id_parameters[APP_WHEEL_LB].friction_speed_deadband` | `0.4f` | tanh 过零速度尺度 (rad/s) | 调参 |
 | 318 | app_chassis/wheel_id_parameter.h | `wheel_id_parameters[APP_WHEEL_RB].friction_speed_deadband` | `0.4f` | tanh 过零速度尺度 (rad/s) | 调参 |
 | 324 | app_chassis/wheel_id_parameter.h | `wheel_id_parameters[APP_WHEEL_RF].friction_speed_deadband` | `0.4f` | tanh 过零速度尺度 (rad/s) | 调参 |
+| 325 | app_parameter.h | `APP_CHASSIS_MU_ID_ENABLE` | `0u` | 1 = 顶墙动摩擦辨识，在线 STOP 后再使能启动 | 调参 |
+| 326 | app_parameter.h | `APP_CHASSIS_MU_ID_MAX_NM` | `3.00f` | 每轮轮端力矩上限 (N·m) | 调参 |
+| 327 | app_parameter.h | `APP_CHASSIS_MU_ID_UP_NM_S` | `0.40f` | 力矩上限增加斜率 (N·m/s) | 调参 |
+| 328 | app_parameter.h | `APP_CHASSIS_MU_ID_DOWN_NM_S` | `10.0f` | 每轮卸载斜率 (N·m/s) | 调参 |
+| 329 | app_parameter.h | `APP_CHASSIS_MU_ID_TARGET_RADPS` | `2.0f` | 滑转轮端目标速度 (rad/s) | 调参 |
+| 330 | app_parameter.h | `APP_CHASSIS_MU_ID_SETTLE_US` | `200000u` | 四轮连续稳速时间 (μs) | 调参 |
+| 331 | app_parameter.h | `APP_CHASSIS_MU_ID_SAMPLE_US` | `500000u` | 连续采样窗口 (μs) | 调参 |
+| 332 | app_parameter.h | `APP_CHASSIS_MU_ID_BAND_RADPS` | `0.50f` | 稳速允许偏差 (rad/s) | 调参 |
+| 333 | app_parameter.h | `APP_CHASSIS_MU_ID_KP` | `0.28f` | 轮端速度比例增益 (N·m·s/rad) | 调参 |
+| 334 | app_parameter.h | `APP_CHASSIS_MU_ID_KI` | `3.5f` | 轮端速度积分增益 (N·m/rad) | 调参 |
+| 335 | app_parameter.h | `APP_CHASSIS_MU_ID_CURRENT_TRIP_A` | `11.0f` | 顶墙辨识单轮反馈过流阈值 (A) | 调参 |
 
 ## 优化算法设置
 

@@ -11,6 +11,7 @@ target_sources(${PROJECT_NAME} PRIVATE
     app/app.c                                 # 初始化、周期任务与运行统计
     app_chassis/app_chassis.c                 # 底盘控制、云台通信与遥测
     app_chassis/wheel_id.c                    # 单轮架空辨识，由 app_parameter.h 开关控制
+    app_chassis/mu_id.c                       # 顶墙动摩擦辨识
     appdrvlib/appdrvlib_chassis_eskf.c         # IMU 与轮速融合观测
     appdrvlib/appdrvlib_chassis_force_ctrl.c   # 速度指令到车体广义力的闭环控制
     appdrvlib/appdrvlib_chassis_torque_alloc.c # 最小范数与 SOCP 分配器适配
