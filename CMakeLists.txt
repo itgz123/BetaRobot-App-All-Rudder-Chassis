@@ -49,6 +49,7 @@ betarobot_use(
     LIB_CRC_TABLES            # CRC 校验查找表
     LIB_FSM_TABLE             # 表驱动状态机
     LIB_MAHONY                # Mahony 姿态解算
+    LIB_IMU_ESKF              # IMU 预处理与姿态估计
     LIB_RLS                   # 递推最小二乘辨识
     LIB_CHASSIS_ALL_RUDDER    # 四舵轮几何配置和底盘运动学
     LIB_CHASSIS_ESKF          # 底盘融合观测器
@@ -57,7 +58,7 @@ betarobot_use(
     LIB_TRAJ                  # 单轮辨识限 jerk 往返轨迹
     LIB_MOTOR                 # 电机反馈处理和三级级联 PID
 
-    DRVLIB_BMI088_KALMAN_ESKF # BMI088 采集、预处理与姿态估计
+    DRV_BMI088                # BMI088 数据采集
     DRV_DBUS                  # DBUS 遥控协议
     DRV_SBUS                  # SBUS 遥控协议
     DRV_DJIMOTOR_BROADCAST    # DJI 舵向和轮向电机分组收发

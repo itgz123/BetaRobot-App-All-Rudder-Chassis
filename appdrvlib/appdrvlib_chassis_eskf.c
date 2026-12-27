@@ -3,7 +3,7 @@
  * @brief all_rudder 4 舵轮 IMU + 6 状态姿态 ESKF + 6+n 底盘 ESKF 封装
  *
  * 整条链都在本文件：
- *   drv_bmi088 → lib_imu_preproc（BMI088KalmanEskf 内）→
+ *   drv_bmi088 → lib_imu_preproc（lib_imu_eskf 内）→
  *   IMU 6 状态姿态 ESKF（独立观测） + 6+n 底盘 ESKF（融合观测）。
  * app_chassis 只调用 Init / UpdateWithImu / GetData。
  * 所有配置参数来自 app_parameter.h 和 robot_def.h。
@@ -18,8 +18,12 @@
 #ifndef APP_DRVLIB_CHASSIS_ESKF_HOST_TEST
 #include "app_parameter.h"
 #include "robot_def.h"
-#include "drvlib_bmi088_kalman_eskf.h"
+#include "drv_bmi088.h"
+#include "lib_imu_eskf.h"
 #include "drv_daemon.h"
+#if APP_IMU_VOFA_ENABLE
+#include "drv_vofa.h"
+#endif
 #endif
 
 /* 固件默认参数全部来自 app_parameter.h / robot_def.h；主机测试用同名 fallback，
@@ -227,7 +231,7 @@ static LibChassisEskfData_s s_dbg_lib_out;
 /* BMI088 通信实例：本文件内 Register/Config + 更新；app_chassis 不再碰驱动。 */
 BMI088_INSTANCE_DEF(s_bmi088_imu);
 /* 6 状态 IMU 姿态 ESKF：独立观测源（pitch/roll/yaw + gyro z），供“独立观测”控制使用。 */
-BMI088_KALMAN_ESKF_INSTANCE_DEF(s_bmi088_eskf);
+LIB_IMU_ESKF_INSTANCE_DEF(s_bmi088_eskf);
 
 /* PC 端标定结果（写死进固件；换 IMU/拆装/改安装后重新标定并重烧）。
  * 全部参数来自 robot_def.h 的 CHASSIS_IMU_* 宏。 */
@@ -241,8 +245,33 @@ static const LibImuCalib_s s_bmi088_calib = {
 };
 
 /* IMU 链调试快照（仅固件路径；通用链路调试变量在文件上方）。 */
-static BMI088KalmanEskf_Data_t s_dbg_imu;
+static LibImuEskfData_s s_dbg_imu;
 static AppDrvLibChassisEskfInput_s s_dbg_app_in;
+
+#if APP_IMU_VOFA_ENABLE
+/* 保留原 19 通道布局，帧由 app 统一发送。 */
+static void AppChassisEskfImuVofa(const LibImuEskfData_s *d)
+{
+    const uint8_t b = APP_IMU_VOFA_BASE_CH != 0u ? APP_IMU_VOFA_BASE_CH : 1u;
+    VofaSetChannel(b, d->euler.roll);
+    VofaSetChannel((uint8_t)(b + 1u), d->euler.pitch);
+    VofaSetChannel((uint8_t)(b + 2u), d->euler.yaw);
+    /* PC 标定脚本要求角速度、加速度和零偏都使用传感器坐标系。 */
+    for (uint8_t i = 0; i < 3u; i++)
+    {
+        VofaSetChannel((uint8_t)(b + 3u + i), d->gyro_sensor[i]);
+        VofaSetChannel((uint8_t)(b + 6u + i), d->acc_sensor[i]);
+        VofaSetChannel((uint8_t)(b + 12u + i), d->bias[i]);
+    }
+    VofaSetChannel((uint8_t)(b + 9u), d->dt * 1000.0f);
+    VofaSetChannel((uint8_t)(b + 10u), d->yaw_rate);
+    VofaSetChannel((uint8_t)(b + 11u), d->temperature);
+    VofaSetChannel((uint8_t)(b + 15u), d->quat.w);
+    VofaSetChannel((uint8_t)(b + 16u), d->quat.x);
+    VofaSetChannel((uint8_t)(b + 17u), d->quat.y);
+    VofaSetChannel((uint8_t)(b + 18u), d->quat.z);
+}
+#endif
 
 static int8_t AppChassisEskfImuInit(void)
 {
@@ -271,8 +300,7 @@ static int8_t AppChassisEskfImuInit(void)
     if (ret != 0)
         return ret;
 
-    const BMI088KalmanEskf_Config_s eskf_cfg = {
-        .imu = &s_bmi088_imu,
+    const LibImuEskfConfig_s eskf_cfg = {
         .preproc =
             {
                 .calib = &s_bmi088_calib,
@@ -293,10 +321,8 @@ static int8_t AppChassisEskfImuInit(void)
         .p0_att = APP_IMU_P0_ATT,
         .p0_bg = APP_IMU_P0_BG,
         .bias_est_disable = APP_IMU_BIAS_EST_DISABLE,
-        .vofa_enable = APP_IMU_VOFA_ENABLE,
-        .vofa_base_ch = APP_IMU_VOFA_BASE_CH,
     };
-    return BMI088KalmanEskfConfig(&s_bmi088_eskf, &eskf_cfg);
+    return LibImuEskfInit(&s_bmi088_eskf, &eskf_cfg);
 }
 
 #endif /* !APP_DRVLIB_CHASSIS_ESKF_HOST_TEST */
@@ -464,8 +490,12 @@ void AppDrvLibChassisEskfUpdateWithImu(AppDrvLibChassisEskfInstance_s *inst, con
 #ifdef APP_DRVLIB_CHASSIS_ESKF_HOST_TEST
     AppDrvLibChassisEskfUpdate(inst, in, dt_s);
 #else
-    BMI088KalmanEskfUpdate(&s_bmi088_eskf);
-    s_dbg_imu = BMI088KalmanEskfGetData(&s_bmi088_eskf);
+    const BMI088_Data_t sample = BMI088Read(&s_bmi088_imu, BMI088_READ_LATEST);
+    LibImuEskfUpdate(&s_bmi088_eskf, sample.gyro, sample.acc, BMI088GetTemperature(&s_bmi088_imu), sample.time_stamp_g);
+    s_dbg_imu = LibImuEskfGetData(&s_bmi088_eskf);
+#if APP_IMU_VOFA_ENABLE
+    AppChassisEskfImuVofa(&s_dbg_imu);
+#endif
 
     s_dbg_app_in = *in;
     s_dbg_app_in.imu_valid = s_dbg_imu.valid;

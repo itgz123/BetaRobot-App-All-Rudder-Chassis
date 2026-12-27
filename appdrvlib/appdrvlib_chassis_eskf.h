@@ -7,7 +7,7 @@
  *   本文件：all_rudder 封装层
  *
  * 本层把整条链封装：
- *   BetaRobot/drv/drv_bmi088 → lib_imu_preproc（BMI088KalmanEskf 内部）→
+ *   BetaRobot/drv/drv_bmi088 → lib_imu_preproc（lib_imu_eskf 内部）→
  *   6 状态 IMU 姿态 ESKF（独立观测） + 6+n 维底盘 ESKF（融合观测）。
  * app_chassis 只调用本文件的 Init / UpdateWithImu / GetData；参数全部来自
  * app_parameter.h（噪声/门限/IMU 配置/控制源）和 robot_def.h（安装/几何/标定）。
@@ -21,7 +21,7 @@
  * 本层不包含/依赖 WFC 或法向力计算模型。
  *
  * 本层只做观测和观测源选择，不直接发控制量；app_chassis 不再直接调用
- * BMI088/预处理/旧姿态 drvlib。
+ * BMI088 驱动、预处理和姿态解算库。
  */
 
 #ifndef __APP_DRVLIB_CHASSIS_ESKF_H

@@ -14,7 +14,7 @@
  *   0~1s 静止；1~3s 前向加速到 2m/s；3~8s 2m/s 巡航；
  *   3.8~4.0s w 斜坡到 1rad/s，5.8~6.0s 回 0（中间转弯）；
  *   6.5~7.5s 左前轮注入 0.6m/s 打滑；8~9s 减速到 0；9~10s 静止。
- * 方案 B 姿态在仿真里用真值（真机上由 BMI088KalmanEskf 提供）；
+ * 方案 B 姿态在仿真里用真值（真机上由 lib_imu_eskf 提供）；
  * 方案 B 的 w 用陀螺 z，vx/vy/w 用 LibChassisForward。
  */
 
@@ -322,7 +322,7 @@ int main(int argc, char **argv)
         ch[6] = obs.vy;
         for (int i = 0; i < 4; i++)
             ch[7 + i] = obs.conf[i];
-        /* 方案 B 姿态：仿真里用真值（真机为 BMI088KalmanEskf） */
+        /* 方案 B 姿态：仿真里用真值（真机为 lib_imu_eskf） */
         ch[11] = 0.0f;
         ch[12] = 0.0f;
         ch[13] = yaw;
