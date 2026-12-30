@@ -7,7 +7,7 @@
  *   - 质量/惯量/重力前馈（整车广义摩擦不再作为 PID 前馈）；
  *   - vx/vy 速度误差矢量 → 模长单 PID → 修正力矢量（方向与速度误差一致）；
  *   - w 速度 PID → Mz；
- *   - 4 轮法向支持力（总支持力按 ESKF 置信度归一化分配）。
+ *   - 4 轮法向支持力（静态支持力 + 加速度载荷转移，再乘 ESKF 置信度）。
  * 输出 W 和 normal_force 交给 appdrvlib_chassis_torque_alloc 做广义力 → 4 轮力矩分配。
  *
  * @note vx/vy 闭环不是 x/y 两个独立 PID：
@@ -180,7 +180,7 @@ void AppDrvLibChassisForceCtrlUpdateCommands(AppDrvLibChassisForceCtrlInstance_s
  * @brief 每拍力控更新（在观测器更新之后调用）
  * @param inst 控制实例
  * @param in   链路/模式状态（与 UpdateCommands 同一个输入）
- * @param obs  观测器输出（反馈、姿态、车体系比力、轮速置信度）
+ * @param obs  观测器输出（反馈、姿态、加速度、置信度、称重支持力）
  * @note 内部顺序：法向力 → block 检查 → 前馈 → vx/vy 矢量速度误差 PID + w PID
  *       → 输出广义力 W 与 normal_force；分配由 appdrvlib_chassis_torque_alloc 完成。
  */

@@ -9,7 +9,7 @@
 #elif APP_CHASSIS_MU_ID_ENABLE
 #define VOFA_CHANNELS 36
 #else
-#define VOFA_CHANNELS 67
+#define VOFA_CHANNELS APP_CHASSIS_VOFA_CH_NUM
 #endif
 
 #endif

@@ -114,8 +114,8 @@
 120,app_parameter.h,APP_CHASSIS_ESKF_ACC_LPF_RC_S,0.05f,,调参,调参
 121,app_parameter.h,APP_CHASSIS_ESKF_ACC_GATE_ON_MPS2,0.8f,,调参,调参
 122,app_parameter.h,APP_CHASSIS_ESKF_ACC_GATE_OFF_MPS2,0.3f,,调参,调参
-123,app_parameter.h,APP_CHASSIS_VOFA_CH_NUM,67u,,不重要,不重要
-124,app_parameter.h,APP_CHASSIS_VOFA_SEND_DIV,2u,uint8_t；单任务 500/2=250Hz,不重要,不重要
+123,app_parameter.h,APP_CHASSIS_VOFA_CH_NUM,80u,SOCP_CHECK 单轮观测和四拍状态（其他常规帧 67u）,不重要,不重要
+124,app_parameter.h,APP_CHASSIS_VOFA_SEND_DIV,4u,uint8_t；SOCP_CHECK 125Hz，其他帧 2u 对应 250Hz,不重要,不重要
 125,app_parameter.h,APP_CHASSIS_VOFA_FRAME_OBSERVER,0,,不重要,不重要
 126,app_parameter.h,APP_CHASSIS_VOFA_FRAME_CONTROL,1,,不重要,不重要
 127,app_parameter.h,APP_CHASSIS_VOFA_FRAME_SELECT,APP_CHASSIS_VOFA_FRAME_SOCP_CHECK,SOCP 闭环实车验证帧,不重要,不重要
@@ -204,8 +204,9 @@
 215,app_parameter.h,CHASSIS_ALLOCATOR_OUTPUT_MIN_NORM,0,,常量计算量,常量计算量
 216,app_parameter.h,CHASSIS_ALLOCATOR_OUTPUT_SOCP,1,,常量计算量,常量计算量
 217,app_parameter.h,CHASSIS_ALLOCATOR_OUTPUT_SELECT,CHASSIS_ALLOCATOR_OUTPUT_SOCP,惯量辨识时使用 MIN_NORM,优化算法设置,优化算法设置
-218,app_parameter.h,APP_CHASSIS_ALLOC_MU,1.2f,,rls,主表
+218,app_parameter.h,APP_CHASSIS_ALLOC_MU,0.9f,,rls,主表
 219,app_parameter.h,APP_CHASSIS_ALLOC_WHEEL_FORCE_MAX_N,(M3508_MAX_CURRENT_A * APP_WHEEL_TORQUE_CONSTANT * APP_WHEEL_GEAR_RATIO / CHASSIS_WHEEL_RADIUS),约 125.5N；M3508 20A × Kt × gear / R,参数计算量,常量计算量
+220,app_parameter.h,APP_CHASSIS_ALLOC_LOAD_TRANSFER,1u,启用纵横向加速度载荷转移,优化算法设置,优化算法设置
 221,app_parameter.h,APP_CHASSIS_VOFA_FRAME_RLS,2,RLS 专用帧,不重要,不重要
 222,app_rls_parameter.h,APP_RLS_UPDATE_PERIOD_S,0.02f,20 ms 更新周期,调参,调参
 223,app_rls_parameter.h,APP_RLS_POWER_UPDATE_ENABLE,1u,功率 RLS 更新使能,调参,调参

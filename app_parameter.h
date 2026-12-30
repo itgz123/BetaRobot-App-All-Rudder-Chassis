@@ -135,15 +135,16 @@
 /*============================================
  *              观测器 VOFA 帧
  *============================================*/
-/* 67 通道 JustFloat：单任务 500Hz 每 2 拍发一次 = 250Hz（所有帧同一任务）。
+/* JustFloat：单任务 500Hz，SOCP_CHECK 每 4 拍发一次，其余每 2 拍发一次。
  * 通道表见 app_chassis.c 的 ChassisVofaControlSend / ChassisVofaEstimateSend /
- * ChassisVofaRlsSend。CH65~67 是 CPU 占用：任务上一拍耗时、
+ * ChassisVofaRlsSend。常规 CPU 帧的 CH65~67 是 CPU 占用：任务上一拍耗时、
  * Chassis 任务最近窗口 CPU%、全系统忙%（100 - IDLE 任务）。TASK 帧包含
  * chassis/daemon/default/IDLE 的 exec/CPU/栈。 */
-#define APP_CHASSIS_VOFA_CH_NUM 67u
-#define APP_CHASSIS_VOFA_SEND_DIV 2u /* uint8_t 分频值/计数器；单任务 500/2=250Hz */
 
-/* VOFA 帧选择（同一个 67ch 串口流，一次只发一帧）：
+/* VOFA 帧选择（一次只发一帧）：
+ *   SOCP_CHECK = 80ch，CH68~71 为 LF/LB/RB/RF 轮向外力 (N)，CH72 低四位为有效掩码
+ *   CH73~76 轮向投影速度 (m/s)，CH77~78 补齐前 2、3 拍求解状态
+ *   CH79~80 为上一拍任务耗时 (µs) 和累计超时拍数
  *   OBSERVER = ESKF/观测器 67ch 帧
  *   CONTROL  = §3 力控/QP 诊断 67ch 帧
  *   RLS      = 功率/舵向 RLS 的拟合参数/计数/标志 + Jz 离线诊断帧（不发预测）
@@ -168,16 +169,12 @@
 #if (APP_CHASSIS_FORCE_DIV_INIT >= APP_CHASSIS_FORCE_DIV)
 #error "APP_CHASSIS_FORCE_DIV_INIT must be < APP_CHASSIS_FORCE_DIV"
 #endif
-#if (APP_CHASSIS_VOFA_SEND_DIV == 0u) || (APP_CHASSIS_VOFA_SEND_DIV > 255u)
-#error "APP_CHASSIS_VOFA_SEND_DIV must be in [1, 255]"
-#endif
 
 /*============================================
  *              ESKF VOFA 块（参考 axis 的 vofa_base_ch/vofa_enable）
  *============================================*/
 /* ESKF 只写通道，不自己发帧；app 的 active VOFA 函数统一发。
- * 当前 active 是 67 通道帧（CH1~CH64 原通道 + CH65~67 CPU 占用，250Hz），标定块关闭；
- * 要开块需把 APP_IMU_VOFA_BASE_CH 移到 68 以后并把 VOFA_CHANNELS 加到 base+19，
+ * 标定块默认关闭；要开块需把 APP_IMU_VOFA_BASE_CH 移到当前帧之后并扩展 VOFA_CHANNELS，
  * 标定块占 base+0~base+18（传感器系 gyro/acc、温度、生效零偏、四元数）。 */
 #define APP_IMU_VOFA_BASE_CH 26u
 #define APP_IMU_VOFA_ENABLE 0u
@@ -453,6 +450,16 @@
 #ifndef APP_CHASSIS_JZ_ID_ENABLE
 #define APP_CHASSIS_JZ_ID_ENABLE 0u
 #endif
+#if !APP_CHASSIS_JZ_ID_ENABLE && !APP_CHASSIS_WHEEL_ID_ENABLE && !APP_CHASSIS_MU_ID_ENABLE && (APP_CHASSIS_VOFA_FRAME_SELECT == APP_CHASSIS_VOFA_FRAME_SOCP_CHECK)
+#define APP_CHASSIS_VOFA_CH_NUM 80u
+#define APP_CHASSIS_VOFA_SEND_DIV 4u
+#else
+#define APP_CHASSIS_VOFA_CH_NUM 67u
+#define APP_CHASSIS_VOFA_SEND_DIV 2u
+#endif
+#if (APP_CHASSIS_VOFA_SEND_DIV == 0u) || (APP_CHASSIS_VOFA_SEND_DIV > 255u)
+#error "APP_CHASSIS_VOFA_SEND_DIV must be in [1, 255]"
+#endif
 #if APP_CHASSIS_JZ_ID_ENABLE && (APP_STEER_TEST_ENABLE || APP_STEER_PREDICT_IN_CONTROL)
 #error "Jz identification requires measured steering and exclusive control of the chassis"
 #endif
@@ -495,10 +502,12 @@
 #define APP_CHASSIS_SOCP_RETRY_STAGE_MAX_ITER 12u
 
 /* ---- 力分配（最小范数/新 SOCP 共用） ---- */
-/* 摩擦圆半径 μ·N；总支持力 m·max(fz, 0) 按各轮 ESKF 置信度归一化分配。 */
+/* 摩擦圆半径 μ·N；N 由静态质量分布 + 加速度载荷转移、再乘 ESKF 置信度得到。 */
 #define APP_CHASSIS_ALLOC_MU 0.9f
 /* 单轮驱动行力上限：M3508 20A × Kt × gear / R ≈ 125.5N */
 #define APP_CHASSIS_ALLOC_WHEEL_FORCE_MAX_N \
     (M3508_MAX_CURRENT_A * APP_WHEEL_TORQUE_CONSTANT * APP_WHEEL_GEAR_RATIO / CHASSIS_WHEEL_RADIUS)
+/* 1 = 用 ESKF 滤波后的车体系加速度做载荷转移；0 = 只用静态支持力 */
+#define APP_CHASSIS_ALLOC_LOAD_TRANSFER 1u
 
 #endif // !__APP_PARAMETER_H

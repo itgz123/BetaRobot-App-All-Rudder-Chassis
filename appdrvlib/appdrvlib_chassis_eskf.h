@@ -160,6 +160,7 @@ typedef struct
     float imu_yaw_rate_body;  /* 机体系 z 角速度 = gyro[2]-bg[2] (rad/s) */
     float imu_r_inflate;
     float imu_dt;             /* 本帧 IMU 积分步长 (s) */
+    uint64_t imu_acc_stamp_us, imu_gyro_stamp_us; /* 同一 BMI088 快照的两个采样时刻 */
     float imu_temperature;
     uint8_t imu_valid;
     uint8_t imu_seeded;

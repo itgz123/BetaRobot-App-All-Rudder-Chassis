@@ -51,7 +51,7 @@
 4. **先内环后外环**：舵向 `电流 → 速度 → 角度`；底盘 `w 内环 → yaw 角度外环`；`vx/vy` 是并行速度环，但要在 `w=0` 的低耦合工况下单独调。
 5. **先前馈后 PID**：质量/坡度/惯量前馈先把模型项吃掉，PID 只修残差；前馈符号、尺度没确认就上大增益，容易把问题掩盖成积分饱和/振荡。整车广义摩擦前馈和摩擦模型参数已移除。
 6. **RLS 放后面**：当前保留的功率/舵向 RLS 输出**都还没有写回控制**；它们不会让车立刻变好，但需要干净、稳定的工况数据。功率 RLS 最简单，可先做；舵向 RLS 要抬轮。整车 Jz 使用独立的逐频拟合。
-7. **SOCP 摩擦圆**在普通模式下影响实际轮矩。先验证 IMU 的 Z 轴比力和各轮置信度，再调整 `APP_CHASSIS_ALLOC_MU`。
+7. **SOCP 摩擦圆**在普通模式下影响实际轮矩。先验证车体水平加速度、载荷转移和各轮置信度，再调整 `APP_CHASSIS_ALLOC_MU`。
 
 > 当前已知的尺度风险：`data/1` 的转动试验中 IMU 陀螺 z 比轮速正解 w 高约 7%；`data/6` 干净变速旋转/原位小陀螺仍见约 9%。在调 `w`/`vx`/`vy` 之前，先做第 2.5 节的“尺度一致性核对”，否则反馈尺度误差会直接变成速度环稳态误差或 yaw 漂移。
 
@@ -63,7 +63,7 @@
 
 | 开关 | 当前值 | 含义 |
 |---|---|---|
-| `APP_CHASSIS_VOFA_FRAME_SELECT` | `SOCP_CHECK` | 闭环验证帧，250 Hz |
+| `APP_CHASSIS_VOFA_FRAME_SELECT` | `SOCP_CHECK` | 闭环验证帧，125 Hz |
 | 任务频率（app_parameter.h） | 500 Hz | `APP_CHASSIS_TASK_FREQ_MS=2u`、`APP_CHASSIS_FORCE_DIV=1u`、`APP_CHASSIS_FORCE_DIV_INIT=0u`。指令、力控、观测、舵向、分配和超电反馈每拍更新 |
 | `CHASSIS_ALLOCATOR_COMPUTE_SOCP` | `1` | 普通模式每个有效控制拍求解 SOCP 并下发轮矩 |
 | `APP_CHASSIS_SOCP_BUDGET_US` | `1000u` | 从模型准备开始的软预算；每个 Newton 步前检查，不是硬截止时间 |
@@ -71,7 +71,7 @@
 | `APP_CHASSIS_SOCP_MAX_ITER` | `16u` | 联合目标单次 IPM 的 Newton 步数上限 |
 | `APP_STEER_TEST_ENABLE` | `0` | 舵向调试自动激励；当前调完关闭 |
 | `APP_IMU_VOFA_ENABLE` | `0` | IMU 标定块关闭；做零偏/安装角标定时临时打开 |
-| `APP_CHASSIS_VOFA_CH_NUM` | `67` | 控制/观测器/RLS/STEER 帧通道数 |
+| `APP_CHASSIS_VOFA_CH_NUM` | `80` | SOCP_CHECK 单轮观测及连续四拍求解状态，控制/观测器/RLS/STEER 帧为 67 |
 | `APP_RLS_POWER_UPDATE_ENABLE` | `1` | 功率 RLS 在跑 |
 | `APP_RLS_STEER_UPDATE_ENABLE` | `0` | 舵向 RLS 暂停 |
 | `APP_CHASSIS_CONTROL_OBS_SOURCE` | `FUSED` | 控制反馈用 6+n 融合 ESKF |
@@ -199,7 +199,7 @@ SOCP_CHECK 帧用 CH30 核对当拍预算，CH31 是模型功率，CH42 是超�
 | `APP_CHASSIS_MASS_ALL` | 自动求和 | 四个质量相加，核对总质量 |
 | `CHASSIS_HALF_LEN/WIDTH`、`CHASSIS_WHEEL_RADIUS` | 逆解/正解、轮缘力矩换算 | 机械图纸/卡尺；换车必须复核 |
 | `APP_WHEEL_GEAR_RATIO`、`APP_WHEEL_TORQUE_CONSTANT` | 轮向力矩 ↔ 电流、功率 RLS、Jz 逐频辨识 | 手册/实物；先用手册值，不改再谈辨识 |
-| `CHASSIS_CG_HEIGHT` | 质心高度（当前轮载分配未使用） | 机械量或四秤倾斜法；没有条件就保留名义值并标 TODO |
+| `CHASSIS_CG_HEIGHT` | 质心高度（用于载荷转移） | 机械量或四秤倾斜法；没有条件就保留名义值并标 TODO |
 
 ### 2.2 四轮静态载荷
 
@@ -233,7 +233,7 @@ SOCP_CHECK 帧用 CH30 核对当拍预算，CH31 是模型功率，CH42 是超�
    - `APP_IMU_VOFA_BASE_CH = 68u`
 2. `app/app_vofa_cfg.h`：
    - `VOFA_CHANNELS = 86u`（覆盖 CH1..CH86；CH68..CH86 为 19 通道 IMU 块）
-   - 当前单任务 500Hz，`APP_CHASSIS_VOFA_SEND_DIV=2` 对应 250Hz；若扩到 86ch 再按带宽加大分频
+   - 当前单任务 500Hz，`APP_CHASSIS_VOFA_SEND_DIV=4` 对应 SOCP_CHECK 125Hz，其他帧仍为 250Hz
 3. `APP_CHASSIS_VOFA_FRAME_SELECT` 选 `OBSERVER` 或 `CONTROL`（**不要选 RLS**）。
 4. 重新编译烧录，车静止、电机不输出，录制 5 分钟（只标零偏）或 30~60 分钟自热（想拟合温漂，温差需 >3℃）。
 
@@ -683,9 +683,9 @@ CH2：0 正常，1 失能/链路或 yaw 无效，2 反馈异常，3 对舵超时
 
 ## 10. 阶段 9：分配器 μ、质心高度、SOCP 接入
 
-- `APP_CHASSIS_ALLOC_MU=0.7`：轮胎附着摩擦圆，不是整车广义摩擦模型；整车广义摩擦参数已删除。需要滑移/轮力/称重数据，当前没有可靠传感器，建议保持手动值或做专门滑移试验。
+- `APP_CHASSIS_ALLOC_MU=0.9`：轮胎附着摩擦圆，不是整车广义摩擦模型；整车广义摩擦参数已删除。需要滑移/轮力/称重数据，当前没有可靠传感器，建议保持手动值或做专门滑移试验。
 - `CHASSIS_CG_HEIGHT=0.10`：当前无称重，靠 IMU+电机不可可靠辨识；可用四秤+倾斜法/机械量，或保持名义值。
-- 总支持力取整车质量乘以非负 Z 轴比力，按 ESKF 置信度归一化分配。检查 `SOCP_CHECK` 的 CH8～11 与 CH43～46。
+- `APP_CHASSIS_ALLOC_LOAD_TRANSFER=1` 时，静态轮载叠加纵横向载荷转移，截断负值并恢复总载荷后再乘本轮置信度。检查 CH8～11、CH40～41 与 CH43～46。SOCP_CHECK 帧的 CH68～71 为轮向外力估计，CH72 为其有效掩码。CH73～76 记录各轮投影速度。按 CH78、77、66、32 顺序还原四拍求解状态。CH79 为上一拍整拍耗时（µs），CH80 为累计超时拍数。
 - 先架空核对方向和 STOP，再低速验证。未收敛或拒绝输出时发零轮矩，不回退到最小范数。详见 [SOCP 实车验证](SOCP力分配模型、数据来源与实车验证.md)。
 
 ---

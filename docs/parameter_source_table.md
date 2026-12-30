@@ -1,14 +1,14 @@
 # 参数来源填写表（robot_def.h + app_parameter.h + app_rls_parameter.h）
 
-> 范围：三个主头文件和 [wheel_id_parameter.h](../app_chassis/wheel_id_parameter.h) 中的参数（不含 include guard），按源文件序号排列，共 308 项。
+> 范围：三个主头文件和 [wheel_id_parameter.h](../app_chassis/wheel_id_parameter.h) 中的参数（不含 include guard），按源文件序号排列，共 309 项。
 
-> 主表保留 42 项；单独标题：`调参` 156、`优化算法设置` 2、`SW` 17、`标定零点` 14、`测量` 4、`常量计算量` 19、`不重要` 54。
+> 主表保留 42 项；单独标题：`调参` 156、`优化算法设置` 3、`SW` 17、`标定零点` 14、`测量` 4、`常量计算量` 19、`不重要` 54。
 
 > 序号沿用原表，各分区内按原序号排序；主表序号不连续是因为其他来源已移到对应标题。RLS 帧宏编号 221，RLS 专用参数头编号 222~249（整车 RLS 相关 224、235~240 已删除）；舵向调试帧/激励宏编号 250~255；256~258 已删除；电机能力/派生限幅宏编号 259~267；限幅余量系数编号 268；整车逐频辨识开关编号 273。功率增量与预留量编号 278、279。单轮辨识、前馈、激励和保护参数编号 280～305。289～294 为 LF 轮端模型，306 为 SOCP 前馈功率占比上限，307～324 为 LB、RB、RF 轮端模型。325～335 为顶墙动摩擦辨识参数。
 
 > 已把 6 个 `APP_STEER_PREDICT_*` 的来源改为 `舵向rls`（其中 3 项原先在 `优化算法设置`）；当前 `舵向rls` 未单开标题，仍在主表。
 
-> 当前 `APP_CHASSIS_VOFA_FRAME_SELECT` 设为 `SOCP_CHECK`（250 Hz 闭环验证），单任务 500Hz（指令、力控、舵向、观测和 SOCP 每拍更新）。RLS 帧只发拟合参数/静态标定/功率预测。
+> 当前 `APP_CHASSIS_VOFA_FRAME_SELECT` 设为 `SOCP_CHECK`（125 Hz 闭环验证），单任务 500Hz（指令、力控、舵向、观测和 SOCP 每拍更新）。RLS 帧只发拟合参数/静态标定/功率预测。
 >
 > 新增控制任务调度/分频参数 `APP_CHASSIS_TASK_FREQ_MS`、`APP_CHASSIS_FORCE_DIV`、`APP_CHASSIS_FORCE_DIV_INIT`（序号 270~272）；类型见下表“控制任务调度/分频参数（类型）”。
 
@@ -28,7 +28,7 @@
 | `APP_CHASSIS_TASK_FREQ_MS` | `2u` | `uint32_t` | 单任务周期 (ms)，500Hz；`APP_TASK_DEF` 的周期入参 |
 | `APP_CHASSIS_FORCE_DIV` | `1u` | `uint8_t` | 指令、力控和超电反馈每个底盘周期更新 |
 | `APP_CHASSIS_FORCE_DIV_INIT` | `0u` | `uint8_t` | 首拍执行，必须小于 `APP_CHASSIS_FORCE_DIV` |
-| `APP_CHASSIS_VOFA_SEND_DIV` | `2u` | `uint8_t` | VOFA 分频值/计数器；250Hz（允许 1~255） |
+| `APP_CHASSIS_VOFA_SEND_DIV` | `4u` | `uint8_t` | VOFA 分频值/计数器，SOCP_CHECK 125Hz（允许 1~255） |
 | `APP_CHASSIS_MS_TO_S` | `0.001f` | `float` | 任务 dt (ms) → 控制 dt (s) |
 
 ## 来源种类（按当前表格统计）
@@ -44,7 +44,7 @@
 | `rls` | 2 | 否 | 主表 |
 | `舵向rls` | 6 | 否 | 主表 |
 | `测量` | 4 | 是 | ## 测量 |
-| `优化算法设置` | 2 | 是 | ## 优化算法设置 |
+| `优化算法设置` | 3 | 是 | ## 优化算法设置 |
 | `官方手册` | 6 | 否 | 主表 |
 | `参数计算量` | 6 | 否 | ## 常量计算量 |
 
@@ -71,7 +71,7 @@
 | 180 | app_parameter.h | `APP_STEER_PREDICT_ACCEL_LPF_TAU_S` | `0.02f` |  | 舵向rls |
 | 181 | app_parameter.h | `APP_STEER_PREDICT_ACCEL_GAIN` | `1.0f` |  | 舵向rls |
 | 182 | app_parameter.h | `APP_STEER_PREDICT_IN_CONTROL` | `1u` |  | 舵向rls |
-| 218 | app_parameter.h | `APP_CHASSIS_ALLOC_MU` | `1.2f` |  | rls |
+| 218 | app_parameter.h | `APP_CHASSIS_ALLOC_MU` | `0.9f` |  | rls |
 | 259 | robot_def.h | `M3508_MAX_CURRENT_A` | `20.0f` | C620/M3508 电流量程 | 官方手册 |
 | 260 | robot_def.h | `M3508_NO_LOAD_SPEED_RPM` | `9400.0f` | M3508 空载转速 | 官方手册 |
 | 261 | robot_def.h | `M3508_RATED_SPEED_RPM` | `9085.0f` | M3508 额定转速 | 官方手册 |
@@ -264,6 +264,7 @@
 |---:|---|---|---|---|---|
 | 99 | app_parameter.h | `APP_CHASSIS_CONTROL_OBS_SOURCE` | `APP_CHASSIS_CONTROL_OBS_FUSED` |  | 优化算法设置 |
 | 217 | app_parameter.h | `CHASSIS_ALLOCATOR_OUTPUT_SELECT` | `CHASSIS_ALLOCATOR_OUTPUT_SOCP` | 惯量辨识时使用 MIN_NORM | 优化算法设置 |
+| 220 | app_parameter.h | `APP_CHASSIS_ALLOC_LOAD_TRANSFER` | `1u` | 启用纵横向加速度载荷转移 | 优化算法设置 |
 
 ## SW
 
@@ -369,8 +370,8 @@
 | 85 | app_parameter.h | `APP_IMU_SPI_TIMEOUT_MS` | `10u` |  | 不重要 |
 | 95 | app_parameter.h | `IMU_TILT_ABNORMAL_DEG` | `45.0f` |  | 不重要 |
 | 100 | app_parameter.h | `APP_CHASSIS_OBS_FEEDBACK_TIMEOUT_US` | `100000u` |  | 不重要 |
-| 123 | app_parameter.h | `APP_CHASSIS_VOFA_CH_NUM` | `67u` |  | 不重要 |
-| 124 | app_parameter.h | `APP_CHASSIS_VOFA_SEND_DIV` | `2u` | uint8_t；单任务 500/2=250Hz | 不重要 |
+| 123 | app_parameter.h | `APP_CHASSIS_VOFA_CH_NUM` | `80u` | SOCP_CHECK 单轮观测和四拍状态（其他常规帧 67u） | 不重要 |
+| 124 | app_parameter.h | `APP_CHASSIS_VOFA_SEND_DIV` | `4u` | uint8_t；SOCP_CHECK 125Hz，其他帧 2u 对应 250Hz | 不重要 |
 | 125 | app_parameter.h | `APP_CHASSIS_VOFA_FRAME_OBSERVER` | `0` |  | 不重要 |
 | 126 | app_parameter.h | `APP_CHASSIS_VOFA_FRAME_CONTROL` | `1` |  | 不重要 |
 | 127 | app_parameter.h | `APP_CHASSIS_VOFA_FRAME_SELECT` | `APP_CHASSIS_VOFA_FRAME_SOCP_CHECK` | SOCP 闭环实车验证帧 | 不重要 |

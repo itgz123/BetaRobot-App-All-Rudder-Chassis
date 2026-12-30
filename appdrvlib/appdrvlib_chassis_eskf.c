@@ -519,6 +519,8 @@ void AppDrvLibChassisEskfUpdateWithImu(AppDrvLibChassisEskfInstance_s *inst, con
     d->imu_yaw_rate = (s_dbg_imu.valid != 0u) ? s_dbg_imu.yaw_rate : 0.0f;
     d->imu_r_inflate = s_dbg_imu.r_inflate;
     d->imu_dt = s_dbg_imu.dt;
+    d->imu_acc_stamp_us = sample.time_stamp_a;
+    d->imu_gyro_stamp_us = sample.time_stamp_g;
     d->imu_temperature = s_dbg_imu.temperature;
     d->imu_valid = s_dbg_imu.valid;
     d->imu_seeded = s_dbg_imu.seeded;
