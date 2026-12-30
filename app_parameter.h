@@ -108,10 +108,10 @@
 #define APP_CHASSIS_ESKF_Q_W 1.0e-3f             // (rad/s)²/s
 #define APP_CHASSIS_ESKF_Q_C 2.0e-3f             // 1/s
 #define APP_CHASSIS_ESKF_R_ACC 4.0e-2f           // rad²
-#define APP_CHASSIS_ESKF_R_WHEEL_DRIVE 2.5e-3f   // m²（实际 /max(c,floor)）
+#define APP_CHASSIS_ESKF_R_WHEEL_DRIVE 1.0e-2f   // (m/s)²（实际 /max(c,floor)）
 #define APP_CHASSIS_ESKF_R_WHEEL_LATERAL 6.4e-3f // m²
 #define APP_CHASSIS_ESKF_R_GYRO_W 4.0e-5f        // (rad/s)²
-#define APP_CHASSIS_ESKF_R_CONF 1.0e-3f          // 1
+#define APP_CHASSIS_ESKF_R_CONF 1.0e-4f          // 1
 #define APP_CHASSIS_ESKF_P0_ATT 1.0e-2f          // rad²
 #define APP_CHASSIS_ESKF_P0_V 1.0e-2f            // (m/s)²
 #define APP_CHASSIS_ESKF_P0_W 1.0e-2f            // (rad/s)²
@@ -122,8 +122,8 @@
 #define APP_CHASSIS_ESKF_SLIP_RES_LO_MPS 0.10f
 #define APP_CHASSIS_ESKF_SLIP_RES_HI_MPS 0.30f
 #define APP_CHASSIS_ESKF_SLIP_MIN_SPEED_MPS 0.15f
-#define APP_CHASSIS_ESKF_CONF_FLOOR 0.05f
-#define APP_CHASSIS_ESKF_CONF_TAU_RECOVERY_S 0.5f
+#define APP_CHASSIS_ESKF_CONF_FLOOR 0.01f
+#define APP_CHASSIS_ESKF_CONF_TAU_RECOVERY_S 1.0f
 
 /* 加速度输出/重力门控：acc_scale 在静态 |acc| 标定前先 1.0；
  * 轮速正解差分加速度超过 on 冻结重力更新，回落到 off 以下恢复。 */
@@ -371,7 +371,7 @@
 #define APP_CHASSIS_GYRO_W 10.0f
 /* 横摆轮速上限留 30% 余量。 */
 #define APP_CHASSIS_WHEEL_SPEED_LIMIT_SCALE 0.9f
-#define APP_CHASSIS_GYRO_W_MAX \
+#define APP_CHASSIS_GYRO_W_MAX                                                                                                                                 \
     (MIN(APP_CHASSIS_WHEEL_SPEED_LIMIT_SCALE * CHASSIS_WHEEL_RADIUS * CHASSIS_WHEEL_RATED_RADPS / CHASSIS_CORNER_RADIUS, GM6020_NO_LOAD_RADPS))
 
 /* 顶墙动摩擦辨识。车体 +X 顶紧固定挡板，收到 STOP 再使能，单次运行。 */
@@ -381,16 +381,16 @@
 #if APP_CHASSIS_MU_ID_ENABLE != 0 && APP_CHASSIS_MU_ID_ENABLE != 1
 #error "APP_CHASSIS_MU_ID_ENABLE must be 0 or 1"
 #endif
-#define APP_CHASSIS_MU_ID_MAX_NM 3.00f        // 每轮轮端力矩上限，约 9.52 A
+#define APP_CHASSIS_MU_ID_MAX_NM 3.00f         // 每轮轮端力矩上限，约 9.52 A
 #define APP_CHASSIS_MU_ID_CURRENT_TRIP_A 11.0f // 顶墙辨识单轮反馈电流保护，A
-#define APP_CHASSIS_MU_ID_UP_NM_S 0.40f       // 加载斜率
-#define APP_CHASSIS_MU_ID_DOWN_NM_S 10.0f     // 卸载斜率
-#define APP_CHASSIS_MU_ID_TARGET_RADPS 2.0f   // 轮端稳速目标，约 0.10 m/s
-#define APP_CHASSIS_MU_ID_SETTLE_US 200000u   // 四轮连续稳速时间
-#define APP_CHASSIS_MU_ID_SAMPLE_US 500000u   // 连续采样窗口
-#define APP_CHASSIS_MU_ID_BAND_RADPS 0.50f    // 稳速允许偏差
-#define APP_CHASSIS_MU_ID_KP 0.28f            // 轮端速度 PI，N·m/(rad/s)
-#define APP_CHASSIS_MU_ID_KI 3.5f             // N·m/rad
+#define APP_CHASSIS_MU_ID_UP_NM_S 0.40f        // 加载斜率
+#define APP_CHASSIS_MU_ID_DOWN_NM_S 10.0f      // 卸载斜率
+#define APP_CHASSIS_MU_ID_TARGET_RADPS 2.0f    // 轮端稳速目标，约 0.10 m/s
+#define APP_CHASSIS_MU_ID_SETTLE_US 200000u    // 四轮连续稳速时间
+#define APP_CHASSIS_MU_ID_SAMPLE_US 500000u    // 连续采样窗口
+#define APP_CHASSIS_MU_ID_BAND_RADPS 0.50f     // 稳速允许偏差
+#define APP_CHASSIS_MU_ID_KP 0.28f             // 轮端速度 PI，N·m/(rad/s)
+#define APP_CHASSIS_MU_ID_KI 3.5f              // N·m/rad
 
 /* 四轮同步辨识，仅限固定架空台架。设为 1 后，云台在线且处于有效非 STOP 模式即启动，接管电机与 VOFA。 */
 #ifndef APP_CHASSIS_WHEEL_ID_ENABLE
@@ -401,25 +401,26 @@
 #endif
 
 /* 四轮同步激励，各轮独立速度 PI，积分和输出均按指令限流。 */
-#define APP_CHASSIS_WHEEL_ID_VEL_KP 0.07f             // 速度环比例增益 (N·m·s/rad)
-#define APP_CHASSIS_WHEEL_ID_VEL_KI 0.4f              // 速度环积分增益 (N·m/rad)
-#define APP_CHASSIS_WHEEL_ID_DT_MAX_S 0.004f          // PID 计算步长上限 (s)
+#define APP_CHASSIS_WHEEL_ID_VEL_KP 0.07f    // 速度环比例增益 (N·m·s/rad)
+#define APP_CHASSIS_WHEEL_ID_VEL_KI 0.4f     // 速度环积分增益 (N·m/rad)
+#define APP_CHASSIS_WHEEL_ID_DT_MAX_S 0.004f // PID 计算步长上限 (s)
 
 /* 各轮惯量、摩擦和过零速度尺度见 app_chassis/wheel_id_parameter.h。 */
 /* 架空试验保护。 */
-#define APP_CHASSIS_WHEEL_ID_SETTLE_US 1000000u       // 启动静置时间 (μs)
-#define APP_CHASSIS_WHEEL_ID_START_SPEED_MAX 0.5f     // 静置结束允许的轮速上限 (rad/s)
-#define APP_CHASSIS_WHEEL_ID_SPEED_MAX 56.0f          // 轮速保护阈值 (rad/s)
-#define APP_CHASSIS_WHEEL_ID_CURRENT_LIMIT_A 3.0f     // 电机指令限流 (A)
-#define APP_CHASSIS_WHEEL_ID_CURRENT_TRIP_A 5.0f      // 电机反馈电流保护阈值 (A)
-#define APP_CHASSIS_WHEEL_ID_TEMP_TRIP_C 70           // 电机温度保护阈值 (℃)
-#define APP_CHASSIS_WHEEL_ID_FB_TIMEOUT_US 4000u      // 反馈年龄上限 (μs)
-#define APP_CHASSIS_WHEEL_ID_MAX_GAP_US 5000u         // 反馈及控制间隔上限 (μs)
+#define APP_CHASSIS_WHEEL_ID_SETTLE_US 1000000u   // 启动静置时间 (μs)
+#define APP_CHASSIS_WHEEL_ID_START_SPEED_MAX 0.5f // 静置结束允许的轮速上限 (rad/s)
+#define APP_CHASSIS_WHEEL_ID_SPEED_MAX 56.0f      // 轮速保护阈值 (rad/s)
+#define APP_CHASSIS_WHEEL_ID_CURRENT_LIMIT_A 3.0f // 电机指令限流 (A)
+#define APP_CHASSIS_WHEEL_ID_CURRENT_TRIP_A 5.0f  // 电机反馈电流保护阈值 (A)
+#define APP_CHASSIS_WHEEL_ID_TEMP_TRIP_C 70       // 电机温度保护阈值 (℃)
+#define APP_CHASSIS_WHEEL_ID_FB_TIMEOUT_US 4000u  // 反馈年龄上限 (μs)
+#define APP_CHASSIS_WHEEL_ID_MAX_GAP_US 5000u     // 反馈及控制间隔上限 (μs)
 
 #ifndef APP_CHASSIS_JZ_ID_ENABLE
 #define APP_CHASSIS_JZ_ID_ENABLE 0u
 #endif
-#if !APP_CHASSIS_JZ_ID_ENABLE && !APP_CHASSIS_WHEEL_ID_ENABLE && !APP_CHASSIS_MU_ID_ENABLE && (APP_CHASSIS_VOFA_FRAME_SELECT == APP_CHASSIS_VOFA_FRAME_SOCP_CHECK)
+#if !APP_CHASSIS_JZ_ID_ENABLE && !APP_CHASSIS_WHEEL_ID_ENABLE && !APP_CHASSIS_MU_ID_ENABLE &&                                                                  \
+    (APP_CHASSIS_VOFA_FRAME_SELECT == APP_CHASSIS_VOFA_FRAME_SOCP_CHECK)
 #define APP_CHASSIS_VOFA_CH_NUM 80u
 #define APP_CHASSIS_VOFA_SEND_DIV 4u
 #else
@@ -474,8 +475,7 @@
 /* 摩擦圆半径 μ·N；N 由静态质量分布 + 加速度载荷转移、再乘 ESKF 置信度得到。 */
 #define APP_CHASSIS_ALLOC_MU 0.9f
 /* 单轮驱动行力上限：M3508 20A × Kt × gear / R ≈ 125.5N */
-#define APP_CHASSIS_ALLOC_WHEEL_FORCE_MAX_N \
-    (M3508_MAX_CURRENT_A * APP_WHEEL_TORQUE_CONSTANT * APP_WHEEL_GEAR_RATIO / CHASSIS_WHEEL_RADIUS)
+#define APP_CHASSIS_ALLOC_WHEEL_FORCE_MAX_N (M3508_MAX_CURRENT_A * APP_WHEEL_TORQUE_CONSTANT * APP_WHEEL_GEAR_RATIO / CHASSIS_WHEEL_RADIUS)
 /* 1 = 用 ESKF 滤波后的车体系加速度做载荷转移；0 = 只用静态支持力 */
 #define APP_CHASSIS_ALLOC_LOAD_TRANSFER 1u
 

@@ -130,10 +130,10 @@
 | 103 | app_parameter.h | `APP_CHASSIS_ESKF_Q_W` | `1.0e-3f` | (rad/s)²/s | 调参 |
 | 104 | app_parameter.h | `APP_CHASSIS_ESKF_Q_C` | `2.0e-3f` | 1/s | 调参 |
 | 105 | app_parameter.h | `APP_CHASSIS_ESKF_R_ACC` | `4.0e-2f` | rad² | 调参 |
-| 106 | app_parameter.h | `APP_CHASSIS_ESKF_R_WHEEL_DRIVE` | `2.5e-3f` | m²（实际 /max(c,floor)） | 调参 |
+| 106 | app_parameter.h | `APP_CHASSIS_ESKF_R_WHEEL_DRIVE` | `1.0e-2f` | (m/s)²（实际 /max(c,floor)） | 调参 |
 | 107 | app_parameter.h | `APP_CHASSIS_ESKF_R_WHEEL_LATERAL` | `6.4e-3f` | m² | 调参 |
 | 108 | app_parameter.h | `APP_CHASSIS_ESKF_R_GYRO_W` | `4.0e-5f` | (rad/s)² | 调参 |
-| 109 | app_parameter.h | `APP_CHASSIS_ESKF_R_CONF` | `1.0e-3f` | 1 | 调参 |
+| 109 | app_parameter.h | `APP_CHASSIS_ESKF_R_CONF` | `1.0e-4f` | 1 | 调参 |
 | 110 | app_parameter.h | `APP_CHASSIS_ESKF_P0_ATT` | `1.0e-2f` | rad² | 调参 |
 | 111 | app_parameter.h | `APP_CHASSIS_ESKF_P0_V` | `1.0e-2f` | (m/s)² | 调参 |
 | 112 | app_parameter.h | `APP_CHASSIS_ESKF_P0_W` | `1.0e-2f` | (rad/s)² | 调参 |
@@ -141,8 +141,8 @@
 | 114 | app_parameter.h | `APP_CHASSIS_ESKF_SLIP_RES_LO_MPS` | `0.10f` |  | 调参 |
 | 115 | app_parameter.h | `APP_CHASSIS_ESKF_SLIP_RES_HI_MPS` | `0.30f` |  | 调参 |
 | 116 | app_parameter.h | `APP_CHASSIS_ESKF_SLIP_MIN_SPEED_MPS` | `0.15f` |  | 调参 |
-| 117 | app_parameter.h | `APP_CHASSIS_ESKF_CONF_FLOOR` | `0.05f` |  | 调参 |
-| 118 | app_parameter.h | `APP_CHASSIS_ESKF_CONF_TAU_RECOVERY_S` | `0.5f` |  | 调参 |
+| 117 | app_parameter.h | `APP_CHASSIS_ESKF_CONF_FLOOR` | `0.01f` |  | 调参 |
+| 118 | app_parameter.h | `APP_CHASSIS_ESKF_CONF_TAU_RECOVERY_S` | `1.0f` |  | 调参 |
 | 119 | app_parameter.h | `APP_CHASSIS_ESKF_ACC_SCALE` | `1.0f` |  | 调参 |
 | 120 | app_parameter.h | `APP_CHASSIS_ESKF_ACC_LPF_RC_S` | `0.05f` |  | 调参 |
 | 121 | app_parameter.h | `APP_CHASSIS_ESKF_ACC_GATE_ON_MPS2` | `0.8f` |  | 调参 |
