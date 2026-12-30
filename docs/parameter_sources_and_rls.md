@@ -6,7 +6,7 @@
 >
 > 参数表沿用原有编号，功率增量与预留量编号 278、279。
 >
-> 需要逐项填写“来源”的扁平表见 [parameter_source_table.md](parameter_source_table.md)（301 项，来源已填并按来源分区），同内容 CSV 见 [parameter_source_table.csv](parameter_source_table.csv)；当前硬件下的数据/RLS 可用性见 [rls_plan_and_data_analysis.md](rls_plan_and_data_analysis.md)；调参顺序、激励工况和脚本见 [tuning_guide.md](tuning_guide.md)。
+> 需要逐项填写“来源”的扁平表见 [parameter_source_table.md](parameter_source_table.md)（310 项，来源已填并按来源分区），同内容 CSV 见 [parameter_source_table.csv](parameter_source_table.csv)；当前硬件下的数据/RLS 可用性见 [rls_plan_and_data_analysis.md](rls_plan_and_data_analysis.md)；调参顺序、激励工况和脚本见 [tuning_guide.md](tuning_guide.md)。
 
 ## 0. 分类标签
 
@@ -211,7 +211,7 @@
 | `APP_CHASSIS_JZ_ID_ENABLE` | 0 | `TUNE` | STOP 后使能自动逐频旋转、拟合等效惯量，接管控制和 VOFA | 见 `tuning_guide.md` §9；仅安全场地 |
 | `APP_CHASSIS_WHEEL_ID_ENABLE` | 0 | `TUNE` | 1 = 四轮同步架空辨识，云台在线且模式有效非 STOP 时启动 | [四轮架空辨识](四轮架空辨识.md) |
 | APP_CHASSIS_WHEEL_ID_VEL_*、DT_MAX_S | PI 0.07 / 0.4 | TUNE | 四轮独立速度环 | [四轮架空辨识](四轮架空辨识.md) |
-| `wheel_id_parameters[4]` | 见参数主表 | `MEAS` | 四轮轮端惯量和双向摩擦 | lf.csv、lb.csv、rb.csv、rf.csv |
+| `wheel_id_parameters[4]` | 见参数主表 | `MEAS` | 保留原轮端惯量，双向摩擦在 22 rad/s 分段 | 四轮架空复测 dense_recommended.csv |
 | APP_CHASSIS_SOCP_FF_POWER_FRACTION | 0.95 | TUNE | 限制前馈自身功率，整车预算不变 | 四组旧录波离线回放 |
 | `WheelIdParameter.friction_speed_deadband`、保护阈值 | 见调参表 | `TUNE` | 过零尺度、架空保护和两段激励 | [四轮架空辨识](四轮架空辨识.md) |
 | `APP_CHASSIS_FVXY_MAX`、`APP_CHASSIS_MZ_MAX` | 502 / 109 | `CONST`/`HW`（派生） | 水平合力模长与 Mz 输出限幅；按 Kt/gear/R 推导的全车电机上限 | 与 `APP_WHEEL_TORQUE_CONSTANT`/轮径/减速比/电流上限联动；非 RLS |

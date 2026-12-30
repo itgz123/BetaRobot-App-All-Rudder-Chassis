@@ -102,11 +102,15 @@ $$
 
 ### 3.1 电机力矩
 
-[四轮参数](../app_chassis/wheel_id_parameter.h) 取自四次单轮架空辨识。正常力控使用当前有符号轮速选择库仑与黏性系数，反转时也填正幅值。按本拍分配舵角将限幅、低通后的指令加速度投影到各轮滚动方向。令 $a_x,a_y,\alpha_z$ 分别为控制器的 ax_cmd、ay_cmd、alpha_cmd。
+[四轮参数](../app_chassis/wheel_id_parameter.h) 保留各轮原辨识惯量，双向摩擦使用[四轮同步架空复测](四轮架空辨识.md)中固定惯量后的拟合值。正常力控使用当前有符号轮速选择库仑与黏性系数，反转时也填正幅值。按本拍分配舵角将限幅、低通后的指令加速度投影到各轮滚动方向。令 $a_x,a_y,\alpha_z$ 分别为控制器的 ax_cmd、ay_cmd、alpha_cmd。
 
 $$
 \alpha_i=\frac{(a_x-y_i\alpha_z)c_i+(a_y+x_i\alpha_z)s_i}{R_i},\qquad
-T_{ff,i}=J_i\alpha_i+F_{c,i}^{\pm}\tanh(\omega_i/0.4)+B_i^{\pm}\omega_i.
+u_i=\operatorname{clip}(\omega_i,-22,22).
+$$
+
+$$
+T_{ff,i}=J_i\alpha_i+F_{c,i}^{\pm}\tanh(\omega_i/0.4)+B_{1,i}^{\pm}u_i+B_{2,i}^{\pm}(\omega_i-u_i).
 $$
 
 这是滚动方向的加速度近似，忽略舵角快速变化和侧滑耦合。零轮载时应用层将该轮前馈置零。前馈在本拍求解前确定，公共缩放比例 $s$ 见 3.3。整车合力、横摆力矩、轮胎摩擦圆和代价仍用接地力。令 $b_i=sT_{ff,i}/R_i$，则电机折算到轮端的总力和总力矩满足

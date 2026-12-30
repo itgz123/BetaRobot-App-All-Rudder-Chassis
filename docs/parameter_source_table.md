@@ -1,10 +1,10 @@
 # 参数来源填写表（robot_def.h + app_parameter.h + app_rls_parameter.h）
 
-> 范围：三个主头文件和 [wheel_id_parameter.h](../app_chassis/wheel_id_parameter.h) 中的参数（不含 include guard），按源文件序号排列，共 301 项。
+> 范围：三个主头文件和 [wheel_id_parameter.h](../app_chassis/wheel_id_parameter.h) 中的参数（不含 include guard），按源文件序号排列，共 310 项。
 
-> 主表保留 42 项；单独标题：`调参` 148、`优化算法设置` 3、`SW` 17、`标定零点` 14、`测量` 4、`常量计算量` 19、`不重要` 54。
+> 主表保留 50 项；单独标题：`调参` 149、`优化算法设置` 3、`SW` 17、`标定零点` 14、`测量` 4、`常量计算量` 19、`不重要` 54。
 
-> 序号沿用原表，各分区内按原序号排序；主表序号不连续是因为其他来源已移到对应标题。RLS 帧宏编号 221，RLS 专用参数头编号 222~249（整车 RLS 相关 224、235~240 已删除）；舵向调试帧/激励宏编号 250~255；256~258 已删除；电机能力/派生限幅宏编号 259~267；限幅余量系数编号 268；整车逐频辨识开关编号 273。功率增量与预留量编号 278、279。四轮架空辨识与保护参数编号 280、285、286、288、295～300、302、303。289～294 为 LF 轮端模型，306 为 SOCP 前馈功率占比上限，307～324 为 LB、RB、RF 轮端模型。325～335 为顶墙动摩擦辨识参数。
+> 序号沿用原表，各分区内按原序号排序；主表序号不连续是因为其他来源已移到对应标题。RLS 帧宏编号 221，RLS 专用参数头编号 222~249（整车 RLS 相关 224、235~240 已删除）；舵向调试帧/激励宏编号 250~255；256~258 已删除；电机能力/派生限幅宏编号 259~267；限幅余量系数编号 268；整车逐频辨识开关编号 273。功率增量与预留量编号 278、279。四轮架空辨识与保护参数编号 280、285、286、288、295～300、302、303。289～294 为 LF 轮端模型，306 为 SOCP 前馈功率占比上限，307～324 为 LB、RB、RF 轮端模型。325～335 为顶墙动摩擦辨识参数。336～343 为各轮正反向高速黏性系数，344 为共用分段速度。
 
 > 已把 6 个 `APP_STEER_PREDICT_*` 的来源改为 `舵向rls`（其中 3 项原先在 `优化算法设置`）；当前 `舵向rls` 未单开标题，仍在主表。
 
@@ -35,12 +35,12 @@
 
 | 来源 | 数量 | 已单独开标题 | 所在位置 |
 |---|---:|---:|---|
-| `调参` | 148 | 是 | ## 调参 |
+| `调参` | 149 | 是 | ## 调参 |
 | `不重要` | 54 | 是 | ## 不重要 |
 | `SW` | 17 | 是 | ## SW |
 | `标定零点` | 14 | 是 | ## 标定零点 |
 | `常量计算量` | 13 | 是 | ## 常量计算量 |
-| `辨识` | 28 | 否 | 主表 |
+| `辨识` | 36 | 否 | 主表 |
 | `rls` | 2 | 否 | 主表 |
 | `舵向rls` | 6 | 否 | 主表 |
 | `测量` | 4 | 是 | ## 测量 |
@@ -77,25 +77,33 @@
 | 261 | robot_def.h | `M3508_RATED_SPEED_RPM` | `9085.0f` | M3508 额定转速 | 官方手册 |
 | 262 | robot_def.h | `GM6020_NO_LOAD_SPEED_RPM` | `320.0f` | GM6020 空载转速 | 官方手册 |
 | 289 | app_chassis/wheel_id_parameter.h | `wheel_id_parameters[APP_WHEEL_LF].inertia` | `0.00415f` | 轮端等效惯量 (kg·m²) | 辨识 |
-| 290 | app_chassis/wheel_id_parameter.h | `wheel_id_parameters[APP_WHEEL_LF].friction_coulomb_pos` | `0.157f` | 正向库仑摩擦 (N·m) | 辨识 |
-| 291 | app_chassis/wheel_id_parameter.h | `wheel_id_parameters[APP_WHEEL_LF].friction_coulomb_neg` | `0.1431f` | 反向库仑摩擦 (N·m) | 辨识 |
-| 292 | app_chassis/wheel_id_parameter.h | `wheel_id_parameters[APP_WHEEL_LF].friction_viscous_pos` | `0.01155f` | 正向黏性摩擦 (N·m·s/rad) | 辨识 |
-| 293 | app_chassis/wheel_id_parameter.h | `wheel_id_parameters[APP_WHEEL_LF].friction_viscous_neg` | `0.01102f` | 反向黏性摩擦 (N·m·s/rad) | 辨识 |
+| 290 | app_chassis/wheel_id_parameter.h | `wheel_id_parameters[APP_WHEEL_LF].friction_coulomb_pos` | `0.144608369f` | 正向库仑摩擦 (N·m) | 辨识 |
+| 291 | app_chassis/wheel_id_parameter.h | `wheel_id_parameters[APP_WHEEL_LF].friction_coulomb_neg` | `0.138807127f` | 反向库仑摩擦 (N·m) | 辨识 |
+| 292 | app_chassis/wheel_id_parameter.h | `wheel_id_parameters[APP_WHEEL_LF].friction_viscous_low_pos` | `0.00720346744f` | 正向低速黏性系数 B1 (N·m·s/rad) | 辨识 |
+| 293 | app_chassis/wheel_id_parameter.h | `wheel_id_parameters[APP_WHEEL_LF].friction_viscous_low_neg` | `0.00776754867f` | 反向低速黏性系数 B1 (N·m·s/rad) | 辨识 |
 | 307 | app_chassis/wheel_id_parameter.h | `wheel_id_parameters[APP_WHEEL_LB].inertia` | `0.00424f` | 轮端等效惯量 (kg·m²) | 辨识 |
-| 308 | app_chassis/wheel_id_parameter.h | `wheel_id_parameters[APP_WHEEL_LB].friction_coulomb_pos` | `0.0820f` | 正向库仑摩擦 (N·m) | 辨识 |
-| 309 | app_chassis/wheel_id_parameter.h | `wheel_id_parameters[APP_WHEEL_LB].friction_coulomb_neg` | `0.0760f` | 反向库仑摩擦 (N·m) | 辨识 |
-| 310 | app_chassis/wheel_id_parameter.h | `wheel_id_parameters[APP_WHEEL_LB].friction_viscous_pos` | `0.00595f` | 正向黏性摩擦 (N·m·s/rad) | 辨识 |
-| 311 | app_chassis/wheel_id_parameter.h | `wheel_id_parameters[APP_WHEEL_LB].friction_viscous_neg` | `0.00546f` | 反向黏性摩擦 (N·m·s/rad) | 辨识 |
+| 308 | app_chassis/wheel_id_parameter.h | `wheel_id_parameters[APP_WHEEL_LB].friction_coulomb_pos` | `0.0857960604f` | 正向库仑摩擦 (N·m) | 辨识 |
+| 309 | app_chassis/wheel_id_parameter.h | `wheel_id_parameters[APP_WHEEL_LB].friction_coulomb_neg` | `0.0828895844f` | 反向库仑摩擦 (N·m) | 辨识 |
+| 310 | app_chassis/wheel_id_parameter.h | `wheel_id_parameters[APP_WHEEL_LB].friction_viscous_low_pos` | `0.00358660098f` | 正向低速黏性系数 B1 (N·m·s/rad) | 辨识 |
+| 311 | app_chassis/wheel_id_parameter.h | `wheel_id_parameters[APP_WHEEL_LB].friction_viscous_low_neg` | `0.00332454405f` | 反向低速黏性系数 B1 (N·m·s/rad) | 辨识 |
 | 313 | app_chassis/wheel_id_parameter.h | `wheel_id_parameters[APP_WHEEL_RB].inertia` | `0.00405f` | 轮端等效惯量 (kg·m²) | 辨识 |
-| 314 | app_chassis/wheel_id_parameter.h | `wheel_id_parameters[APP_WHEEL_RB].friction_coulomb_pos` | `0.1299f` | 正向库仑摩擦 (N·m) | 辨识 |
-| 315 | app_chassis/wheel_id_parameter.h | `wheel_id_parameters[APP_WHEEL_RB].friction_coulomb_neg` | `0.1175f` | 反向库仑摩擦 (N·m) | 辨识 |
-| 316 | app_chassis/wheel_id_parameter.h | `wheel_id_parameters[APP_WHEEL_RB].friction_viscous_pos` | `0.01198f` | 正向黏性摩擦 (N·m·s/rad) | 辨识 |
-| 317 | app_chassis/wheel_id_parameter.h | `wheel_id_parameters[APP_WHEEL_RB].friction_viscous_neg` | `0.01157f` | 反向黏性摩擦 (N·m·s/rad) | 辨识 |
+| 314 | app_chassis/wheel_id_parameter.h | `wheel_id_parameters[APP_WHEEL_RB].friction_coulomb_pos` | `0.113102232f` | 正向库仑摩擦 (N·m) | 辨识 |
+| 315 | app_chassis/wheel_id_parameter.h | `wheel_id_parameters[APP_WHEEL_RB].friction_coulomb_neg` | `0.12313727f` | 反向库仑摩擦 (N·m) | 辨识 |
+| 316 | app_chassis/wheel_id_parameter.h | `wheel_id_parameters[APP_WHEEL_RB].friction_viscous_low_pos` | `0.00922450418f` | 正向低速黏性系数 B1 (N·m·s/rad) | 辨识 |
+| 317 | app_chassis/wheel_id_parameter.h | `wheel_id_parameters[APP_WHEEL_RB].friction_viscous_low_neg` | `0.00688421579f` | 反向低速黏性系数 B1 (N·m·s/rad) | 辨识 |
 | 319 | app_chassis/wheel_id_parameter.h | `wheel_id_parameters[APP_WHEEL_RF].inertia` | `0.00407f` | 轮端等效惯量 (kg·m²) | 辨识 |
-| 320 | app_chassis/wheel_id_parameter.h | `wheel_id_parameters[APP_WHEEL_RF].friction_coulomb_pos` | `0.0819f` | 正向库仑摩擦 (N·m) | 辨识 |
-| 321 | app_chassis/wheel_id_parameter.h | `wheel_id_parameters[APP_WHEEL_RF].friction_coulomb_neg` | `0.0786f` | 反向库仑摩擦 (N·m) | 辨识 |
-| 322 | app_chassis/wheel_id_parameter.h | `wheel_id_parameters[APP_WHEEL_RF].friction_viscous_pos` | `0.01069f` | 正向黏性摩擦 (N·m·s/rad) | 辨识 |
-| 323 | app_chassis/wheel_id_parameter.h | `wheel_id_parameters[APP_WHEEL_RF].friction_viscous_neg` | `0.01018f` | 反向黏性摩擦 (N·m·s/rad) | 辨识 |
+| 320 | app_chassis/wheel_id_parameter.h | `wheel_id_parameters[APP_WHEEL_RF].friction_coulomb_pos` | `0.082470924f` | 正向库仑摩擦 (N·m) | 辨识 |
+| 321 | app_chassis/wheel_id_parameter.h | `wheel_id_parameters[APP_WHEEL_RF].friction_coulomb_neg` | `0.0876927937f` | 反向库仑摩擦 (N·m) | 辨识 |
+| 322 | app_chassis/wheel_id_parameter.h | `wheel_id_parameters[APP_WHEEL_RF].friction_viscous_low_pos` | `0.0072781775f` | 正向低速黏性系数 B1 (N·m·s/rad) | 辨识 |
+| 323 | app_chassis/wheel_id_parameter.h | `wheel_id_parameters[APP_WHEEL_RF].friction_viscous_low_neg` | `0.00577715653f` | 反向低速黏性系数 B1 (N·m·s/rad) | 辨识 |
+| 336 | app_chassis/wheel_id_parameter.h | `wheel_id_parameters[APP_WHEEL_LF].friction_viscous_high_pos` | `0.00535117387f` | 正向高速黏性系数 B2 (N·m·s/rad) | 辨识 |
+| 337 | app_chassis/wheel_id_parameter.h | `wheel_id_parameters[APP_WHEEL_LF].friction_viscous_high_neg` | `0.0046379585f` | 反向高速黏性系数 B2 (N·m·s/rad) | 辨识 |
+| 338 | app_chassis/wheel_id_parameter.h | `wheel_id_parameters[APP_WHEEL_LB].friction_viscous_high_pos` | `0.00162895162f` | 正向高速黏性系数 B2 (N·m·s/rad) | 辨识 |
+| 339 | app_chassis/wheel_id_parameter.h | `wheel_id_parameters[APP_WHEEL_LB].friction_viscous_high_neg` | `0.00117898063f` | 反向高速黏性系数 B2 (N·m·s/rad) | 辨识 |
+| 340 | app_chassis/wheel_id_parameter.h | `wheel_id_parameters[APP_WHEEL_RB].friction_viscous_high_pos` | `0.00279497994f` | 正向高速黏性系数 B2 (N·m·s/rad) | 辨识 |
+| 341 | app_chassis/wheel_id_parameter.h | `wheel_id_parameters[APP_WHEEL_RB].friction_viscous_high_neg` | `0.00268590621f` | 反向高速黏性系数 B2 (N·m·s/rad) | 辨识 |
+| 342 | app_chassis/wheel_id_parameter.h | `wheel_id_parameters[APP_WHEEL_RF].friction_viscous_high_pos` | `0.00258046211f` | 正向高速黏性系数 B2 (N·m·s/rad) | 辨识 |
+| 343 | app_chassis/wheel_id_parameter.h | `wheel_id_parameters[APP_WHEEL_RF].friction_viscous_high_neg` | `0.00279294626f` | 反向高速黏性系数 B2 (N·m·s/rad) | 辨识 |
 
 ## 调参
 
@@ -249,6 +257,7 @@
 | 333 | app_parameter.h | `APP_CHASSIS_MU_ID_KP` | `0.28f` | 轮端速度比例增益 (N·m·s/rad) | 调参 |
 | 334 | app_parameter.h | `APP_CHASSIS_MU_ID_KI` | `3.5f` | 轮端速度积分增益 (N·m/rad) | 调参 |
 | 335 | app_parameter.h | `APP_CHASSIS_MU_ID_CURRENT_TRIP_A` | `11.0f` | 顶墙辨识单轮反馈过流阈值 (A) | 调参 |
+| 344 | app_chassis/wheel_id_parameter.h | `WHEEL_FRICTION_BREAK_RADPS` | `22.0f` | 轮端摩擦模型分段速度 (rad/s) | 调参 |
 
 ## 优化算法设置
 
