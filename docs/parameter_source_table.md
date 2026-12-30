@@ -1,10 +1,10 @@
 # 参数来源填写表（robot_def.h + app_parameter.h + app_rls_parameter.h）
 
-> 范围：三个主头文件和 [wheel_id_parameter.h](../app_chassis/wheel_id_parameter.h) 中的参数（不含 include guard），按源文件序号排列，共 309 项。
+> 范围：三个主头文件和 [wheel_id_parameter.h](../app_chassis/wheel_id_parameter.h) 中的参数（不含 include guard），按源文件序号排列，共 301 项。
 
-> 主表保留 42 项；单独标题：`调参` 156、`优化算法设置` 3、`SW` 17、`标定零点` 14、`测量` 4、`常量计算量` 19、`不重要` 54。
+> 主表保留 42 项；单独标题：`调参` 148、`优化算法设置` 3、`SW` 17、`标定零点` 14、`测量` 4、`常量计算量` 19、`不重要` 54。
 
-> 序号沿用原表，各分区内按原序号排序；主表序号不连续是因为其他来源已移到对应标题。RLS 帧宏编号 221，RLS 专用参数头编号 222~249（整车 RLS 相关 224、235~240 已删除）；舵向调试帧/激励宏编号 250~255；256~258 已删除；电机能力/派生限幅宏编号 259~267；限幅余量系数编号 268；整车逐频辨识开关编号 273。功率增量与预留量编号 278、279。单轮辨识、前馈、激励和保护参数编号 280～305。289～294 为 LF 轮端模型，306 为 SOCP 前馈功率占比上限，307～324 为 LB、RB、RF 轮端模型。325～335 为顶墙动摩擦辨识参数。
+> 序号沿用原表，各分区内按原序号排序；主表序号不连续是因为其他来源已移到对应标题。RLS 帧宏编号 221，RLS 专用参数头编号 222~249（整车 RLS 相关 224、235~240 已删除）；舵向调试帧/激励宏编号 250~255；256~258 已删除；电机能力/派生限幅宏编号 259~267；限幅余量系数编号 268；整车逐频辨识开关编号 273。功率增量与预留量编号 278、279。四轮架空辨识与保护参数编号 280、285、286、288、295～300、302、303。289～294 为 LF 轮端模型，306 为 SOCP 前馈功率占比上限，307～324 为 LB、RB、RF 轮端模型。325～335 为顶墙动摩擦辨识参数。
 
 > 已把 6 个 `APP_STEER_PREDICT_*` 的来源改为 `舵向rls`（其中 3 项原先在 `优化算法设置`）；当前 `舵向rls` 未单开标题，仍在主表。
 
@@ -35,7 +35,7 @@
 
 | 来源 | 数量 | 已单独开标题 | 所在位置 |
 |---|---:|---:|---|
-| `调参` | 156 | 是 | ## 调参 |
+| `调参` | 148 | 是 | ## 调参 |
 | `不重要` | 54 | 是 | ## 不重要 |
 | `SW` | 17 | 是 | ## SW |
 | `标定零点` | 14 | 是 | ## 标定零点 |
@@ -221,27 +221,19 @@
 | 273 | app_parameter.h | `APP_CHASSIS_JZ_ID_ENABLE` | `0u` | 1 = STOP 后使能自动原地逐频辨识等效惯量，接管控制和 VOFA | 调参 |
 | 278 | app_parameter.h | `APP_CHASSIS_POWER_BOOST_W` | `100u` | 额外功率档增加的负载预算 (W) | 调参 |
 | 279 | app_parameter.h | `APP_CHASSIS_POWER_MARGIN_W` | `5u` | SOCP 两档统一预留功率 (W) | 调参 |
-| 280 | app_parameter.h | `APP_CHASSIS_WHEEL_ID_ENABLE` | `0u` | 1 = 架空单轮辨识，云台在线且模式有效非 STOP 时启动 | 调参 |
-| 281 | app_parameter.h | `APP_CHASSIS_WHEEL_ID_INDEX` | `2u` | 0 左前 LF、1 左后 LB、2 右后 RB、3 右前 RF | 调参 |
-| 282 | app_parameter.h | `APP_CHASSIS_WHEEL_ID_FF_ENABLE` | `0u` | 单轮试验 0 纯反馈、1 惯量和双向平均摩擦前馈 | 调参 |
-| 283 | app_parameter.h | `APP_CHASSIS_WHEEL_ID_POS_KP` | `15.0f` | 位置环比例增益 (1/s) | 调参 |
-| 284 | app_parameter.h | `APP_CHASSIS_WHEEL_ID_POS_OUT_MAX` | `26.0f` | 位置环输出限幅 (rad/s) | 调参 |
+| 280 | app_parameter.h | `APP_CHASSIS_WHEEL_ID_ENABLE` | `0u` | 1 = 四轮同步架空辨识，云台在线且模式有效非 STOP 时启动 | 调参 |
 | 285 | app_parameter.h | `APP_CHASSIS_WHEEL_ID_VEL_KP` | `0.07f` | 速度环比例增益 (N·m·s/rad) | 调参 |
 | 286 | app_parameter.h | `APP_CHASSIS_WHEEL_ID_VEL_KI` | `0.4f` | 速度环积分增益 (N·m/rad) | 调参 |
-| 287 | app_parameter.h | `APP_CHASSIS_WHEEL_ID_VEL_I_LIMIT` | `0.35f` | 速度环积分限幅 (N·m) | 调参 |
 | 288 | app_parameter.h | `APP_CHASSIS_WHEEL_ID_DT_MAX_S` | `0.004f` | PID 计算步长上限 (s) | 调参 |
 | 294 | app_chassis/wheel_id_parameter.h | `wheel_id_parameters[APP_WHEEL_LF].friction_speed_deadband` | `0.4f` | tanh 过零速度尺度 (rad/s) | 调参 |
 | 295 | app_parameter.h | `APP_CHASSIS_WHEEL_ID_SETTLE_US` | `1000000u` | 启动静置时间 (μs) | 调参 |
 | 296 | app_parameter.h | `APP_CHASSIS_WHEEL_ID_START_SPEED_MAX` | `0.5f` | 静置结束允许的轮速上限 (rad/s) | 调参 |
-| 297 | app_parameter.h | `APP_CHASSIS_WHEEL_ID_SPEED_MAX` | `30.0f` | 轮速保护阈值 (rad/s) | 调参 |
+| 297 | app_parameter.h | `APP_CHASSIS_WHEEL_ID_SPEED_MAX` | `56.0f` | 轮速保护阈值 (rad/s) | 调参 |
 | 298 | app_parameter.h | `APP_CHASSIS_WHEEL_ID_CURRENT_LIMIT_A` | `3.0f` | 电机指令限流 (A) | 调参 |
 | 299 | app_parameter.h | `APP_CHASSIS_WHEEL_ID_CURRENT_TRIP_A` | `5.0f` | 电机反馈电流保护阈值 (A) | 调参 |
 | 300 | app_parameter.h | `APP_CHASSIS_WHEEL_ID_TEMP_TRIP_C` | `70` | 电机温度保护阈值 (℃) | 调参 |
-| 301 | app_parameter.h | `APP_CHASSIS_WHEEL_ID_POS_ERROR_MAX` | `0.8f` | 位置跟踪误差上限 (rad) | 调参 |
 | 302 | app_parameter.h | `APP_CHASSIS_WHEEL_ID_FB_TIMEOUT_US` | `4000u` | 反馈年龄上限 (μs) | 调参 |
-| 303 | app_parameter.h | `APP_CHASSIS_WHEEL_ID_MAX_GAP_US` | `5000u` | 解绕及控制间隔上限 (μs) | 调参 |
-| 304 | app_parameter.h | `APP_CHASSIS_WHEEL_ID_JERK` | `±12 rad / 0.3 s / 5 档` | 往返速度 2、5、10、16、22 rad/s，加速度和 jerk 见头文件 | 调参 |
-| 305 | app_parameter.h | `APP_CHASSIS_WHEEL_ID_SINE_SWEEP` | `1～4 Hz / 0.16 rad` | 位置正弦扫频，每档 6 s，间隔 0.5 s | 调参 |
+| 303 | app_parameter.h | `APP_CHASSIS_WHEEL_ID_MAX_GAP_US` | `5000u` | 反馈及控制间隔上限 (μs) | 调参 |
 | 306 | app_parameter.h | `APP_CHASSIS_SOCP_FF_POWER_FRACTION` | `0.95f` | 前馈功率占可用预算的比例上限，0 关闭预限幅 | 调参 |
 | 312 | app_chassis/wheel_id_parameter.h | `wheel_id_parameters[APP_WHEEL_LB].friction_speed_deadband` | `0.4f` | tanh 过零速度尺度 (rad/s) | 调参 |
 | 318 | app_chassis/wheel_id_parameter.h | `wheel_id_parameters[APP_WHEEL_RB].friction_speed_deadband` | `0.4f` | tanh 过零速度尺度 (rad/s) | 调参 |

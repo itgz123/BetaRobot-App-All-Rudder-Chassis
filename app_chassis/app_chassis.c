@@ -1865,11 +1865,9 @@ static void ChassisSuperCapInit(void)
     g_super_cap_data = (SuperCapYq2027Data_s){0};
 }
 
-/* 每拍取反馈；按 20ms 周期发一帧使能命令。即使底盘失能也保持 DCDC 使能/充电。 */
-static void ChassisSuperCapUpdate(float dt_s)
+/* 按 20ms 周期发一帧使能命令。即使底盘失能也保持 DCDC 使能/充电。 */
+static void ChassisSuperCapHeartbeat(float dt_s)
 {
-    g_super_cap_data = SuperCapYq2027GetData(&super_cap);
-
     const float period_s = (float)APP_CHASSIS_SUPER_CAP_SEND_PERIOD_MS * APP_CHASSIS_MS_TO_S;
     if (period_s <= 0.0f)
         return;
@@ -1880,6 +1878,12 @@ static void ChassisSuperCapUpdate(float dt_s)
         s_super_cap_send_accum_s -= period_s;
         (void)SuperCapYq2027Send(&super_cap, &s_super_cap_cmd);
     }
+}
+
+static void ChassisSuperCapUpdate(float dt_s)
+{
+    g_super_cap_data = SuperCapYq2027GetData(&super_cap);
+    ChassisSuperCapHeartbeat(dt_s);
 }
 
 /*============================================
@@ -2385,33 +2389,36 @@ void AppChassisInit(void)
 #if APP_CHASSIS_WHEEL_ID_ENABLE
 static void ChassisWheelIdRun(float dt_s, uint8_t mode)
 {
-    static_assert((unsigned)APP_CHASSIS_WHEEL_ID_INDEX < APP_WHEEL_NUM && VOFA_CHANNELS == 23);
-    const unsigned i = APP_CHASSIS_WHEEL_ID_INDEX;
-    const DrvDJIMotorBroadcastData_s *wheel = &g_chassis_wheel_data[i];
-    const float direction = (float)s_wheel_dir[i];
     ChassisSteerDisable(dt_s);
     DrvDJIMotorBroadcastGroupSend(&steer_group);
     ChassisKinematicsForwardUpdate();
     ChassisObserverUpdate(dt_s);
     ChassisStateUpdate();
     const bool online = s_id_received_command && g_chassis_comm_online;
-    const WheelIdSample sample = {
-        .position = direction * wheel->position,
-        .speed = direction * wheel->speed,
-        .current = direction * wheel->current,
-        .feedback_us = wheel->timestamp_us,
+    static_assert(APP_WHEEL_NUM == 4 && VOFA_CHANNELS == 34);
+    ChassisSuperCapHeartbeat(dt_s);
+    const uint64_t now_us = DWT_GetTimeUs();
+    WheelSample sample = {
         .stop = online && mode == CHASSIS_MODE_STOP,
         .enabled = online && mode != CHASSIS_MODE_STOP && mode <= CHASSIS_MODE_FREE,
-        .valid = !wheel->error && wheel->temperature < APP_CHASSIS_WHEEL_ID_TEMP_TRIP_C && g_chassis_imu_valid &&
-                 g_chassis_state == CHASSIS_STATE_NORMAL,
+        .imu_valid = g_chassis_imu_valid && AppDrvLibChassisEskfIsImuOnline(&g_chassis_eskf) &&
+                     g_chassis_state == CHASSIS_STATE_NORMAL,
     };
-    memset(g_chassis_wheel_torque, 0, sizeof(g_chassis_wheel_torque));
-    g_chassis_wheel_torque[i] = WheelIdStep(&sample, DWT_GetTimeUs());
-    g_chassis_enabled = (uint8_t)WheelIdRunning();
+    for (unsigned i = 0; i < APP_WHEEL_NUM; ++i)
+    {
+        const DrvDJIMotorBroadcastData_s *wheel = &g_chassis_wheel_data[i];
+        const float direction = (float)s_wheel_dir[i];
+        sample.speed[i] = direction * wheel->speed / APP_WHEEL_GEAR_RATIO;
+        sample.position[i] = direction * wheel->position;
+        sample.current[i] = direction * wheel->current;
+        sample.temperature[i] = wheel->temperature;
+        sample.feedback_us[i] = wheel->timestamp_us;
+        sample.error[i] = wheel->error != 0;
+    }
+    g_chassis_enabled = WheelIdStep(&sample, now_us, g_chassis_wheel_torque);
     const uint64_t command_us = DWT_GetTimeUs();
     ChassisWheelOutput(g_chassis_enabled);
-    WheelIdSend(&sample, command_us, g_chassis_wheel_torque[i]);
-    ChassisSuperCapUpdate(dt_s);
+    WheelIdSend(&sample, command_us, g_chassis_wheel_torque);
     /* 架空轮速不代表车体运动。 */
     g_chassis_vx_fb = g_chassis_vy_fb = g_chassis_w_fb = 0.0f;
     ChassisSendFeedback();

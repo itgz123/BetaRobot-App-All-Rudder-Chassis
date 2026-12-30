@@ -10,7 +10,7 @@ add_executable(${PROJECT_NAME})
 target_sources(${PROJECT_NAME} PRIVATE
     app/app.c                                 # 初始化、周期任务与运行统计
     app_chassis/app_chassis.c                 # 底盘控制、云台通信与遥测
-    app_chassis/wheel_id.c                    # 单轮架空辨识，由 app_parameter.h 开关控制
+    app_chassis/wheel_id.c                    # 四轮同步架空辨识，由 app_parameter.h 开关控制
     app_chassis/mu_id.c                       # 顶墙动摩擦辨识
     appdrvlib/appdrvlib_chassis_eskf.c         # IMU 与轮速融合观测
     appdrvlib/appdrvlib_chassis_force_ctrl.c   # 速度指令到车体广义力的闭环控制
@@ -55,8 +55,6 @@ betarobot_use(
     LIB_CHASSIS_ALL_RUDDER    # 四舵轮几何配置和底盘运动学
     LIB_CHASSIS_ESKF          # 底盘融合观测器
     LIB_IPM                   # SOCP 力分配使用的原对偶内点法
-    LIB_AXIS_PID_LITE         # 单轮辨识位置、速度串级 PID 与正弦激励
-    LIB_TRAJ                  # 单轮辨识限 jerk 往返轨迹
     LIB_MOTOR                 # 电机反馈处理和三级级联 PID
 
     DRV_BMI088                # BMI088 数据采集

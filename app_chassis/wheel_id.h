@@ -4,17 +4,16 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-/* 已按轮向统一符号，仍为电机侧单位。position 是单圈角。 */
+/* 顺序 LF LB RB RF，方向已统一。速度与力矩用轮端单位，电流和单圈角用电机侧单位。 */
 typedef struct
 {
-    float position, speed, current;
-    uint64_t feedback_us;
-    bool stop, enabled, valid;
-} WheelIdSample;
+    float speed[4], current[4], position[4], temperature[4];
+    uint64_t feedback_us[4];
+    bool error[4], stop, enabled, imu_valid;
+} WheelSample;
 
 void WheelIdInit(void);
-float WheelIdStep(const WheelIdSample *sample, uint64_t now_us); /* 轮端 N·m */
-bool WheelIdRunning(void);
-void WheelIdSend(const WheelIdSample *sample, uint64_t command_us, float applied_nm);
+bool WheelIdStep(const WheelSample *s, uint64_t now_us, float torque[4]);
+void WheelIdSend(const WheelSample *s, uint64_t command_us, const float torque[4]);
 
 #endif

@@ -13,13 +13,14 @@ cmake --build --preset Release
 
 - `CMakeLists.txt`：模块依赖、编译选项和 JSF AV 规则。板型和内置 CubeMX 工程均为 `DM_MC02`，可分别设置 `BETAROBOT_HAL_DIR` 和 `BETAROBOT_BSP_MAP_DIR` 覆盖 CubeMX 与外设映射，详见 [框架说明](BetaRobot/readme.md)。
 - `robot_def.h`：硬件、几何、安装方向和电机零位。`app_parameter.h`：任务频率、控制参数、分配器和遥测帧选择。`app_rls_parameter.h`：辨识参数。
-- `app/app_vofa_cfg.h`：应用和驱动共用的 UART10 与 67 个用户通道。默认 `SOCP_CHECK` 帧，500 Hz 控制任务每两拍发送一次。
+- `app/app_vofa_cfg.h` 配置 UART10。普通控制默认发送 `SOCP_CHECK` 帧，80 个用户通道，500 Hz 控制任务每四拍发送一次。
 
-架空标定 M3508 的轮端惯量和双向摩擦时，把 `app_parameter.h` 中的 `APP_CHASSIS_WHEEL_ID_ENABLE` 改为 1，按原流程编译烧录。详见 [单轮架空辨识](docs/单轮架空辨识.md)。
+默认使用普通控制。仅在车架固定、四轮离地时将 `app_parameter.h` 中的 `APP_CHASSIS_WHEEL_ID_ENABLE` 改为 1，重新编译烧录。使能后四轮自动正反转，落地前改回 0 并重新烧录。详见 [四轮架空辨识](docs/四轮架空辨识.md)。
 
 主机自检使用 GCC，不需要连接开发板：
 
 ```bash
 bash appdrvlib/tools/test_chassis_eskf.sh
 bash lib/tools/test_chassis_torque_alloc.sh
+bash lib/tools/test_wheel_id.sh  # 需要 Python 3 和 NumPy
 ```

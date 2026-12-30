@@ -5,7 +5,7 @@
 #include <stdbool.h>
 #include <math.h>
 
-/* 每个轮位独立标定。正反向摩擦均填幅值，正常力控用实测轮速，架空激励用参考轮速。 */
+/* 每个轮位独立标定。正反向摩擦均填幅值，正常力控用实测轮速。 */
 typedef struct
 {
     bool calibrated;
@@ -17,7 +17,7 @@ typedef struct
     float friction_speed_deadband; // rad/s，tanh 过零速度尺度
 } WheelIdParameter;
 
-/* 先关闭前馈采集。填入该轮结果后再设 calibrated = true，允许前馈复测。 */
+/* 架空辨识仅用速度反馈，以下参数供正常控制使用。 */
 static const WheelIdParameter wheel_id_parameters[APP_WHEEL_NUM] = {
     [APP_WHEEL_LF] = { // 左前，lf.csv 辨识，lf_ff_ki04.csv 复测
         .calibrated = true,
