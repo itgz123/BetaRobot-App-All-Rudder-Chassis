@@ -132,6 +132,24 @@
 #define APP_CHASSIS_ESKF_ACC_GATE_ON_MPS2 0.8f
 #define APP_CHASSIS_ESKF_ACC_GATE_OFF_MPS2 0.3f
 
+/* 低负载空转观测。统一评分用于摩擦圆、固定缩放后的分配及轮端力矩管理。 */
+#define APP_CHASSIS_WHEEL_OVERSPEED_LO_MPS 0.15f
+#define APP_CHASSIS_WHEEL_OVERSPEED_HI_MPS 0.50f
+#define APP_CHASSIS_WHEEL_LOAD_LO_N 3.0f
+#define APP_CHASSIS_WHEEL_LOAD_HI_N 8.0f
+#define APP_CHASSIS_WHEEL_WEIGHT_MAX 10.0f  // 轮向和侧向共用，有限软惩罚
+#define APP_CHASSIS_WHEEL_PEER_LO_MPS 0.08f // 第二小速度残差低于此值，采用完整双向评分
+#define APP_CHASSIS_WHEEL_PEER_HI_MPS 0.12f // 达到此值时关闭双向残差分支，仍可按负载和超速降权
+#define APP_CHASSIS_WHEEL_FAST_LO_MPS 0.8f // 超速量开始上调外力阈值 (m/s)
+#define APP_CHASSIS_WHEEL_FAST_HI_MPS 2.0f // 超速量达到高速阈值 (m/s)
+#define APP_CHASSIS_WHEEL_FAST_LOAD_LO_N 10.0f // 高速空转低负载阈值 (N)
+#define APP_CHASSIS_WHEEL_FAST_LOAD_HI_N 20.0f // 高速空转满载保护阈值 (N)
+#define APP_CHASSIS_WHEEL_FRICTION_FLOOR 0.05f // 有效摩擦圆半径最低比例
+#define APP_CHASSIS_WHEEL_SPIN_LO_MPS 0.40f // 高速空转风险起点 (m/s)
+#define APP_CHASSIS_WHEEL_SPIN_HI_MPS 0.80f // 高速空转风险饱和点 (m/s)
+#define APP_CHASSIS_WHEEL_SPIN_REF_HI_N 15.0f // 第二大轮向外力绝对值达到此值时完全采用负载参考 (N)
+#define APP_CHASSIS_WHEEL_SPIN_DRIVE_N 5.0f // 同向轮力请求达到此值时完全采用高速空转风险 (N)
+
 /*============================================
  *              观测器 VOFA 帧
  *============================================*/
@@ -142,9 +160,14 @@
  * chassis/daemon/default/IDLE 的 exec/CPU/栈。 */
 
 /* VOFA 帧选择（一次只发一帧）：
- *   SOCP_CHECK = 80ch，CH68~71 为 LF/LB/RB/RF 轮向外力 (N)，CH72 低四位为有效掩码
+ *   SOCP_CHECK = 118ch，CH68~71 为 LF/LB/RB/RF 轮向外力 (N)，CH72 低四位为有效掩码
  *   CH73~76 轮向投影速度 (m/s)，CH77~78 补齐前 2、3 拍求解状态
  *   CH79~80 为上一拍任务耗时 (µs) 和累计超时拍数
+ *   CH81~84 旧版可输出度，CH85~88 滤波超速量 (m/s)，CH89~92 最终权重，CH93 有效掩码
+ *   CH94~97 控制用可输出度，CH98~101 滤波绝对速度残差 (m/s)，CH102 两轮一致性系数
+ *   CH103 重分配状态，CH104 重分配 IPM 迭代数，CH105~108 原始前馈 (N·m)
+ *   CH109 前馈统一比例，CH110 本拍求解与选用总耗时 (µs)
+ *   CH111~114 高速空转风险 S2（含驱动方向门控），CH115~118 有效摩擦圆半径 (N)
  *   OBSERVER = ESKF/观测器 67ch 帧
  *   CONTROL  = §3 力控/QP 诊断 67ch 帧
  *   RLS      = 功率/舵向 RLS 的拟合参数/计数/标志 + Jz 离线诊断帧（不发预测）
@@ -421,7 +444,7 @@
 #endif
 #if !APP_CHASSIS_JZ_ID_ENABLE && !APP_CHASSIS_WHEEL_ID_ENABLE && !APP_CHASSIS_MU_ID_ENABLE &&                                                                  \
     (APP_CHASSIS_VOFA_FRAME_SELECT == APP_CHASSIS_VOFA_FRAME_SOCP_CHECK)
-#define APP_CHASSIS_VOFA_CH_NUM 80u
+#define APP_CHASSIS_VOFA_CH_NUM 118u
 #define APP_CHASSIS_VOFA_SEND_DIV 4u
 #else
 #define APP_CHASSIS_VOFA_CH_NUM 67u
@@ -449,7 +472,7 @@
  *   COMPUTE_MIN_NORM = 每拍计算最小范数分解（lib_chassis 的 (J⁺)ᵀ·W）
  *   COMPUTE_SOCP     = 力控有效时每个 500Hz 底盘拍计算 lib/lib_chassis_torque_alloc
  *                      （内部调用仓库 BetaRobot/lib/lib_ipm 的通用原对偶内点法）
- *                      单次联合目标或三级字典序 SOCP，含摩擦圆、
+ *                      联合目标加按需固定比例重分配，或三级字典序 SOCP，含摩擦圆、
  *                      轮端力矩上限和功率上限；静态工作区、无堆依赖
  *   OUTPUT_SELECT    = 送给电机使用哪一路结果：MIN_NORM / SOCP
  * 当前为单任务 500Hz。 */
@@ -472,8 +495,8 @@
 #define APP_CHASSIS_SOCP_RETRY_STAGE_MAX_ITER 12u
 
 /* ---- 力分配（最小范数/新 SOCP 共用） ---- */
-/* 摩擦圆半径 μ·N；N 由静态质量分布 + 加速度载荷转移、再乘 ESKF 置信度得到。 */
-#define APP_CHASSIS_ALLOC_MU 0.9f
+/* SOCP 有效摩擦圆半径 μ·N·max(q, floor)，N 由静态质量分布 + 加速度载荷转移得到。 */
+#define APP_CHASSIS_ALLOC_MU 1.5f
 /* 单轮驱动行力上限：M3508 20A × Kt × gear / R ≈ 125.5N */
 #define APP_CHASSIS_ALLOC_WHEEL_FORCE_MAX_N (M3508_MAX_CURRENT_A * APP_WHEEL_TORQUE_CONSTANT * APP_WHEEL_GEAR_RATIO / CHASSIS_WHEEL_RADIUS)
 /* 1 = 用 ESKF 滤波后的车体系加速度做载荷转移；0 = 只用静态支持力 */

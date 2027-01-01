@@ -140,7 +140,9 @@ static void CheckConstraints(const char *name,
         const float s = sinf(theta);
         const float fr = out->radial_force_n[i];
         const float ft = out->lateral_force_n[i];
-        const float drive = TEST_RADIUS * fr + out->feedforward_scale * in->feedforward_nm[i];
+        const float keep = out->redistribution >= 1u && out->redistribution <= 3u ?
+                           1.0f - in->feedforward_reduction[i] : 1.0f;
+        const float drive = TEST_RADIUS * fr + out->feedforward_scale * in->feedforward_nm[i] * keep;
         CHECK(fabsf(out->wheel_torque_nm[i] - TEST_RADIUS * fr) < 1e-5f, "contact torque");
         CHECK(fabsf(out->drive_torque_nm[i] - drive) < 1e-5f, "drive includes feedforward once");
         fx += fr * c - ft * s;
@@ -172,7 +174,7 @@ static void CheckConstraints(const char *name,
     for (uint8_t i = 0u; i < 4u; i++)
     {
         const float n = (in->normal_force_n[i] > 0.0f) ? in->normal_force_n[i] : 0.0f;
-        const float fric = TEST_MU * n;
+        const float fric = TEST_MU * n * (1.0f - in->friction_reduction[i]);
         const float force = hypotf(out->radial_force_n[i], out->lateral_force_n[i]);
         if (force > fric + ineq_tol)
         {
@@ -533,6 +535,105 @@ static float RandUnit(void)
 static float RandRange(float lo, float hi)
 {
     return lo + (hi - lo) * RandUnit();
+}
+
+static void TestRedistribution(void)
+{
+    LibChassisTorqueAllocConfig_s cfg;
+    LibChassisTorqueAllocInput_s in;
+    LibChassisTorqueAllocOutput_s base, out;
+    const float loads[4] = {34.3f, 34.3f, 34.3f, 34.3f};
+    TestConfig(&cfg);
+    cfg.joint_yaw_weight = 0.5f;
+    cfg.use_structured_ipm = cfg.prune_redundant_torque_bounds = cfg.use_sparse_residuals = 1u;
+    cfg.max_iter = 16u;
+    cfg.retry_stage_max_iter = 12u;
+    cfg.feedforward_power_fraction = 0.95f;
+    CHECK(!LibChassisTorqueAllocInit(&cfg), "init redistribution");
+    TestInput(&in, loads, 4, 0, 0);
+    in.friction_reduction[0] = in.friction_reduction[2] = 0.95f;
+    CHECK(!LibChassisTorqueAllocSolve(&in, &base) && base.min_norm_fast_path && base.k_xy == 1,
+          "small request fits reduced circles");
+    CheckConstraints("reduced fast", &in, &base, 1e-3f, 1e-3f);
+    in.wrench_fx_n = 70;
+    in.power_enable = 1;
+    in.power_limit_w = 70;
+    in.feedforward_nm[0] = -0.5f;
+    in.k3_w_per_nm2[0] = 2.0f;
+    in.k_mech_w_per_n[0] = 1.0f;
+    CHECK(!LibChassisTorqueAllocSolve(&in, &base) && base.converged && base.k_xy > 0.7f && base.k_xy < 0.73f,
+          "reduced circles constrain baseline");
+    in.force_weight[0] = in.force_weight[2] = 10;
+    CHECK(!LibChassisTorqueAllocSolve(&in, &out) && out.converged && out.k_xy == base.k_xy && out.k_z == base.k_z,
+          "weight keeps reduced-circle scales");
+    CheckConstraints("reduced weighted", &in, &out, 1e-2f, 1e-2f);
+    in.friction_reduction[1] = NAN;
+    CHECK(LibChassisTorqueAllocSolve(&in, &out) == LIB_CHASSIS_TORQUE_ALLOC_ERR_ARG, "invalid radius reduction");
+    in.friction_reduction[1] = 1.1f;
+    CHECK(LibChassisTorqueAllocSolve(&in, &out) == LIB_CHASSIS_TORQUE_ALLOC_ERR_ARG, "excessive radius reduction");
+    TestInput(&in, loads, 22, 11, 0);
+    in.power_enable = 1u;
+    in.power_limit_w = 70;
+    in.feedforward_nm[0] = 0.4f;
+    in.k3_w_per_nm2[0] = 2.0f;
+    in.k_mech_w_per_n[0] = 1.0f;
+    CHECK(!LibChassisTorqueAllocSolve(&in, &base) && !base.redistribution, "neutral baseline");
+    in.force_weight[0] = in.force_weight[2] = 10;
+    in.feedforward_reduction[0] = 0.75f;
+    CHECK(!LibChassisTorqueAllocSolve(&in, &out) && out.redistribution == 1u &&
+          out.k_xy == base.k_xy && out.k_z == base.k_z, "weighted QR fixes both scales");
+    for (int i = 0; i < 4; ++i)
+    {
+        const float expected = (i % 2) ? 10.0f : 1.0f;
+        CHECK(fabsf(out.radial_force_n[i] - expected) < 1e-4f &&
+              fabsf(out.lateral_force_n[i] - 0.5f * expected) < 1e-4f, "shared radial and lateral cost");
+    }
+    CheckConstraints("weighted QR", &in, &out, 1e-3f, 1e-3f);
+    in.wrench_fx_n = 70;
+    in.wrench_fy_n = 0;
+    CHECK(!LibChassisTorqueAllocSolve(&in, &out) && out.redistribution == 2u && out.k_xy == 1 && out.k_z == 1 &&
+          fabsf(out.radial_force_n[1] - TEST_MU * loads[1]) < 0.15f, "weighted constrained optimum");
+    CheckConstraints("weighted IPM", &in, &out, 1e-2f, 1e-2f);
+    cfg.now_us = TestNowUs;
+    cfg.solve_budget_us = 1u;
+    CHECK(!LibChassisTorqueAllocInit(&cfg) && !LibChassisTorqueAllocSolve(&in, &out) &&
+          out.budget_stop_stage == 3u && out.redistribution == 3u && out.converged &&
+          out.k_xy == 1 && out.k_z == 1, "shared budget preserves baseline with reduced feedforward");
+    CheckConstraints("weighted budget", &in, &out, 1e-3f, 1e-3f);
+    cfg.solve_budget_us = 0u;
+    CHECK(!LibChassisTorqueAllocInit(&cfg), "init paired solves");
+    TestInput(&in, loads, 30, 0, 0);
+    in.normal_force_n[2] = 0;
+    in.force_weight[0] = 10;
+    CHECK(!LibChassisTorqueAllocSolve(&in, &out) && out.converged && out.radial_force_n[2] == 0.0f &&
+          out.lateral_force_n[2] == 0.0f, "unloaded wheel stays zero");
+    CheckConstraints("weighted unloaded", &in, &out, 1e-2f, 1e-2f);
+    int scaled = 0, counts[5] = {0};
+    for (int t = 0; t < TEST_RANDOM_CASES; ++t)
+    {
+        TestInput(&in, loads, RandRange(-100, 100), RandRange(-60, 60), RandRange(-15, 15));
+        in.power_enable = 1u;
+        in.power_limit_w = RandRange(10, 90);
+        for (int i = 0; i < 4; ++i)
+        {
+            in.steer_angle_rad[i] = RandRange(-TEST_PI, TEST_PI);
+            in.normal_force_n[i] = RandRange(10, 55);
+            in.k3_w_per_nm2[i] = 2.0f;
+            in.k_mech_w_per_n[i] = RandRange(-3, 3);
+            in.feedforward_nm[i] = in.k_mech_w_per_n[i] * 0.1f;
+        }
+        CHECK(!LibChassisTorqueAllocSolve(&in, &base), "paired baseline");
+        in.force_weight[0] = 10;
+        in.feedforward_reduction[0] = 1;
+        CHECK(!LibChassisTorqueAllocSolve(&in, &out) && out.k_xy == base.k_xy && out.k_z == base.k_z &&
+              out.converged == base.converged && out.fallback == base.fallback, "q never changes either scale");
+        if (!out.converged) continue;
+        scaled += out.k_xy < 0.999f || out.k_z < 0.999f;
+        ++counts[out.redistribution];
+        CheckConstraints("weighted random", &in, &out, 0.03f, 0.01f);
+    }
+    CHECK(scaled > 0, "scaled cases covered");
+    printf("paired: %d scaled, QR %d IPM %d FF-only %d baseline %d\n", scaled, counts[1], counts[2], counts[3], counts[4]);
 }
 
 static void TestRandom(const char *name, float joint_yaw_weight, uint8_t structured, uint8_t prune, uint8_t sparse)
@@ -926,6 +1027,7 @@ int main(void)
     TestRandom("pruned", 0.5f, 1u, 1u, 0u);
     s_rng = joint_seed;
     TestRandom("sparse", 0.5f, 1u, 1u, 1u);
+    TestRedistribution();
     TestInvalid();
 
     printf("lib_chassis_torque_alloc_test: %d checks, %d failures\n", g_checks, g_fails);

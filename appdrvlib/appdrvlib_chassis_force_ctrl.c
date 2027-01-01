@@ -7,7 +7,7 @@
  *   - 质量/惯量/重力前馈（整车广义摩擦不再作为 PID 前馈）；
  *   - vx/vy 速度误差矢量：模长单 PID 出修正力模长，方向取速度误差方向；
  *   - w 速度 PID → Mz；
- *   - 4 轮法向支持力（静态 + 载荷转移，再乘 ESKF 置信度）。
+ *   - 4 轮法向支持力（静态 + 载荷转移）。
  *
  * vx/vy 闭环结构（不是 x/y 两个独立 PID）：
  *   e = (vx_cmd - vx_fb, vy_cmd - vy_fb)
@@ -265,12 +265,12 @@ static void ControlForcePidUpdate(AppDrvLibChassisForceCtrlInstance_s *inst,
     d->wrench_mz = LibPIDCalculate(&inst->pid_w, d->w_cmd, obs->control_w, d->ff_mz, dt_s);
 }
 
-/* 力分配用每轮法向支持力：静态支持力 + 加速度载荷转移，再乘 ESKF 置信度。
+/* 力分配用每轮法向支持力：静态支持力 + 加速度载荷转移。
  *   静态基准：有称重（support_valid）用 fn_static；否则用四轮质量分布 m_i·g。
  *   载荷转移：ax>0 向前加速 → 载荷后移；ay>0 向左加速/左转 → 载荷右移。
  *             每轮变化 = m·a·h/(2·轴距)、m·a·h/(2·轮距)（与 wheel_friction_cone
  *             的 4 轮公式一致；质心高度用 CHASSIS_CG_HEIGHT，轴距/轮距由几何取）。
- *   置信度：摩擦圆半径按 N_i·conf_i 收缩（打滑/掉线轮少出力）。
+ *   归一后直接用于摩擦圆。轮速置信度仅用于融合，掉线仍由控制入口拦截。
  * 某轮 N_i=0 时 分配器摩擦圆闭合，该轮只能出 0 力（这是有意的）。 */
 static void ControlNormalForceUpdate(AppDrvLibChassisForceCtrlInstance_s *inst,
                                      const AppDrvLibChassisEskfData_s *obs)
@@ -369,13 +369,7 @@ static void ControlNormalForceUpdate(AppDrvLibChassisForceCtrlInstance_s *inst,
 
     for (uint8_t i = 0u; i < (uint8_t)APP_DRVLIB_CHASSIS_FORCE_CTRL_WHEEL_NUM; i++)
     {
-        float c = obs->conf[i];
-        if (!(c >= 0.0f))
-        {
-            c = 0.0f;
-        }
-        c = (c > 1.0f) ? 1.0f : c;
-        d->normal_force[i] = fn[i] * c;
+        d->normal_force[i] = fn[i];
         d->friction_radius[i] = inst->mu * d->normal_force[i];
         if (!(d->friction_radius[i] >= 0.0f))
         {

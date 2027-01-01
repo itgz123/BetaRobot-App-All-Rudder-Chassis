@@ -1,5 +1,6 @@
 #include "wheel_id.h"
 #include "wheel_force_observer.h"
+#include "wheel_availability.h"
 #include "robot_def.h"
 #include <assert.h>
 #include <math.h>
@@ -61,9 +62,193 @@ static void TestWheelDynamics(void)
     }
 }
 
+static void TestWheelAvailability(void)
+{
+    for (int sign = -1; sign <= 1; sign += 2)
+    {
+        WheelForceObserver f = {0};
+        WheelAvailability a = {0};
+        const float omega = sign * 20.0f;
+        const float loss = WheelFrictionTorqueNm(0, omega);
+        for (uint64_t t = 2000; t <= 62000; t += 2000)
+        {
+            WheelForceObserve(&f, 0, t, t, omega, loss, 0.05f);
+            WheelAvailabilityObserve(&a, &f, 0.05f, (float)sign, true);
+            assert(a.valid == (t == 62000) && a.q == 1.0f && a.weight == 1.0f);
+        }
+        // 轮速相同，车体静止。20 ms 低通按反馈时间推进，重复帧不积分。
+        WheelAvailabilityObserve(&a, &f, 0.05f, 0.0f, true);
+        assert(a.overspeed_mps == 0.0f);
+        f.timestamp_us += 2000;
+        WheelAvailabilityObserve(&a, &f, 0.05f, 0.0f, true);
+        assert(fabsf(a.overspeed_mps - 1.0f / 11.0f) < 1e-6f);
+        for (int i = 0; i < 10; ++i)
+        {
+            f.timestamp_us += 2000;
+            WheelAvailabilityObserve(&a, &f, 0.05f, 0.0f, true);
+        }
+        assert(a.valid && a.q == 0.0f);
+        f.force_n = sign * 5.5f;
+        f.timestamp_us += 2000;
+        WheelAvailabilityObserve(&a, &f, 0.05f, 0.0f, true);
+        assert(a.q == 0.5f);
+        f.force_n = sign * 30.0f; // 带载超速
+        f.timestamp_us += 2000;
+        WheelAvailabilityObserve(&a, &f, 0.05f, 0.0f, true);
+        assert(a.q == 1.0f && a.weight == 1.0f);
+        f.force_n = 0.0f;
+        for (int i = 0; i < 30; ++i) // 轮速重新匹配，不依赖外力恢复
+        {
+            f.timestamp_us += 2000;
+            WheelAvailabilityObserve(&a, &f, 0.05f, (float)sign, true);
+        }
+        assert(a.valid && a.q == 1.0f);
+        WheelAvailabilityObserve(&a, &f, 0.05f, NAN, true);
+        assert(!a.valid && !a.timestamp_us);
+        WheelAvailabilityObserve(&a, &f, 0.05f, 0.0f, true);
+        assert(a.valid && a.q == 0.0f);
+        WheelForceObserve(&f, 0, f.timestamp_us + 21000, f.timestamp_us, omega, loss, 0.05f);
+        WheelAvailabilityObserve(&a, &f, 0.05f, 0.0f, true);
+        assert(!a.valid && a.q == 1.0f && a.weight == 1.0f);
+    }
+}
+
+static void TestBidirectionalAvailability(void)
+{
+    WheelForceObserver f[4] = {0};
+    WheelAvailability a[4] = {0};
+    // 同一车速下，LF 欠速、RB 超速。另两轮速度一致，正反舵向均可作参考。
+    const float speed[4] = {5.0f, -20.0f, 35.0f, 20.0f};
+    for (unsigned i = 0; i < 4; ++i)
+    {
+        f[i] = (WheelForceObserver){.timestamp_us = 1000, .omega_radps = speed[i], .valid = true};
+        WheelAvailabilityObserve(&a[i], &f[i], 0.05f, i == 1 ? -1.0f : 1.0f, true);
+    }
+    assert(WheelAvailabilityCompare(a, f) == 1.0f);
+    assert(a[0].q == 1.0f && a[0].bidirectional_q == 0.0f);
+    assert(a[2].q == 0.0f && a[2].bidirectional_q == 0.0f);
+    assert(a[1].bidirectional_q == 1.0f && a[3].bidirectional_q == 1.0f);
+    assert(a[0].weight == APP_CHASSIS_WHEEL_WEIGHT_MAX && a[1].weight == 1.0f);
+    f[0].force_n = -20.0f;
+    a[3].residual_mps = 0.10f;
+    assert(fabsf(WheelAvailabilityCompare(a, f) - 0.5f) < 1e-6f);
+    assert(a[0].bidirectional_q == 1.0f && fabsf(a[2].bidirectional_q - 0.5f) < 1e-6f);
+    assert(a[0].weight == 1.0f && fabsf(a[2].weight - 5.5f) < 1e-5f);
+    a[3].valid = false;
+    assert(WheelAvailabilityCompare(a, f) == 0.0f && a[2].bidirectional_q == 1.0f);
+    a[3].valid = true;
+    for (unsigned i = 0; i < 4; ++i)
+        a[i].residual_mps = 0.4f; // 四轮都偏离投影时不集体降权
+    assert(WheelAvailabilityCompare(a, f) == 0.0f);
+    for (unsigned i = 0; i < 4; ++i)
+        assert(a[i].bidirectional_q == 1.0f);
+    // 相同速率、方向相反，跨过反馈断点后从新样本重新初始化。
+    f[2].timestamp_us += 30000;
+    WheelAvailabilityObserve(&a[2], &f[2], 0.05f, -1.75f, true);
+    assert(a[2].overspeed_mps == 0.0f && a[2].residual_mps == 3.5f);
+    WheelAvailabilityObserve(&a[2], &f[2], 0.05f, 1.75f, true);
+    assert(a[2].residual_mps == 3.5f);
+    f[2].timestamp_us += 2000;
+    WheelAvailabilityObserve(&a[2], &f[2], 0.05f, 1.75f, true);
+    assert(fabsf(a[2].residual_mps - 3.5f * 10.0f / 11.0f) < 1e-6f);
+}
+
+static void TestFastSpin(void)
+{
+    WheelForceObserver f[4] = {0};
+    WheelAvailability w[4] = {0};
+    for (unsigned i = 0; i < 4; ++i)
+        w[i].valid = true;
+    w[0].residual_mps = w[0].excess_mps = 2.0f;
+    f[0].force_n = -9.57f;
+    w[0].overspeed_mps = 0.8f;
+    assert(WheelAvailabilityCompare(w, f) == 1.0f && w[0].bidirectional_q == 1.0f);
+    w[0].overspeed_mps = 1.4f;
+    WheelAvailabilityCompare(w, f);
+    assert(fabsf(w[0].bidirectional_q - (9.57f - 6.5f) / 7.5f) < 1e-5f);
+    w[0].overspeed_mps = 2.0f;
+    WheelAvailabilityCompare(w, f);
+    assert(w[0].bidirectional_q == 0.0f && w[0].weight == 10.0f);
+    f[0].force_n = 20.0f;
+    WheelAvailabilityCompare(w, f);
+    assert(w[0].bidirectional_q == 1.0f);
+    f[0].force_n = 9.57f;
+    w[0].excess_mps = 0.0f;
+    WheelAvailabilityCompare(w, f);
+    assert(w[0].bidirectional_q == 1.0f);
+}
+
+static void TestLoadedPeerSpin(void)
+{
+    // 正向上坡1，约 45.104 s。前轮带载但速度不一致，两个后轮正反舵向空转。
+    WheelForceObserver f[4] = {0};
+    WheelAvailability w[4] = {0};
+    const float force[] = {-36.5f, -0.3f, 1.37f, 47.1f};
+    const float r[] = {0.084f, 2.15f, 1.89f, 0.16f};
+    for (unsigned i = 0; i < 4; ++i)
+    {
+        f[i].force_n = force[i];
+        w[i] = (WheelAvailability){.valid = true, .overspeed_mps = r[i], .residual_mps = r[i], .excess_mps = r[i]};
+    }
+    assert(WheelAvailabilityCompare(w, f) == 0.0f);
+    assert(w[0].spin_evidence == 0 && w[3].spin_evidence == 0);
+    for (int i = 1; i <= 2; ++i)
+    {
+        const float rim = i == 1 ? -2.32f : 2.07f;
+        const float angle = i == 1 ? 3.14159265f : 0.0f;
+        WheelAvailabilityApplyDrive(&w[i], rim, angle, -.15f, .15f, 112, 0, 0);
+        assert(w[i].bidirectional_q == 1 && w[i].spin_risk == 1 && w[i].control_q == 0 && w[i].weight == 10);
+        WheelAvailabilityApplyDrive(&w[i], rim, angle, -.15f, .15f, -112, 0, 0);
+        assert(w[i].spin_risk == 0 && w[i].control_q == 1 && w[i].weight == 1);
+    }
+    WheelAvailabilityApplyDrive(&w[2], 2, 0, -.15f, -.15f, 10, 0, 0);
+    assert(w[2].spin_risk == 0.5f && w[2].control_q == 0.5f);
+    WheelAvailabilityApplyDrive(&w[2], 2, 0, -.15f, -.15f, 0, 0, 8);
+    assert(w[2].control_q == 0);
+    WheelAvailabilityApplyDrive(&w[2], 0, 0, -.15f, -.15f, 30, 0, 0);
+    assert(w[2].control_q == 1);
+    // 第二大外力和速度分别半幅，瞬时超速、低负载也分别半幅。
+    f[0].force_n = -11.5f;
+    f[2].force_n = 5.5f;
+    w[2].overspeed_mps = 0.6f;
+    w[2].excess_mps = 0.25f;
+    WheelAvailabilityCompare(w, f);
+    assert(fabsf(w[2].spin_evidence - 0.0625f) < 1e-6f);
+    w[2].excess_mps = 0;
+    WheelAvailabilityCompare(w, f);
+    assert(w[2].spin_evidence == 0);
+    w[2].excess_mps = 1;
+    w[0].valid = false;
+    WheelAvailabilityCompare(w, f);
+    assert(w[2].spin_evidence == 0); // 只有一个带载参考
+    w[0].valid = true;
+    w[0].residual_mps = w[3].residual_mps = 0.0f;
+    assert(WheelAvailabilityCompare(w, f) == 1);
+    WheelAvailabilityApplyDrive(&w[2], 2, 0, -.15f, -.15f, 30, 0, 0);
+    assert(w[2].spin_risk > 0 && w[2].control_q == 0.5f); // S1 更大，不叠加
+    w[2].valid = false;
+    WheelAvailabilityCompare(w, f);
+    WheelAvailabilityApplyDrive(&w[2], 2, 0, -.15f, -.15f, 30, 0, 0);
+    assert(w[2].control_q == 1 && w[2].weight == 1 && w[2].spin_risk == 0);
+}
+
 int main(void)
 {
+    TestFastSpin();
+    TestLoadedPeerSpin();
     TestWheelDynamics();
+    TestWheelAvailability();
+    TestBidirectionalAvailability();
+    for (int sign = -1; sign <= 1; sign += 2)
+    {
+        const float d = (float)sign;
+        assert(WheelFeedforwardReduction(0.25f, d, 2*d, d) == 0.75f);
+        assert(WheelFeedforwardReduction(0.0f, -d, 2*d, d) == 0.0f); // 制动
+        assert(WheelFeedforwardReduction(0.0f, d, d, 2*d) == 0.0f); // 欠速纠滑
+        assert(WheelFeedforwardReduction(0.0f, d, d, -d) == 1.0f);
+        assert(WheelFeedforwardReduction(1.0f, d, d, -d) == 0.0f);
+        assert(WheelFeedforwardReduction(0.0f, -d, d, 2*d) == 0.0f); // 即便扩大滑差也保留制动
+    }
     WheelIdInit();
     const WheelSample ready = {.enabled = true, .imu_valid = true};
     WheelSample s;

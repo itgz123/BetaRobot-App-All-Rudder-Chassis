@@ -111,6 +111,10 @@ typedef struct
     uint8_t budget_stop_stage;
     uint32_t ipm_us;
     uint64_t solve_start_us;
+    /* 第二次分配与基准解隔离，避免增加底盘任务的栈峰值。 */
+    LibChassisTorqueAllocInput_s adjusted;
+    LibChassisTorqueAllocOutput_s candidate;
+    lib_ipm_real_t baseline[LTA_VAR_NUM];
 } LtaWorkspace_s;
 
 static LtaWorkspace_s s_lta;
@@ -218,7 +222,7 @@ static void LtaAddPower(void)
 /*============================================
  *              本拍模型准备
  *============================================*/
-static void LtaPreparePower(const LibChassisTorqueAllocInput_s *in)
+static void LtaPreparePower(const LibChassisTorqueAllocInput_s *in, float max_scale)
 {
     LtaWorkspace_s *ws = &s_lta;
     uint8_t valid = 1u;
@@ -267,7 +271,7 @@ static void LtaPreparePower(const LibChassisTorqueAllocInput_s *in)
     ws->power_model_valid = valid;
     ws->power_budget_w = (valid != 0u) ? (in->power_limit_w - idle) : 0.0f;
     /* 令 Fr=0 时保留可行内点。只缩放前馈，整车总预算不变。 */
-    float scale = 1.0f;
+    float scale = max_scale;
     if (valid && in->power_enable && ws->cfg.feedforward_power_fraction > 0.0f)
     {
         const float cap = ws->cfg.feedforward_power_fraction * ws->power_budget_w;
@@ -275,7 +279,7 @@ static void LtaPreparePower(const LibChassisTorqueAllocInput_s *in)
         {
             scale = 0.0f;
         }
-        else if (ff_quadratic + ff_linear > cap)
+        else if (scale * (scale * ff_quadratic + ff_linear) > cap)
         {
             /* A·s²+B·s=cap 的正根，B<0 时避免消减误差。 */
             const float root = sqrtf(ff_linear * ff_linear + 4.0f * ff_quadratic * cap);
@@ -350,7 +354,7 @@ static void LtaPrepareModel(const LibChassisTorqueAllocInput_s *in)
         fn[i] = n;
         mean_fn += fn[i];
         fmax_max = LtaMax(fmax_max, ws->fmax_n[i]);
-        ws->fric_radius_n[i] = ws->cfg.mu * fn[i];
+        ws->fric_radius_n[i] = ws->cfg.mu * fn[i] * (1.0f - in->friction_reduction[i]);
         ws->bias_n[i] = in->feedforward_nm[i] / ws->cfg.radius_m[i];
         ws->sin_theta[i] = sinf(in->steer_angle_rad[i]);
         ws->cos_theta[i] = cosf(in->steer_angle_rad[i]);
@@ -379,10 +383,10 @@ static void LtaPrepareModel(const LibChassisTorqueAllocInput_s *in)
         }
     }
 
-    LtaPreparePower(in);
+    LtaPreparePower(in, 1.0f);
 }
 
-static void LtaBuildInequalities(void)
+static void LtaBuildInequalities(uint8_t fixed_k)
 {
     LtaWorkspace_s *ws = &s_lta;
 
@@ -411,6 +415,8 @@ static void LtaBuildInequalities(void)
         LtaAddPower();
     }
 
+    /* 固定 k 已移入等式右端，省去盒约束以允许 k=1。 */
+    if (fixed_k) return;
     LtaAddLinear((uint8_t)LTA_VAR_KXY, -1.0, 0.0);
     LtaAddLinear((uint8_t)LTA_VAR_KXY, 1.0, -1.0);
     LtaAddLinear((uint8_t)LTA_VAR_KZ, -1.0, 0.0);
@@ -701,7 +707,15 @@ static void LtaIpmGrad(void *ctx, const lib_ipm_real_t *x, lib_ipm_real_t *grad)
     {
         for (int force = 0; force < LTA_VAR_KXY; force++)
         {
-            grad[force] = LTA_JOINT_FORCE_WEIGHT * x[force];
+            const lib_ipm_real_t w = ws->ipm_stage == 3u ? ws->adjusted.force_weight[force % 4] : LTA_JOINT_FORCE_WEIGHT;
+            grad[force] = w * x[force];
+        }
+        if (ws->ipm_stage == 3u)
+        {
+            /* k 已移入等式右端。保留块求解器的两个独立槽，初值即极小点，步长恒为 0。 */
+            grad[LTA_VAR_KXY] = x[LTA_VAR_KXY] - ws->baseline[LTA_VAR_KXY];
+            grad[LTA_VAR_KZ] = x[LTA_VAR_KZ] - ws->baseline[LTA_VAR_KZ];
+            return;
         }
         grad[LTA_VAR_KXY] = x[LTA_VAR_KXY] - LTA_JOINT_TARGET;
         grad[LTA_VAR_KZ] = (lib_ipm_real_t)ws->cfg.joint_yaw_weight * (x[LTA_VAR_KZ] - LTA_JOINT_TARGET);
@@ -736,10 +750,10 @@ static void LtaHessDiagonal(const LtaWorkspace_s *ws, const lib_ipm_real_t *lamb
     {
         for (int force = 0; force < LTA_VAR_KXY; force++)
         {
-            diagonal[force] = LTA_JOINT_FORCE_WEIGHT;
+            diagonal[force] = ws->ipm_stage == 3u ? ws->adjusted.force_weight[force % 4] : LTA_JOINT_FORCE_WEIGHT;
         }
         diagonal[LTA_VAR_KXY] = LIB_IPM_REAL(1.0);
-        diagonal[LTA_VAR_KZ] = (lib_ipm_real_t)ws->cfg.joint_yaw_weight;
+        diagonal[LTA_VAR_KZ] = ws->ipm_stage == 3u ? LIB_IPM_REAL(1.0) : (lib_ipm_real_t)ws->cfg.joint_yaw_weight;
     }
     else if (ws->ipm_stage == 3u)
     {
@@ -1111,6 +1125,11 @@ static int8_t LtaStageSolve(uint8_t stage, uint16_t *iter_out)
         cfg.max_iter = ws->cfg.retry_stage_max_iter;
     }
 #if (LIB_IPM_USE_DOUBLE == 0)
+    if (stage == 3u && ws->cfg.joint_yaw_weight > 0.0f)
+    {
+        /* 摩擦圆贴边时控制固定广义力等式的正则化误差。 */
+        cfg.schur_reg = LIB_IPM_REAL(1.0e-7);
+    }
     if (stage == 2u)
     {
         cfg.hess_reg = LIB_IPM_REAL(0.1);
@@ -1250,14 +1269,9 @@ static void LtaFillOutput(const LibChassisTorqueAllocInput_s *in,
     out->lateral_fixed_mask = lateral_mask;
 }
 
-/* k_xy=k_z=1 的精确最小范数快路径：
- * 用 k=1 代入三条整车等式，构造仅含 8 个力的等式系统；等式行/秩基仍用
- * LtaReduceEqualities() 预计算一次，再用其 Q/R 直接解最小范数，不跑 IPM。
- * 只有该候选同时满足轮端力矩、摩擦圆、功率、零力掩码和 k 边界时才采用；
- * 否则返回 0，继续 IPM 求解。 */
-static uint8_t LtaTryMinNormFastPath(const LibChassisTorqueAllocInput_s *in,
-                                     LibChassisTorqueAllocOutput_s *out,
-                                     lib_ipm_real_t *scaled)
+/* 固定 k，令 z=sqrt(W) F，对 A W^(-1/2) 复用等式 QR，最后还原 F。 */
+static uint8_t LtaMinNormForces(const LibChassisTorqueAllocInput_s *in, float kxy, float kz,
+                                const float *inv_sqrt, lib_ipm_real_t *xf)
 {
     LtaWorkspace_s *ws = &s_lta;
     int rows = 0;
@@ -1266,15 +1280,15 @@ static uint8_t LtaTryMinNormFastPath(const LibChassisTorqueAllocInput_s *in,
     memset(ws->eq_b, 0, sizeof(ws->eq_b));
     memset(ws->eq_kind, 0, sizeof(ws->eq_kind));
 
-    /* 三条整车等式的力系数；k=1 的项移到右端 b。 */
-    const float kfx = -in->wrench_fx_n / ws->f0_n;
-    const float kfy = -in->wrench_fy_n / ws->f0_n;
-    const float kmz = -in->wrench_mz_nm / ws->f0_n;
+    const float kfx = -in->wrench_fx_n * kxy / ws->f0_n;
+    const float kfy = -in->wrench_fy_n * kxy / ws->f0_n;
+    const float kmz = -in->wrench_mz_nm * kz / ws->f0_n;
 
     for (int i = 0; i < (int)LTA_WHEEL_NUM; i++)
     {
-        const float c = ws->cos_theta[i];
-        const float s = ws->sin_theta[i];
+        const float scale = inv_sqrt ? inv_sqrt[i] : 1.0f;
+        const float c = ws->cos_theta[i] * scale;
+        const float s = ws->sin_theta[i] * scale;
         ws->eq_a[0][i] = c;
         ws->eq_a[0][4 + i] = -s;
         ws->eq_a[1][i] = s;
@@ -1354,7 +1368,7 @@ static uint8_t LtaTryMinNormFastPath(const LibChassisTorqueAllocInput_s *in,
         return 0u;
     }
 
-    /* 被丢弃行的 b 必须与选出行一致；否则这个 k=1 等式系统不可行。 */
+    /* 被丢弃行的 b 必须与选出行一致。 */
     const uint8_t rank = ws->eq_num;
     for (uint8_t r = rank; r < (uint8_t)rows; r++)
     {
@@ -1380,14 +1394,25 @@ static uint8_t LtaTryMinNormFastPath(const LibChassisTorqueAllocInput_s *in,
         }
         y[r] = sum / (lib_ipm_real_t)ws->eq_rmat[r][r];
     }
-    lib_ipm_real_t xf[8] = {LIB_IPM_REAL(0.0)};
     for (uint8_t c = 0u; c < 8u; c++)
     {
+        xf[c] = LIB_IPM_REAL(0.0);
         for (uint8_t r = 0u; r < rank; r++)
         {
             xf[c] += y[r] * (lib_ipm_real_t)ws->eq_basis[r][c];
         }
+        if (inv_sqrt) xf[c] *= inv_sqrt[c % 4u];
     }
+    return 1u;
+}
+
+static uint8_t LtaTryMinNormFastPath(const LibChassisTorqueAllocInput_s *in,
+                                     LibChassisTorqueAllocOutput_s *out,
+                                     lib_ipm_real_t *scaled)
+{
+    LtaWorkspace_s *ws = &s_lta;
+    lib_ipm_real_t xf[8];
+    if (!LtaMinNormForces(in, 1.0f, 1.0f, NULL, xf)) return 0u;
 
     /* 约束检查：用真实力，而不是归一化 x。 */
     lib_ipm_real_t fx = LIB_IPM_REAL(0.0);
@@ -1523,6 +1548,103 @@ static uint8_t LtaTryMinNormFastPath(const LibChassisTorqueAllocInput_s *in,
     return 1u;
 }
 
+/* 固定 k 后重新核对车体等式、各轮物理约束和含实际前馈的功率。 */
+static uint8_t LtaAcceptRedistribution(LibChassisTorqueAllocOutput_s *out,
+                                       lib_ipm_real_t *x, uint8_t method)
+{
+    LtaWorkspace_s *ws = &s_lta;
+    const LibChassisTorqueAllocInput_s *in = &ws->adjusted;
+    LibChassisTorqueAllocOutput_s *next = &ws->candidate;
+    x[LTA_VAR_KXY] = out->k_xy;
+    x[LTA_VAR_KZ] = out->k_z;
+    float before = 0.0f, after = 0.0f;
+    for (unsigned i = 0; i < LTA_WHEEL_NUM; ++i)
+    {
+        if (ws->radial_fixed[i]) x[i] = 0;
+        if (ws->lateral_fixed[i]) x[i + 4] = 0;
+    }
+    *next = *out;
+    LtaFillOutput(in, next, x);
+    const float tol = 2.0e-4f * ws->f0_n + 1.0e-5f;
+    if (!(fabsf(next->wrench_fx_n - in->wrench_fx_n * out->k_xy) <= tol) ||
+        !(fabsf(next->wrench_fy_n - in->wrench_fy_n * out->k_xy) <= tol) ||
+        !(fabsf(next->wrench_mz_nm - in->wrench_mz_nm * out->k_z) <= tol) ||
+        (in->power_enable && (!next->power_model_valid || !isfinite(next->power_w) ||
+                              next->power_w > in->power_limit_w + 0.001f))) return 0u;
+    for (unsigned i = 0; i < LTA_WHEEL_NUM; ++i)
+    {
+        if (!(fabsf(next->drive_torque_nm[i]) <= ws->cfg.torque_max_nm[i]) ||
+            !(next->friction_utilization[i] <= 1.0001f)) return 0u;
+        const float fr = next->radial_force_n[i], ft = next->lateral_force_n[i];
+        const float br = out->radial_force_n[i], bt = out->lateral_force_n[i];
+        before += in->force_weight[i] * (br * br + bt * bt);
+        after += in->force_weight[i] * (fr * fr + ft * ft);
+    }
+    if (!(after <= before * 1.00001f + 1.0e-6f)) return 0u;
+    next->redistribution = method;
+    *out = *next;
+    return 1u;
+}
+
+/* 第一阶段等权，两阶段共用有效摩擦圆和计时预算，重分配不改变 k。 */
+static void LtaRedistribute(const LibChassisTorqueAllocInput_s *in, LibChassisTorqueAllocOutput_s *out)
+{
+    LtaWorkspace_s *ws = &s_lta;
+    if (!out->converged || !(ws->cfg.joint_yaw_weight > 0.0f)) return;
+    uint8_t requested = 0u, change_ff = 0u;
+    for (unsigned i = 0; i < LTA_WHEEL_NUM; ++i)
+    {
+        if (in->force_weight[i] > 1.0f) requested = 1u;
+        if (in->feedforward_reduction[i] > 0.0f && in->feedforward_nm[i] != 0.0f) change_ff = 1u;
+    }
+    if (!requested && !change_ff) return;
+
+    out->redistribution = LTA_REDISTRIBUTION_BASELINE;
+    LibChassisTorqueAllocInput_s *adjusted = &ws->adjusted;
+    *adjusted = *in;
+    float inv_sqrt[LTA_WHEEL_NUM];
+    for (unsigned i = 0; i < LTA_WHEEL_NUM; ++i)
+    {
+        const float w = in->force_weight[i] > 0.0f ? in->force_weight[i] : 1.0f;
+        adjusted->force_weight[i] = w;
+        inv_sqrt[i] = 1.0f / sqrtf(w);
+        ws->baseline[i] = out->radial_force_n[i] / ws->f0_n;
+        ws->baseline[i + 4] = out->lateral_force_n[i] / ws->f0_n;
+        adjusted->feedforward_nm[i] *= 1.0f - in->feedforward_reduction[i];
+        ws->bias_n[i] = adjusted->feedforward_nm[i] / ws->cfg.radius_m[i];
+    }
+    ws->baseline[LTA_VAR_KXY] = out->k_xy;
+    ws->baseline[LTA_VAR_KZ] = out->k_z;
+    /* 保持基准统一前馈限幅，不将省出的功率分给其他轮的前馈。 */
+    LtaPreparePower(adjusted, out->feedforward_scale);
+    const uint8_t eq_ok = LtaMinNormForces(in, out->k_xy, out->k_z, inv_sqrt, ws->x);
+    if (eq_ok && LtaAcceptRedistribution(out, ws->x, LTA_REDISTRIBUTION_QR)) return;
+
+    /* 基准力是同拍热启动点。固定两个 k 后不再使用 near-one、余量或缩放重试。 */
+    if (ws->cfg.solve_budget_us && LtaBudgetExpired(ws))
+    {
+        out->budget_stop_stage = 3u;
+    }
+    else if (eq_ok)
+    {
+        /* 复用已降秩的 A W^(-1/2) 和固定 k 的右端，将列从 z 坐标还原到 F。
+         * 固定为零的单轮力行只改变非零系数，右端仍为零。无需额外两行 k 等式。 */
+        for (uint8_t row = 0u; row < ws->eq_num; ++row)
+        {
+            for (uint8_t col = 0u; col < LTA_VAR_KXY; ++col)
+                ws->eq_a[row][col] /= inv_sqrt[col % LTA_WHEEL_NUM];
+        }
+        LtaBuildInequalities(1u);
+        memcpy(ws->x, ws->baseline, sizeof(ws->x));
+        const int8_t status = LtaStageSolve(3u, &out->iterations[2]);
+        out->ipm_us = ws->ipm_us;
+        out->budget_stop_stage = ws->budget_stop_stage;
+        if (status == LTA_STAGE_OK && LtaAcceptRedistribution(out, ws->x, LTA_REDISTRIBUTION_IPM)) return;
+    }
+    /* 贴边无严格内点或预算用尽时，先尝试只减助滑前馈；不可行则保留本拍基准解。 */
+    if (change_ff) (void)LtaAcceptRedistribution(out, ws->baseline, LTA_REDISTRIBUTION_FF_ONLY);
+}
+
 /*============================================
  *              对外接口
  *============================================*/
@@ -1610,6 +1732,9 @@ int8_t LibChassisTorqueAllocSolve(const LibChassisTorqueAllocInput_s *in,
     for (int i = 0; i < (int)LTA_WHEEL_NUM; i++)
     {
         if (LtaFinite(in->steer_angle_rad[i]) == 0u ||
+            !LtaFinite(in->force_weight[i]) || !(in->force_weight[i] == 0.0f || in->force_weight[i] >= 1.0f) ||
+            !(in->friction_reduction[i] >= 0.0f && in->friction_reduction[i] <= 1.0f) ||
+            !(in->feedforward_reduction[i] >= 0.0f && in->feedforward_reduction[i] <= 1.0f) ||
             !(LtaAbs(in->feedforward_nm[i]) <= ws->cfg.torque_max_nm[i]))
         {
             return LIB_CHASSIS_TORQUE_ALLOC_ERR_ARG;
@@ -1628,9 +1753,10 @@ int8_t LibChassisTorqueAllocSolve(const LibChassisTorqueAllocInput_s *in,
     const uint8_t joint = (uint8_t)(ws->cfg.joint_yaw_weight > 0.0f);
     if (LtaTryMinNormFastPath(in, out, (joint != 0u) ? x1 : NULL) != 0u)
     {
+        LtaRedistribute(in, out);
         return LIB_CHASSIS_TORQUE_ALLOC_OK;
     }
-    LtaBuildInequalities();
+    LtaBuildInequalities(0u);
 
     uint16_t iters1 = 0u;
     uint8_t stage1_ok = 0u;
@@ -1667,6 +1793,7 @@ int8_t LibChassisTorqueAllocSolve(const LibChassisTorqueAllocInput_s *in,
             out->fallback = (x1[LTA_VAR_KXY] > LIB_IPM_REAL(0.0)) ? LIB_CHASSIS_TORQUE_ALLOC_FALLBACK_SCALED
                                                                   : LIB_CHASSIS_TORQUE_ALLOC_FALLBACK_ZERO;
         }
+        LtaRedistribute(in, out);
         return LIB_CHASSIS_TORQUE_ALLOC_OK;
     }
 

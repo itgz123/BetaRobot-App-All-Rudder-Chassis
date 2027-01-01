@@ -16,9 +16,10 @@
  *   2) 固定 k_xy，max k_z
  *   3) 固定 k_xy、k_z，min Σ(F_ri² + F_ti²)
  *
+ * 联合模式按需固定基准 k 重分配。以下 τ_ff,i 使用本阶段实际前馈。
  * 约束：
  *   3 条整车等式（Fx/Fy/Mz）、4 轮轮端转矩盒 |R·F_ri + feedforward_scale·τ_ff,i| <= M_i、
- *   4 个轮胎摩擦圆 F_ri² + F_ti² <= (μ·F_Ni)²、
+ *   4 个轮胎摩擦圆 F_ri² + F_ti² <= (μ·F_Ni·(1−friction_reduction[i]))²、
  *   1 条总功率上限 ΣP_i <= P_limit、
  *   k_xy/k_z 盒约束 0..1。
  *
@@ -60,6 +61,16 @@ extern "C" {
 #define LIB_CHASSIS_TORQUE_ALLOC_VIOL_FRICTION 2u
 #define LIB_CHASSIS_TORQUE_ALLOC_VIOL_POWER 4u
 #define LIB_CHASSIS_TORQUE_ALLOC_VIOL_OTHER 8u
+
+/* 联合模式第二阶段结果，对应 VOFA CH103。 */
+typedef enum
+{
+    LTA_REDISTRIBUTION_NONE = 0,
+    LTA_REDISTRIBUTION_QR = 1,
+    LTA_REDISTRIBUTION_IPM = 2,
+    LTA_REDISTRIBUTION_FF_ONLY = 3,
+    LTA_REDISTRIBUTION_BASELINE = 4,
+} LibChassisTorqueRedistribution_e;
 
 /* 返回码（Solve 的返回值） */
 typedef enum
@@ -149,6 +160,12 @@ typedef struct
 
     /* 有符号轮端前馈 [N·m]，默认 0。绝对值不得超过轮端上限。 */
     float feedforward_nm[LIB_CHASSIS_TORQUE_ALLOC_WHEEL_NUM];
+
+    /* 联合模式先用原始前馈和等权目标确定 k，再锁定 k 重分配。零初始化保持原行为。 */
+    float force_weight[LIB_CHASSIS_TORQUE_ALLOC_WHEEL_NUM]; /* 同一轮 Fr/Ft 共用，0 等价于 1 */
+    float feedforward_reduction[LIB_CHASSIS_TORQUE_ALLOC_WHEEL_NUM]; /* 助滑净前馈扣除比例 [0,1] */
+    /* 两阶段共用的摩擦圆半径扣除比例 [0,1]。零初始化不缩小，保留原始轮载。 */
+    float friction_reduction[LIB_CHASSIS_TORQUE_ALLOC_WHEEL_NUM];
 } LibChassisTorqueAllocInput_s;
 
 /* 输出 */
@@ -158,7 +175,9 @@ typedef struct
     float radial_force_n[LIB_CHASSIS_TORQUE_ALLOC_WHEEL_NUM];
     float lateral_force_n[LIB_CHASSIS_TORQUE_ALLOC_WHEEL_NUM];
     float wheel_torque_nm[LIB_CHASSIS_TORQUE_ALLOC_WHEEL_NUM]; /* 接地轮矩 R·Fr */
-    float drive_torque_nm[LIB_CHASSIS_TORQUE_ALLOC_WHEEL_NUM]; /* 电机折算到轮端 R·Fr + feedforward_scale·τ_ff */
+    /* 电机轮端 R·Fr + feedforward_scale·τ_ff·keep。redistribution 为 1/2/3 时
+     * keep = 1 - feedforward_reduction，其他情况 keep = 1。 */
+    float drive_torque_nm[LIB_CHASSIS_TORQUE_ALLOC_WHEEL_NUM];
     float feedforward_scale; /* 本拍四轮前馈统一比例，与 k_xy、k_z 无关 */
 
     /* 最终使用的降额系数与各级原始解 */
@@ -189,11 +208,12 @@ typedef struct
     uint8_t radial_fixed_mask;      /* bit i = 1：径向力被固定为 0 */
     uint8_t lateral_fixed_mask;     /* bit i = 1：切向力被固定为 0 */
     uint8_t fallback;               /* LibChassisTorqueAllocStatus_e 的 fallback 值 */
-    uint8_t min_norm_fast_path;     /* 1 = k_xy=k_z=1 的无约束最小范数可行，直接采用 */
+    uint8_t min_norm_fast_path;     /* 1 = 基准解走 k_xy=k_z=1 的最小范数快路径 */
     uint8_t retry_count;            /* stage2/3 重试次数 */
     uint16_t iterations[LIB_CHASSIS_TORQUE_ALLOC_STAGE_NUM];
     uint8_t budget_stop_stage;
     uint8_t min_norm_violation_mask;
+    uint8_t redistribution; /* LibChassisTorqueRedistribution_e，独立于基准解的 fallback */
     uint32_t ipm_us;
 } LibChassisTorqueAllocOutput_s;
 

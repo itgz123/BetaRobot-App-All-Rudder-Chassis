@@ -1,10 +1,10 @@
 # 参数来源填写表（robot_def.h + app_parameter.h + app_rls_parameter.h）
 
-> 范围：三个主头文件和 [wheel_id_parameter.h](../app_chassis/wheel_id_parameter.h) 中的参数（不含 include guard），按源文件序号排列，共 310 项。
+> 范围：三个主头文件和 [wheel_id_parameter.h](../app_chassis/wheel_id_parameter.h) 中的参数（不含 include guard），按源文件序号排列，共 326 项。
 
-> 主表保留 50 项；单独标题：`调参` 149、`优化算法设置` 3、`SW` 17、`标定零点` 14、`测量` 4、`常量计算量` 19、`不重要` 54。
+> 主表保留 50 项；单独标题：`调参` 165、`优化算法设置` 3、`SW` 17、`标定零点` 14、`测量` 4、`常量计算量` 19、`不重要` 54。
 
-> 序号沿用原表，各分区内按原序号排序；主表序号不连续是因为其他来源已移到对应标题。RLS 帧宏编号 221，RLS 专用参数头编号 222~249（整车 RLS 相关 224、235~240 已删除）；舵向调试帧/激励宏编号 250~255；256~258 已删除；电机能力/派生限幅宏编号 259~267；限幅余量系数编号 268；整车逐频辨识开关编号 273。功率增量与预留量编号 278、279。四轮架空辨识与保护参数编号 280、285、286、288、295～300、302、303。289～294 为 LF 轮端模型，306 为 SOCP 前馈功率占比上限，307～324 为 LB、RB、RF 轮端模型。325～335 为顶墙动摩擦辨识参数。336～343 为各轮正反向高速黏性系数，344 为共用分段速度。
+> 序号沿用原表，各分区内按原序号排序；主表序号不连续是因为其他来源已移到对应标题。RLS 帧宏编号 221，RLS 专用参数头编号 222~249（整车 RLS 相关 224、235~240 已删除）；舵向调试帧/激励宏编号 250~255；256~258 已删除；电机能力/派生限幅宏编号 259~267；限幅余量系数编号 268；整车逐频辨识开关编号 273。功率增量与预留量编号 278、279。四轮架空辨识与保护参数编号 280、285、286、288、295～300、302、303。289～294 为 LF 轮端模型，306 为 SOCP 前馈功率占比上限，307～324 为 LB、RB、RF 轮端模型。325～335 为顶墙动摩擦辨识参数。336～343 为各轮正反向高速黏性系数，344 为共用分段速度。345～356、360～363 为低负载空转观测及控制参数。
 
 > 已把 6 个 `APP_STEER_PREDICT_*` 的来源改为 `舵向rls`（其中 3 项原先在 `优化算法设置`）；当前 `舵向rls` 未单开标题，仍在主表。
 
@@ -35,7 +35,7 @@
 
 | 来源 | 数量 | 已单独开标题 | 所在位置 |
 |---|---:|---:|---|
-| `调参` | 149 | 是 | ## 调参 |
+| `调参` | 165 | 是 | ## 调参 |
 | `不重要` | 54 | 是 | ## 不重要 |
 | `SW` | 17 | 是 | ## SW |
 | `标定零点` | 14 | 是 | ## 标定零点 |
@@ -54,7 +54,7 @@
 
 | # | 文件 | 参数 | 当前值 | 代码注释/备注 | 来源 |
 |---:|---|---|---|---|---|
-| 4 | robot_def.h | `CHASSIS_CG_HEIGHT` | `0.10f` | TODO 实测质心高度 | 辨识 |
+| 4 | robot_def.h | `CHASSIS_CG_HEIGHT` | `0.20f` | TODO 实测质心高度 | 辨识 |
 | 35 | robot_def.h | `CHASSIS_IMU_GYRO_BIAS_X` | `(-0.000864f)` |  | 辨识 |
 | 36 | robot_def.h | `CHASSIS_IMU_GYRO_BIAS_Y` | `(+0.005120f)` |  | 辨识 |
 | 37 | robot_def.h | `CHASSIS_IMU_GYRO_BIAS_Z` | `(-0.001384f)` |  | 辨识 |
@@ -71,7 +71,7 @@
 | 180 | app_parameter.h | `APP_STEER_PREDICT_ACCEL_LPF_TAU_S` | `0.02f` |  | 舵向rls |
 | 181 | app_parameter.h | `APP_STEER_PREDICT_ACCEL_GAIN` | `1.0f` |  | 舵向rls |
 | 182 | app_parameter.h | `APP_STEER_PREDICT_IN_CONTROL` | `1u` |  | 舵向rls |
-| 218 | app_parameter.h | `APP_CHASSIS_ALLOC_MU` | `0.9f` |  | rls |
+| 218 | app_parameter.h | `APP_CHASSIS_ALLOC_MU` | `1.5f` |  | rls |
 | 259 | robot_def.h | `M3508_MAX_CURRENT_A` | `20.0f` | C620/M3508 电流量程 | 官方手册 |
 | 260 | robot_def.h | `M3508_NO_LOAD_SPEED_RPM` | `9400.0f` | M3508 空载转速 | 官方手册 |
 | 261 | robot_def.h | `M3508_RATED_SPEED_RPM` | `9085.0f` | M3508 额定转速 | 官方手册 |
@@ -258,6 +258,22 @@
 | 334 | app_parameter.h | `APP_CHASSIS_MU_ID_KI` | `3.5f` | 轮端速度积分增益 (N·m/rad) | 调参 |
 | 335 | app_parameter.h | `APP_CHASSIS_MU_ID_CURRENT_TRIP_A` | `11.0f` | 顶墙辨识单轮反馈过流阈值 (A) | 调参 |
 | 344 | app_chassis/wheel_id_parameter.h | `WHEEL_FRICTION_BREAK_RADPS` | `22.0f` | 轮端摩擦模型分段速度 (rad/s) | 调参 |
+| 345 | app_parameter.h | `APP_CHASSIS_WHEEL_OVERSPEED_LO_MPS` | `0.15f` | 超速量开始降权 (m/s) | 调参 |
+| 346 | app_parameter.h | `APP_CHASSIS_WHEEL_OVERSPEED_HI_MPS` | `0.50f` | 超速量饱和 (m/s) | 调参 |
+| 347 | app_parameter.h | `APP_CHASSIS_WHEEL_LOAD_LO_N` | `3.0f` | 低负载证据饱和 (N) | 调参 |
+| 348 | app_parameter.h | `APP_CHASSIS_WHEEL_LOAD_HI_N` | `8.0f` | 低负载证据消失 (N) | 调参 |
+| 349 | app_parameter.h | `APP_CHASSIS_WHEEL_WEIGHT_MAX` | `10.0f` | 轮向和侧向共用的重分配权重上限 | 调参 |
+| 350 | app_parameter.h | `APP_CHASSIS_WHEEL_PEER_LO_MPS` | `0.08f` | 第二小残差低于此值时完整采用双向评分 (m/s) | 调参 |
+| 351 | app_parameter.h | `APP_CHASSIS_WHEEL_PEER_HI_MPS` | `0.12f` | 第二小残差达到此值时关闭双向残差分支 (m/s) | 调参 |
+| 352 | app_parameter.h | `APP_CHASSIS_WHEEL_FAST_LO_MPS` | `0.8f` | 超速量开始上调外力阈值 (m/s) | 调参 |
+| 353 | app_parameter.h | `APP_CHASSIS_WHEEL_FAST_HI_MPS` | `2.0f` | 超速量达到高速阈值 (m/s) | 调参 |
+| 354 | app_parameter.h | `APP_CHASSIS_WHEEL_FAST_LOAD_LO_N` | `10.0f` | 高速空转低负载阈值 (N) | 调参 |
+| 355 | app_parameter.h | `APP_CHASSIS_WHEEL_FAST_LOAD_HI_N` | `20.0f` | 高速空转满载保护阈值 (N) | 调参 |
+| 356 | app_parameter.h | `APP_CHASSIS_WHEEL_FRICTION_FLOOR` | `0.05f` | 有效摩擦圆半径最低比例 | 调参 |
+| 360 | app_parameter.h | `APP_CHASSIS_WHEEL_SPIN_LO_MPS` | `0.40f` | 高速空转风险起点 (m/s) | 调参 |
+| 361 | app_parameter.h | `APP_CHASSIS_WHEEL_SPIN_HI_MPS` | `0.80f` | 高速空转风险饱和点 (m/s) | 调参 |
+| 362 | app_parameter.h | `APP_CHASSIS_WHEEL_SPIN_REF_HI_N` | `15.0f` | 第二大轮向外力绝对值达到此值时完全采用负载参考 (N) | 调参 |
+| 363 | app_parameter.h | `APP_CHASSIS_WHEEL_SPIN_DRIVE_N` | `5.0f` | 同向轮力请求达到此值时完全采用高速空转风险 (N) | 调参 |
 
 ## 优化算法设置
 
@@ -371,7 +387,7 @@
 | 85 | app_parameter.h | `APP_IMU_SPI_TIMEOUT_MS` | `10u` |  | 不重要 |
 | 95 | app_parameter.h | `IMU_TILT_ABNORMAL_DEG` | `45.0f` |  | 不重要 |
 | 100 | app_parameter.h | `APP_CHASSIS_OBS_FEEDBACK_TIMEOUT_US` | `100000u` |  | 不重要 |
-| 123 | app_parameter.h | `APP_CHASSIS_VOFA_CH_NUM` | `80u` | SOCP_CHECK 单轮观测和四拍状态（其他常规帧 67u） | 不重要 |
+| 123 | app_parameter.h | `APP_CHASSIS_VOFA_CH_NUM` | `118u` | SOCP_CHECK 单轮观测和四拍状态（其他常规帧 67u） | 不重要 |
 | 124 | app_parameter.h | `APP_CHASSIS_VOFA_SEND_DIV` | `4u` | uint8_t；SOCP_CHECK 125Hz，其他帧 2u 对应 250Hz | 不重要 |
 | 125 | app_parameter.h | `APP_CHASSIS_VOFA_FRAME_OBSERVER` | `0` |  | 不重要 |
 | 126 | app_parameter.h | `APP_CHASSIS_VOFA_FRAME_CONTROL` | `1` |  | 不重要 |

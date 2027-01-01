@@ -2,16 +2,18 @@
 
 按 [`docs/四轮驱动车辆转矩矢量分配的数学建模与求解.md`](../docs/四轮驱动车辆转矩矢量分配的数学建模与求解.md)
 实现：上层给出 `W=(Fx,Fy,Mz)`，本 lib 在轮端力矩、轮胎摩擦圆、总功率和
-`k_xy/k_z∈[0,1]` 约束下求解。固件使用单次联合目标，库默认保留三级字典序模式：
+`k_xy/k_z∈[0,1]` 约束下求解。固件使用联合目标确定基准比例，按需固定比例后加权重分配，库默认保留三级字典序模式：
 
 1. 最大化 `k_xy`（纵向/侧向统一降额）；
 2. 固定 `k_xy`，最大化 `k_z`（横摆力矩降额）；
 3. 固定 `k_xy、k_z`，最小化 `Σ(F_ri² + F_ti²)`。
 
 决策变量 10 个：`[F_r0..F_r3, F_t0..F_t3, k_xy, k_z]`。`F_ri` 沿当前轮面方向
-`θ_i`，`F_ti` 沿其逆时针 90°；接地轮矩为 R_i·F_ri，折算到轮端的驱动总力矩为 R_i·F_ri + s·feedforward_nm[i]，输出侧向力为 `F_ti`。
+`θ_i`，`F_ti` 沿其逆时针 90°；接地轮矩为 R_i·F_ri，折算到轮端的驱动总力矩为 R_i·F_ri + s·keep_i·feedforward_nm[i]，输出侧向力为 `F_ti`。
 
-## 固件当前模式：一次联合求解
+## 固件基准解与固定比例重分配
+
+各轮的 friction_reduction 取值为 [0,1]，默认 0。下文涉及摩擦圆的 μN 均按 μN·(1−friction_reduction) 计算，归一化尺度保留原始轮载。固件在调用前将衰减助滑分量后的轮端前馈写入 feedforward_nm，两阶段共享该偏置，feedforward_reduction 置零。
 
 `APP_CHASSIS_SOCP_JOINT_YAW_WEIGHT` 传给 `cfg.joint_yaw_weight`，设为 0 恢复三级模式，正值启用联合模式。当前取 `w=0.5`。最小范数快路径可行时直接给足指令；否则不锁定任何 `k`，只求解一次：
 
@@ -24,7 +26,11 @@ D(k) = 0.5·(1-k)² + 0.5·(1-k)
 
 若满指令最小范数解 `F*` 满足等式但违反不等式，沿 `F=αF*`、`k_xy=k_z=α` 求最大允许比例。先取 1、各轮沿候选方向剩余的转矩比和摩擦圆半径比的最小值，再检查 `Aα²+Bα ≤ P_rhs`，其中 `A=Σp_i·F_ri*²`、`B=Σq_i·F_ri*`。若超限，取正根（含纯线性情形），最后乘 `0.9999` 留余量。该点既作初值也作失败备用解，不限制联合求解器重新分配轮力。若无法构造该方向，退回零初值。静态功耗本身超过上限时，现有保守策略只能禁止新增耗功径向力，不能保证总功率达标。
 
-联合模式失败时 `converged=0`，`fallback=4` 表示使用解析缩放点，`3` 表示无可用缩放方向而返回零力。只用 `iterations[0]` 和 `budget_stop_stage=1` 统计联合求解，后两阶段和重试计数为零。
+联合模式失败时 `converged=0`，`fallback=4` 表示使用解析缩放点，`3` 表示无可用缩放方向而返回零力。基准 IPM 使用 iterations[0] 和 budget_stop_stage=1。
+
+基准收敛且存在非中性权重或前馈扣减时，LtaRedistribute 将两个 k 移到等式右端，在原约束下最小化 Σw_i(Fr_i²+Ft_i²)。先对 A W^(-1/2) 做 QR，再还原轮力。解析解越界时复用降秩的等式并还原列尺度，从基准力开始做约束 IPM，最多 12 步，使用同一拍剩余软预算。iterations[2] 和 budget_stop_stage=3 记录本次 IPM。
+
+redistribution 值为 1（加权 QR）、2（加权 IPM）、3（仅调前馈）时，keep_i=1−feedforward_reduction[i]。为 0（未执行）或 4（保留基准）时 keep_i=1。各阶段均以本阶段实际前馈计算转矩和功率。基准快路径标志不反映重分配是否使用 IPM。
 
 ## 与旧 QP 的区别
 
@@ -41,7 +47,7 @@ D(k) = 0.5·(1-k)² + 0.5·(1-k)
 `input` 里是文档的逐轮 `k1..k4 + ω`，另加可选 `k_mech` 线性项：
 
 ```
-b_i = s·feedforward_nm[i]/R_i
+b_i = s·keep_i·feedforward_nm[i]/R_i
 F_di = F_ri + b_i
 P_i = k1_i + k2_i·ω_i² + k3_i·(R_i·F_di)² + k4_i·ω_i + k_mech_i·F_di
 P_avail = power_limit_w - Σ(k1_i + k2_i·ω_i² + k4_i·ω_i)
@@ -51,7 +57,7 @@ P_rhs = P_avail - Σ(p_i·b_i² + k_mech_i·b_i)
 Σ(p_i·F_ri² + q_i·F_ri) ≤ P_rhs
 ```
 
-前馈只平移轮端力矩盒和功率二次式，整车等式、摩擦圆及目标使用接地力。wheel_torque_nm 是接地轮矩，drive_torque_nm 是待下发总轮矩，二者相差 s·feedforward_nm。接地力的解析缩放不会再次缩放前馈。
+前馈只平移轮端力矩盒和功率二次式，整车等式、摩擦圆及目标使用接地力。wheel_torque_nm 是接地轮矩，drive_torque_nm 是待下发总轮矩，二者相差 s·keep_i·feedforward_nm[i]。接地力的解析缩放不会再次缩放前馈。
 
 feedforward_power_fraction 默认 0，保留完整前馈。底盘设置为 0.95。当仅前馈的机械功和铜损之和超过 0.95·P_avail 时，按一元二次式正根统一缩放前馈，结果记录在 feedforward_scale。两档总功率上限不变。详见 [固件模型](../docs/SOCP力分配模型、数据来源与实车验证.md)。
 
@@ -67,17 +73,17 @@ feedforward_power_fraction 默认 0，保留完整前馈。底盘设置为 0.95�
 - 公共接口/输出/底盘模型系数为 `float`；通用 IPM 的标量类型由 `LIB_IPM_USE_DOUBLE` 切换，默认 `float`；默认 `tol=1e-4`。浮点下 H/S
   Cholesky 出现病态时先做对角自适应平移；仍失败则按阶段回退，`fallback`/
   `converged` 会明确标记。
-- 单精度 stage2 固定 `k_xy` 后，线性目标本身没有曲率。对 Newton 矩阵用 `hess_reg=0.1` 限制病态方向，同时对等式 Schur 补单独用 `schur_reg=1e-7`，避免同样大小的正则扰动等式。仅调整求解步，不向目标函数添加代价；其余阶段、双精度、收敛阈值和重试上限不变。
+- 单精度 stage2 固定 `k_xy` 后，线性目标本身没有曲率。对 Newton 矩阵用 `hess_reg=0.1` 限制病态方向，同时对等式 Schur 补单独用 `schur_reg=1e-7`，避免同样大小的正则扰动等式。仅调整求解步，不向目标函数添加代价；联合模式的固定比例重分配也采用这一 Schur 正则，保留默认 Hessian 正则。
 - `iterations[0..2]` 分别累计本拍各阶段已完成的 Newton 步，含失败重试，单阶段按 `UINT16_MAX` 饱和。
-- `solve_budget_us` 和 `retry_stage_max_iter` 在库中默认均为 0（不限时、各次尝试均沿用 `max_iter`）。启用时间预算时必须提供单调微秒时钟 `now_us`。固件使用 1000 µs 求解软预算，`APP_CHASSIS_SOCP_MAX_ITER=16u` 覆盖库默认的 40 步；联合模式或三级模式 stage1 最多 16 步，stage2/3 每次尝试（含首次）最多 12 步，各最多重试 2 次。
-- 提供 `now_us` 时，`ipm_us` 累加本次分配各次 `LibIpmSolve` 的起止时间差（含中断）；快路径或未配置时钟时为 0。
-- 时间预算从模型准备前开始，含抢占。每个新 Newton 步前检查，已收敛的解仍可接受；不能中断正在执行的步或抢占，因此不是硬时限。预算中止时不再重试，按模式回退，`converged=0`，`budget_stop_stage` 为 1/2/3；未因预算中止为 0。
+- `solve_budget_us` 和 `retry_stage_max_iter` 在库中默认均为 0（不限时、各次尝试均沿用 `max_iter`）。启用时间预算时必须提供单调微秒时钟 `now_us`。固件使用 1000 µs 求解软预算，`APP_CHASSIS_SOCP_MAX_ITER=16u` 覆盖库默认的 40 步；联合模式或三级模式 stage1 最多 16 步，联合模式重分配最多 12 步、无重试。三级模式 stage2/3 每次最多 12 步，各最多重试 2 次。
+- 提供 `now_us` 时，`ipm_us` 累加本次分配各次 `LibIpmSolve` 的起止时间差（含中断）；两阶段均未执行 IPM 或未配置时钟时为 0。
+- 时间预算从模型准备前开始，含抢占。每个新 Newton 步前检查，已收敛的解仍可接受；不能中断正在执行的步或抢占，因此不是硬时限。重分配预算中止时保留已收敛基准，记录 budget_stop_stage=3。基准求解预算中止时不再重试，按模式回退，`converged=0`，`budget_stop_stage` 为 1/2/3；未因预算中止为 0。
 - 几何/三角预计算：Init 时算好每轮 `torque_max/radius` 和 `r_ref`；每次 Solve
   开头只算一次 `sin/cos`。等式 A 和秩基按 stage 预计算一次，stage2/3 重试只更新
   右端 b，不重复降秩；`LtaSetEqualityRhs()` 再做丢弃行的 b 一致性检查。
 - 最小范数快路径：先用 `k_xy=k_z=1` 代入三条整车等式，按同一套等式秩基直接解
   8 个力的最小范数（不跑 IPM），再检查轮端力矩、摩擦圆、功率、零力掩码和 k 边界；
-  可行就立即返回，`out.min_norm_fast_path=1`，`iterations` 为 0。不可行才进入 IPM。
+  可行就获得基准解，`out.min_norm_fast_path=1`，基准迭代数为 0。重分配仍可能运行 IPM。
 - `min_norm_violation_mask` 记录候选解而非最终输出：0 为快路径，转矩 1、摩擦圆 2、功率 4 按位或；8 表示其他原因无法评估这三类约束。
 - stage1/2 的上界是 1：当 `k_xy`（stage1）或 `k_z`（stage2）已到 `1-one_tol` 且
   原问题可行时提前结束该阶段，不等对偶/互补完全收敛；stage3 的 min-norm 不做这个

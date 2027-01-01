@@ -2,7 +2,7 @@
 1,robot_def.h,CHASSIS_HALF_LEN,0.1535f,,SW,SW
 2,robot_def.h,CHASSIS_HALF_WIDTH,0.1535f,,SW,SW
 3,robot_def.h,CHASSIS_WHEEL_RADIUS,0.05025f,,SW,SW
-4,robot_def.h,CHASSIS_CG_HEIGHT,0.10f,TODO 实测质心高度,辨识,主表
+4,robot_def.h,CHASSIS_CG_HEIGHT,0.20f,TODO 实测质心高度,辨识,主表
 6,robot_def.h,CHASSIS_IMU_X_AXIS_X,(1.0f),,SW,SW
 7,robot_def.h,CHASSIS_IMU_X_AXIS_Y,(0.0f),,SW,SW
 8,robot_def.h,CHASSIS_IMU_X_AXIS_Z,(0.0f),,SW,SW
@@ -114,7 +114,7 @@
 120,app_parameter.h,APP_CHASSIS_ESKF_ACC_LPF_RC_S,0.05f,,调参,调参
 121,app_parameter.h,APP_CHASSIS_ESKF_ACC_GATE_ON_MPS2,0.8f,,调参,调参
 122,app_parameter.h,APP_CHASSIS_ESKF_ACC_GATE_OFF_MPS2,0.3f,,调参,调参
-123,app_parameter.h,APP_CHASSIS_VOFA_CH_NUM,80u,SOCP_CHECK 单轮观测和四拍状态（其他常规帧 67u）,不重要,不重要
+123,app_parameter.h,APP_CHASSIS_VOFA_CH_NUM,118u,SOCP_CHECK 单轮观测和四拍状态（其他常规帧 67u）,不重要,不重要
 124,app_parameter.h,APP_CHASSIS_VOFA_SEND_DIV,4u,uint8_t；SOCP_CHECK 125Hz，其他帧 2u 对应 250Hz,不重要,不重要
 125,app_parameter.h,APP_CHASSIS_VOFA_FRAME_OBSERVER,0,,不重要,不重要
 126,app_parameter.h,APP_CHASSIS_VOFA_FRAME_CONTROL,1,,不重要,不重要
@@ -204,7 +204,7 @@
 215,app_parameter.h,CHASSIS_ALLOCATOR_OUTPUT_MIN_NORM,0,,常量计算量,常量计算量
 216,app_parameter.h,CHASSIS_ALLOCATOR_OUTPUT_SOCP,1,,常量计算量,常量计算量
 217,app_parameter.h,CHASSIS_ALLOCATOR_OUTPUT_SELECT,CHASSIS_ALLOCATOR_OUTPUT_SOCP,惯量辨识时使用 MIN_NORM,优化算法设置,优化算法设置
-218,app_parameter.h,APP_CHASSIS_ALLOC_MU,0.9f,,rls,主表
+218,app_parameter.h,APP_CHASSIS_ALLOC_MU,1.5f,,rls,主表
 219,app_parameter.h,APP_CHASSIS_ALLOC_WHEEL_FORCE_MAX_N,(M3508_MAX_CURRENT_A * APP_WHEEL_TORQUE_CONSTANT * APP_WHEEL_GEAR_RATIO / CHASSIS_WHEEL_RADIUS),约 125.5N；M3508 20A × Kt × gear / R,参数计算量,常量计算量
 220,app_parameter.h,APP_CHASSIS_ALLOC_LOAD_TRANSFER,1u,启用纵横向加速度载荷转移,优化算法设置,优化算法设置
 221,app_parameter.h,APP_CHASSIS_VOFA_FRAME_RLS,2,RLS 专用帧,不重要,不重要
@@ -309,3 +309,19 @@
 342,app_chassis/wheel_id_parameter.h,wheel_id_parameters[APP_WHEEL_RF].friction_viscous_high_pos,0.00258046211f,正向高速黏性系数 B2 (N·m·s/rad),辨识,主表
 343,app_chassis/wheel_id_parameter.h,wheel_id_parameters[APP_WHEEL_RF].friction_viscous_high_neg,0.00279294626f,反向高速黏性系数 B2 (N·m·s/rad),辨识,主表
 344,app_chassis/wheel_id_parameter.h,WHEEL_FRICTION_BREAK_RADPS,22.0f,轮端摩擦模型分段速度 (rad/s),调参,调参
+345,app_parameter.h,APP_CHASSIS_WHEEL_OVERSPEED_LO_MPS,0.15f,超速量开始降权 (m/s),调参,调参
+346,app_parameter.h,APP_CHASSIS_WHEEL_OVERSPEED_HI_MPS,0.50f,超速量饱和 (m/s),调参,调参
+347,app_parameter.h,APP_CHASSIS_WHEEL_LOAD_LO_N,3.0f,低负载证据饱和 (N),调参,调参
+348,app_parameter.h,APP_CHASSIS_WHEEL_LOAD_HI_N,8.0f,低负载证据消失 (N),调参,调参
+349,app_parameter.h,APP_CHASSIS_WHEEL_WEIGHT_MAX,10.0f,轮向和侧向共用的重分配权重上限,调参,调参
+350,app_parameter.h,APP_CHASSIS_WHEEL_PEER_LO_MPS,0.08f,第二小残差低于此值时完整采用双向评分 (m/s),调参,调参
+351,app_parameter.h,APP_CHASSIS_WHEEL_PEER_HI_MPS,0.12f,第二小残差达到此值时关闭双向残差分支 (m/s),调参,调参
+352,app_parameter.h,APP_CHASSIS_WHEEL_FAST_LO_MPS,0.8f,超速量开始上调外力阈值 (m/s),调参,调参
+353,app_parameter.h,APP_CHASSIS_WHEEL_FAST_HI_MPS,2.0f,超速量达到高速阈值 (m/s),调参,调参
+354,app_parameter.h,APP_CHASSIS_WHEEL_FAST_LOAD_LO_N,10.0f,高速空转低负载阈值 (N),调参,调参
+355,app_parameter.h,APP_CHASSIS_WHEEL_FAST_LOAD_HI_N,20.0f,高速空转满载保护阈值 (N),调参,调参
+356,app_parameter.h,APP_CHASSIS_WHEEL_FRICTION_FLOOR,0.05f,有效摩擦圆半径最低比例,调参,调参
+360,app_parameter.h,APP_CHASSIS_WHEEL_SPIN_LO_MPS,0.40f,高速空转风险起点 (m/s),调参,调参
+361,app_parameter.h,APP_CHASSIS_WHEEL_SPIN_HI_MPS,0.80f,高速空转风险饱和点 (m/s),调参,调参
+362,app_parameter.h,APP_CHASSIS_WHEEL_SPIN_REF_HI_N,15.0f,第二大轮向外力绝对值达到此值时完全采用负载参考 (N),调参,调参
+363,app_parameter.h,APP_CHASSIS_WHEEL_SPIN_DRIVE_N,5.0f,同向轮力请求达到此值时完全采用高速空转风险 (N),调参,调参

@@ -29,6 +29,7 @@
 #include "app_chassis.h"
 #include "wheel_id_parameter.h"
 #include "wheel_force_observer.h"
+#include "wheel_availability.h"
 #include "app.h"           // gimbal2chassis_data_t / chassis2gimbal_data_t / chassis_mode
 #include "app_parameter.h" // CAN 分配 / 电机 ID / 链路超时
 #include "app_rls_parameter.h" // RLS 调度 / 标定 / 更新与预测开关
@@ -385,6 +386,9 @@ static volatile uint32_t s_chassis_task_exec_us;
 /* 最新反馈快照：GetData 按值拷贝，不阻塞 ISR；下一阶段控制直接用这两个数组。 */
 static DrvDJIMotorBroadcastData_s g_chassis_wheel_data[APP_WHEEL_NUM];
 static WheelForceObserver s_wheel_force[APP_WHEEL_NUM];
+static WheelAvailability s_wheel_availability[APP_WHEEL_NUM];
+static float s_wheel_peer_gate;
+static float s_wheel_raw_ff_nm[APP_WHEEL_NUM];
 static float s_wheel_projected_mps[APP_WHEEL_NUM];
 static_assert(APP_WHEEL_NUM == 4, "Wheel telemetry requires four wheels");
 static DrvDJIMotorBroadcastData_s g_chassis_steer_data[APP_STEER_NUM];
@@ -901,7 +905,7 @@ static void ChassisObserverUpdate(float dt_s)
 
         in.steer_angle[i] = g_steer_joint_rad[i];
         in.wheel_speed[i] = wheel.speed * (float)s_wheel_dir[i] / APP_WHEEL_GEAR_RATIO;
-#if !APP_CHASSIS_JZ_ID_ENABLE && !APP_CHASSIS_WHEEL_ID_ENABLE && !APP_CHASSIS_MU_ID_ENABLE && (APP_CHASSIS_VOFA_FRAME_SELECT == APP_CHASSIS_VOFA_FRAME_SOCP_CHECK)
+#if !APP_CHASSIS_JZ_ID_ENABLE && !APP_CHASSIS_WHEEL_ID_ENABLE && !APP_CHASSIS_MU_ID_ENABLE
         const float drive_nm = wheel.current * (float)s_wheel_dir[i] * APP_WHEEL_TORQUE_CONSTANT * APP_WHEEL_GEAR_RATIO;
         WheelForceObserve(&s_wheel_force[i], i, now_us, wheel.timestamp_us, in.wheel_speed[i], drive_nm, CHASSIS_WHEEL_RADIUS);
 #endif
@@ -931,8 +935,8 @@ static void ChassisObserverUpdate(float dt_s)
     AppDrvLibChassisEskfUpdateWithImu(&g_chassis_eskf, &in, dt_s);
     const AppDrvLibChassisEskfData_s obs = AppDrvLibChassisEskfGetData(&g_chassis_eskf);
 
-#if !APP_CHASSIS_JZ_ID_ENABLE && !APP_CHASSIS_WHEEL_ID_ENABLE && !APP_CHASSIS_MU_ID_ENABLE && (APP_CHASSIS_VOFA_FRAME_SELECT == APP_CHASSIS_VOFA_FRAME_SOCP_CHECK)
-    /* 每拍以实测舵角投影同拍车速，输出只供 SOCP_CHECK 记录。 */
+#if !APP_CHASSIS_JZ_ID_ENABLE && !APP_CHASSIS_WHEEL_ID_ENABLE && !APP_CHASSIS_MU_ID_ENABLE
+    /* 每拍以实测舵角投影同拍车速，切换 VOFA 帧不影响控制。 */
     for (uint8_t i = 0u; i < APP_WHEEL_NUM; ++i)
     {
         const LibChassisWheel_s *wheel = &s_chassis_ik.cfg.wheel[i];
@@ -942,7 +946,10 @@ static void ChassisObserverUpdate(float dt_s)
         const float projected = (obs.control_vx - obs.control_w * wheel->y) * cs +
                                 (obs.control_vy + obs.control_w * wheel->x) * sn;
         s_wheel_projected_mps[i] = isfinite(projected) ? projected : 0.0f;
+        WheelAvailabilityObserve(&s_wheel_availability[i], &s_wheel_force[i], CHASSIS_WHEEL_RADIUS,
+                                 projected, angle_valid && in.wheel_valid[i] && obs.wheel_valid[i] && obs.control_vel_valid);
     }
+    s_wheel_peer_gate = WheelAvailabilityCompare(s_wheel_availability, s_wheel_force);
 #endif
 
     /* 独立 IMU 观测：VOFA B / 诊断用 */
@@ -1075,13 +1082,23 @@ static void ChassisForceControl(float dt_s, const AppDrvLibChassisForceCtrlInput
         alloc_in.normal_force_n[i] = ctrl->normal_force[i];
         alloc_in.omega_radps[i] = s_chassis_state.wheel_speed[i];
 #if CHASSIS_ALLOCATOR_OUTPUT_SELECT == CHASSIS_ALLOCATOR_OUTPUT_SOCP
-        /* 与整车前馈共用限幅滤波后的指令加速度。零轮载保持零驱动。 */
+        /* 两阶段共用有效摩擦圆和电机偏置，避免重分配超时时恢复助滑前馈。 */
+        WheelAvailability *a = &s_wheel_availability[i];
+        const LibChassisWheel_s *wheel = &s_chassis_ik.cfg.wheel[i];
+        const float theta = alloc_in.steer_angle_rad[i];
+        const float rim = wheel->radius * alloc_in.omega_radps[i];
+        WheelAvailabilityApplyDrive(a, rim, theta, wheel->x, wheel->y, ctrl->wrench_fx, ctrl->wrench_fy, ctrl->wrench_mz);
+        const float q = a->control_q;
+        alloc_in.friction_reduction[i] = 1.0f - fmaxf(q, APP_CHASSIS_WHEEL_FRICTION_FLOOR);
+        alloc_in.force_weight[i] = a->weight;
+        s_wheel_raw_ff_nm[i] = 0.0f;
         if (ctrl->normal_force[i] > 0.0f)
         {
-            const LibChassisWheel_s *wheel = &s_chassis_ik.cfg.wheel[i];
-            alloc_in.feedforward_nm[i] = WheelDriveFeedforwardNm(i, alloc_in.omega_radps[i], alloc_in.steer_angle_rad[i],
-                                                                 wheel->x, wheel->y, wheel->radius,
-                                                                 ctrl->ax_cmd, ctrl->ay_cmd, ctrl->alpha_cmd);
+            const float projected = s_wheel_projected_mps[i];
+            const float raw = WheelDriveFeedforwardNm(i, alloc_in.omega_radps[i], theta, wheel->x, wheel->y,
+                                                      wheel->radius, ctrl->ax_cmd, ctrl->ay_cmd, ctrl->alpha_cmd);
+            s_wheel_raw_ff_nm[i] = raw;
+            alloc_in.feedforward_nm[i] = raw * (1.0f - WheelFeedforwardReduction(q, raw, rim, projected));
         }
 #endif
     }
@@ -1209,10 +1226,10 @@ static void ChassisVofaSetCpuChannels(void)
 }
 
 #if !APP_CHASSIS_JZ_ID_ENABLE && (APP_CHASSIS_VOFA_FRAME_SELECT == APP_CHASSIS_VOFA_FRAME_SOCP_CHECK)
-#if !APP_CHASSIS_WHEEL_ID_ENABLE && !APP_CHASSIS_MU_ID_ENABLE && (!CHASSIS_ALLOCATOR_COMPUTE_SOCP || APP_CHASSIS_VOFA_SEND_DIV != 4u || VOFA_CHANNELS != 80)
-#error "SOCP_CHECK requires SOCP enabled, four chassis ticks per frame and 80 channels"
+#if !APP_CHASSIS_WHEEL_ID_ENABLE && !APP_CHASSIS_MU_ID_ENABLE && (!CHASSIS_ALLOCATOR_COMPUTE_SOCP || APP_CHASSIS_VOFA_SEND_DIV != 4u || VOFA_CHANNELS != 118)
+#error "SOCP_CHECK requires SOCP enabled, four chassis ticks per frame and 118 channels"
 #endif
-static float s_socp_check_sample[33];
+static float s_socp_check_sample[33 + 16]; // CH1–33、CH103–118
 static uint32_t s_socp_check_prev_flags[3]; // 按时间顺序保存前三拍，本拍在 sample[31]
 static uint32_t s_chassis_task_overruns;
 
@@ -1246,6 +1263,9 @@ static void ChassisSocpCheckCapture(const LibChassisTorqueAllocInput_s *input,
         sample[11 + wheel] = input->omega_radps[wheel];
         sample[15 + wheel] = out->wheel_torque_nm[wheel];
         sample[19 + wheel] = out->lateral_force_n[wheel];
+        sample[35 + wheel] = s_wheel_raw_ff_nm[wheel];
+        sample[41 + wheel] = s_wheel_availability[wheel].spin_risk;
+        sample[45 + wheel] = APP_CHASSIS_ALLOC_MU * input->normal_force_n[wheel] * (1.0f - input->friction_reduction[wheel]);
     }
     sample[23] = out->k_xy;
     sample[24] = out->k_z;
@@ -1257,6 +1277,10 @@ static void ChassisSocpCheckCapture(const LibChassisTorqueAllocInput_s *input,
     sample[30] = out->power_w;
     sample[31] = (float)flags;
     sample[32] = (float)out->iterations[0];
+    sample[33] = (float)out->redistribution;
+    sample[34] = (float)out->iterations[2];
+    sample[39] = out->feedforward_scale;
+    sample[40] = (float)solve_us;
 }
 
 static void ChassisVofaSocpCheckSend(uint8_t mode, uint8_t force_phase)
@@ -1283,6 +1307,7 @@ static void ChassisVofaSocpCheckSend(uint8_t mode, uint8_t force_phase)
     VofaSetChannel(41, obs.acc_filt[1]);
     VofaSetChannel(42, g_super_cap_data.chassis_power_w);
     uint8_t force_valid = 0u;
+    uint8_t availability_valid = 0u;
     for (uint8_t wheel = 0u; wheel < APP_WHEEL_NUM; wheel++)
     {
         VofaSetChannel((uint8_t)(43u + wheel), obs.conf[wheel]);
@@ -1294,6 +1319,13 @@ static void ChassisVofaSocpCheckSend(uint8_t mode, uint8_t force_phase)
         VofaSetChannel((uint8_t)(68u + wheel), force->valid ? force->force_n : 0.0f);
         force_valid |= (uint8_t)(force->valid << wheel);
         VofaSetChannel((uint8_t)(73u + wheel), s_wheel_projected_mps[wheel]);
+        const WheelAvailability *availability = &s_wheel_availability[wheel];
+        VofaSetChannel((uint8_t)(81u + wheel), availability->q);
+        VofaSetChannel((uint8_t)(85u + wheel), availability->overspeed_mps);
+        VofaSetChannel((uint8_t)(89u + wheel), availability->weight);
+        VofaSetChannel((uint8_t)(94u + wheel), availability->control_q);
+        VofaSetChannel((uint8_t)(98u + wheel), availability->residual_mps);
+        availability_valid |= (uint8_t)(availability->valid << wheel);
         state |= (uint32_t)obs.wheel_valid[wheel] << (16u + wheel);
         state |= (uint32_t)(g_steer_reverse[wheel] != 0) << (20u + wheel);
     }
@@ -1308,6 +1340,12 @@ static void ChassisVofaSocpCheckSend(uint8_t mode, uint8_t force_phase)
     VofaSetChannel(78, (float)s_socp_check_prev_flags[0]);
     VofaSetChannel(79, (float)s_chassis_task_exec_us);
     VofaSetChannel(80, (float)s_chassis_task_overruns);
+    VofaSetChannel(93, (float)availability_valid);
+    VofaSetChannel(102, s_wheel_peer_gate);
+    for (uint8_t offset = 0u; offset < 16u; ++offset)
+    {
+        VofaSetChannel((uint8_t)(103u + offset), s_socp_check_sample[33u + offset]);
+    }
     VofaSend();
     memset(s_socp_check_sample, 0, sizeof(s_socp_check_sample));
     memset(s_socp_check_prev_flags, 0, sizeof(s_socp_check_prev_flags));
@@ -2254,6 +2292,8 @@ uint8_t AppChassisIsCommOnline(void)
 void AppChassisInit(void)
 {
     memset(s_wheel_force, 0, sizeof(s_wheel_force));
+    memset(s_wheel_availability, 0, sizeof(s_wheel_availability));
+    s_wheel_peer_gate = 0.0f;
     memset(s_wheel_projected_mps, 0, sizeof(s_wheel_projected_mps));
 #if !APP_CHASSIS_JZ_ID_ENABLE && (APP_CHASSIS_VOFA_FRAME_SELECT == APP_CHASSIS_VOFA_FRAME_SOCP_CHECK)
     s_chassis_task_overruns = 0u;

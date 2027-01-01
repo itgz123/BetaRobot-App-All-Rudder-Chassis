@@ -40,7 +40,7 @@
 #define CHASSIS_WHEEL_RADIUS 0.05025f
 
 /* 质心高度用于力分配器的纵横向载荷转移。10 维 ESKF 本身不使用。 */
-#define CHASSIS_CG_HEIGHT 0.10f // TODO 实测质心高度
+#define CHASSIS_CG_HEIGHT 0.20f // TODO 实测质心高度
 
 /*============================================
  *              IMU 安装

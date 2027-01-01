@@ -51,7 +51,10 @@
               "state": {
                 "file": "1/observation.md",
                 "mode": "source",
-                "source": false
+                "source": false,
+                "backlinks": null,
+                "propertiesDisplay": null,
+                "inlineTitle": null
               },
               "pinned": true,
               "icon": "lucide-file",
@@ -59,17 +62,20 @@
             }
           },
           {
-            "id": "01aaef2d3daff09f",
+            "id": "e8d9fb674d27055c",
             "type": "leaf",
             "state": {
               "type": "markdown",
               "state": {
-                "file": "1/observation.md",
+                "file": "未命名.md",
                 "mode": "source",
-                "source": false
+                "source": false,
+                "backlinks": null,
+                "propertiesDisplay": null,
+                "inlineTitle": null
               },
               "icon": "lucide-file",
-              "title": "observation"
+              "title": "未命名"
             }
           }
         ],
@@ -240,13 +246,14 @@
       "bases:新建数据库": false
     }
   },
-  "active": "01aaef2d3daff09f",
+  "active": "e8d9fb674d27055c",
   "lastOpenFiles": [
+    "1/observation.md",
+    "未命名.md",
     "1/output.md",
     "1/note.md",
     "1/1.canvas",
     "1/2027底盘功率规则.md",
-    "1/observation.md",
     "1/control.md",
     "其他/其他.md",
     "其他/打滑观测.md",
