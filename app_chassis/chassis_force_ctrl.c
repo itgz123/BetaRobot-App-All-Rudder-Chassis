@@ -1,8 +1,8 @@
 /**
- * @file appdrvlib_chassis_force_ctrl.c
+ * @file chassis_force_ctrl.c
  * @brief 全舵底盘 control.md §3 闭环力控：指令 → 广义力 W=(Fx,Fy,Mz)
  *
- * 本文件只做闭环控制，不含力分配（分配在 appdrvlib_chassis_torque_alloc）：
+ * 本文件只做闭环控制，不含力分配（分配在 lib_chassis_torque_alloc）：
  *   - 云台指令 → 车体系 vx/vy/w + yaw 双环（外环角度 PID、内环 w PID）；
  *   - 质量/惯量/重力前馈（整车广义摩擦不再作为 PID 前馈）；
  *   - vx/vy 速度误差矢量：模长单 PID 出修正力模长，方向取速度误差方向；
@@ -18,7 +18,7 @@
  * 叠加后的水平合力再按 FVXY_MAX 做一次矢量限幅。
  */
 
-#include "appdrvlib_chassis_force_ctrl.h"
+#include "chassis_force_ctrl.h"
 
 #include <math.h>
 #include <string.h>
@@ -28,21 +28,15 @@
 #include "app.h" /* chassis_mode */
 #include "lib_math.h"
 
-/* 轮序（与 app_chassis 的 AppWheel_e / lib_chassis 一致）：LF/LB/RB/RF */
-#define CTRL_WHEEL_LF 0
-#define CTRL_WHEEL_LB 1
-#define CTRL_WHEEL_RB 2
-#define CTRL_WHEEL_RF 3
-
 /* 速度误差矢量的方向判定下限（避免 0/0；死区由 PID 的 VXY_DEADBAND 处理） */
 #define CTRL_VEL_DIR_EPS 1e-6f
 
 /*============================================
  *              PID / 前馈
  *============================================*/
-static void ControlUpdatePidDebug(AppDrvLibChassisForceCtrlInstance_s *inst)
+static void ControlUpdatePidDebug(ChassisForceCtrlInstance_s *inst)
 {
-    AppDrvLibChassisForceCtrlData_s *d = &inst->data;
+    ChassisForceCtrlData_s *d = &inst->data;
     d->pid_vxy_p = inst->pid_vxy.p_out;
     d->pid_vxy_i = inst->pid_vxy.i_out;
     d->pid_vxy_d = inst->pid_vxy.d_out;
@@ -54,7 +48,7 @@ static void ControlUpdatePidDebug(AppDrvLibChassisForceCtrlInstance_s *inst)
     d->pid_yaw_d = inst->pid_yaw_angle.d_out;
 }
 
-static void ControlPidInit(AppDrvLibChassisForceCtrlInstance_s *inst)
+static void ControlPidInit(ChassisForceCtrlInstance_s *inst)
 {
     const PID_Init_Config_s vxy_cfg = {
         .kp = APP_CHASSIS_VXY_KP,
@@ -110,16 +104,15 @@ static float ControlFfLpf(float target, float state, float rc, float dt_s)
 }
 
 /* 前馈复位：与旧 app_chassis 的 ChassisFeedforwardReset 行为一致 */
-static void ControlFfReset(AppDrvLibChassisForceCtrlInstance_s *inst,
-                           const AppDrvLibChassisEskfData_s *obs)
+static void ControlFfReset(ChassisForceCtrlInstance_s *inst, const ChassisFeedback_s *obs)
 {
-    AppDrvLibChassisForceCtrlData_s *d = &inst->data;
+    ChassisForceCtrlData_s *d = &inst->data;
 
     inst->ff_prev_vx_cmd = d->vx_cmd;
     inst->ff_prev_vy_cmd = d->vy_cmd;
     inst->ff_prev_w_cmd = d->w_cmd;
-    inst->ff_pitch_lpf = (obs != NULL) ? obs->control_pitch : 0.0f;
-    inst->ff_roll_lpf = (obs != NULL) ? obs->control_roll : 0.0f;
+    inst->ff_pitch_lpf = (obs != NULL) ? obs->pitch : 0.0f;
+    inst->ff_roll_lpf = (obs != NULL) ? obs->roll : 0.0f;
     inst->ff_ax_lpf = 0.0f;
     inst->ff_ay_lpf = 0.0f;
     inst->ff_alpha_lpf = 0.0f;
@@ -145,11 +138,9 @@ static void ControlFfReset(AppDrvLibChassisForceCtrlInstance_s *inst,
  *   Fy_ff = m*ay_cmd + m*g*sin(roll)
  *   Mz_ff = J*alpha_cmd
  * 整车广义平动/旋转摩擦前馈与整车摩擦模型参数均已移除。 */
-static void ControlFfUpdate(AppDrvLibChassisForceCtrlInstance_s *inst,
-                            const AppDrvLibChassisEskfData_s *obs,
-                            float yaw_delta_rad, float dt_s)
+static void ControlFfUpdate(ChassisForceCtrlInstance_s *inst, const ChassisFeedback_s *obs, float yaw_delta_rad, float dt_s)
 {
-    AppDrvLibChassisForceCtrlData_s *d = &inst->data;
+    ChassisForceCtrlData_s *d = &inst->data;
 
     if (dt_s <= 0.0f)
     {
@@ -161,8 +152,8 @@ static void ControlFfUpdate(AppDrvLibChassisForceCtrlInstance_s *inst,
         inst->ff_prev_vx_cmd = d->vx_cmd;
         inst->ff_prev_vy_cmd = d->vy_cmd;
         inst->ff_prev_w_cmd = d->w_cmd;
-        inst->ff_pitch_lpf = obs->control_pitch;
-        inst->ff_roll_lpf = obs->control_roll;
+        inst->ff_pitch_lpf = obs->pitch;
+        inst->ff_roll_lpf = obs->roll;
         inst->ff_primed = 1u;
     }
 
@@ -177,18 +168,16 @@ static void ControlFfUpdate(AppDrvLibChassisForceCtrlInstance_s *inst,
     const float accel = Lib_Math_Sqrt(ax_raw * ax_raw + ay_raw * ay_raw);
     const float limit = APP_CHASSIS_FF_ACC_MAX;
     const float scale = accel > limit ? limit / accel : 1.0f;
-    const float alpha_raw = Lib_Math_Clamp((d->w_cmd - inst->ff_prev_w_cmd) / dt_s,
-                                           -APP_CHASSIS_FF_ALPHA_MAX, APP_CHASSIS_FF_ALPHA_MAX);
+    const float alpha_raw = Lib_Math_Clamp((d->w_cmd - inst->ff_prev_w_cmd) / dt_s, -APP_CHASSIS_FF_ALPHA_MAX, APP_CHASSIS_FF_ALPHA_MAX);
 
     inst->ff_ax_lpf = ControlFfLpf(ax_raw * scale, prev_ax, APP_CHASSIS_FF_ACC_LPF_RC, dt_s);
     inst->ff_ay_lpf = ControlFfLpf(ay_raw * scale, prev_ay, APP_CHASSIS_FF_ACC_LPF_RC, dt_s);
     inst->ff_alpha_lpf = ControlFfLpf(alpha_raw, inst->ff_alpha_lpf, APP_CHASSIS_FF_ALPHA_LPF_RC, dt_s);
 
     /* 坡度：只信控制姿态有效时的准静态 pitch/roll；慢低通压掉加减速污染 */
-    const float pitch_target = (obs->control_att_valid != 0u) ? obs->control_pitch : 0.0f;
-    const float roll_target = (obs->control_att_valid != 0u) ? obs->control_roll : 0.0f;
-    if ((Lib_Math_Fabs(inst->ff_ax_lpf) < APP_CHASSIS_SLOPE_ACC_GATE) &&
-        (Lib_Math_Fabs(inst->ff_ay_lpf) < APP_CHASSIS_SLOPE_ACC_GATE))
+    const float pitch_target = (obs->att_valid != 0u) ? obs->pitch : 0.0f;
+    const float roll_target = (obs->att_valid != 0u) ? obs->roll : 0.0f;
+    if ((Lib_Math_Fabs(inst->ff_ax_lpf) < APP_CHASSIS_SLOPE_ACC_GATE) && (Lib_Math_Fabs(inst->ff_ay_lpf) < APP_CHASSIS_SLOPE_ACC_GATE))
     {
         inst->ff_pitch_lpf = ControlFfLpf(pitch_target, inst->ff_pitch_lpf, APP_CHASSIS_SLOPE_LPF_RC, dt_s);
         inst->ff_roll_lpf = ControlFfLpf(roll_target, inst->ff_roll_lpf, APP_CHASSIS_SLOPE_LPF_RC, dt_s);
@@ -220,14 +209,12 @@ static void ControlFfUpdate(AppDrvLibChassisForceCtrlInstance_s *inst,
 
 /* vx/vy 闭环：速度误差矢量 → 模长单 PID → 修正力矢量（方向与速度误差一致）。
  * 前馈矢量在 PID 外叠加；最后对水平合力做矢量限幅，避免超过执行能力。 */
-static void ControlForcePidUpdate(AppDrvLibChassisForceCtrlInstance_s *inst,
-                                  const AppDrvLibChassisEskfData_s *obs,
-                                  float dt_s)
+static void ControlForcePidUpdate(ChassisForceCtrlInstance_s *inst, const ChassisFeedback_s *obs, float dt_s)
 {
-    AppDrvLibChassisForceCtrlData_s *d = &inst->data;
+    ChassisForceCtrlData_s *d = &inst->data;
 
-    const float err_x = d->vx_cmd - obs->control_vx;
-    const float err_y = d->vy_cmd - obs->control_vy;
+    const float err_x = d->vx_cmd - obs->vx;
+    const float err_y = d->vy_cmd - obs->vy;
     const float err_mag = Lib_Math_Sqrt(err_x * err_x + err_y * err_y);
     d->vel_err_x = err_x;
     d->vel_err_y = err_y;
@@ -262,7 +249,7 @@ static void ControlForcePidUpdate(AppDrvLibChassisForceCtrlInstance_s *inst,
     d->wrench_fx = wrench_fx;
     d->wrench_fy = wrench_fy;
 
-    d->wrench_mz = LibPIDCalculate(&inst->pid_w, d->w_cmd, obs->control_w, d->ff_mz, dt_s);
+    d->wrench_mz = LibPIDCalculate(&inst->pid_w, d->w_cmd, obs->w, d->ff_mz, dt_s);
 }
 
 /* 力分配用每轮法向支持力：静态支持力 + 加速度载荷转移。
@@ -272,29 +259,28 @@ static void ControlForcePidUpdate(AppDrvLibChassisForceCtrlInstance_s *inst,
  *             的 4 轮公式一致；质心高度用 CHASSIS_CG_HEIGHT，轴距/轮距由几何取）。
  *   归一后直接用于摩擦圆。轮速置信度仅用于融合，掉线仍由控制入口拦截。
  * 某轮 N_i=0 时 分配器摩擦圆闭合，该轮只能出 0 力（这是有意的）。 */
-static void ControlNormalForceUpdate(AppDrvLibChassisForceCtrlInstance_s *inst,
-                                     const AppDrvLibChassisEskfData_s *obs)
+static void ControlNormalForceUpdate(ChassisForceCtrlInstance_s *inst, const ChassisFeedback_s *obs)
 {
-    AppDrvLibChassisForceCtrlData_s *d = &inst->data;
-    float base[APP_DRVLIB_CHASSIS_FORCE_CTRL_WHEEL_NUM];
+    ChassisForceCtrlData_s *d = &inst->data;
+    float base[APP_WHEEL_NUM];
     float base_sum = 0.0f;
 
-    if (obs->support_valid != 0u)
+    if (obs->fused->support_valid != 0u)
     {
-        for (uint8_t i = 0u; i < (uint8_t)APP_DRVLIB_CHASSIS_FORCE_CTRL_WHEEL_NUM; i++)
+        for (uint8_t i = 0u; i < (uint8_t)APP_WHEEL_NUM; i++)
         {
-            base[i] = obs->fn_static[i];
+            base[i] = obs->fused->fn_static[i];
         }
     }
     else
     {
-        base[CTRL_WHEEL_LF] = APP_CHASSIS_MASS_LF * APP_CHASSIS_GRAVITY;
-        base[CTRL_WHEEL_LB] = APP_CHASSIS_MASS_LB * APP_CHASSIS_GRAVITY;
-        base[CTRL_WHEEL_RB] = APP_CHASSIS_MASS_RB * APP_CHASSIS_GRAVITY;
-        base[CTRL_WHEEL_RF] = APP_CHASSIS_MASS_RF * APP_CHASSIS_GRAVITY;
+        base[APP_WHEEL_LF] = APP_CHASSIS_MASS_LF * APP_CHASSIS_GRAVITY;
+        base[APP_WHEEL_LB] = APP_CHASSIS_MASS_LB * APP_CHASSIS_GRAVITY;
+        base[APP_WHEEL_RB] = APP_CHASSIS_MASS_RB * APP_CHASSIS_GRAVITY;
+        base[APP_WHEEL_RF] = APP_CHASSIS_MASS_RF * APP_CHASSIS_GRAVITY;
     }
 
-    for (uint8_t i = 0u; i < (uint8_t)APP_DRVLIB_CHASSIS_FORCE_CTRL_WHEEL_NUM; i++)
+    for (uint8_t i = 0u; i < (uint8_t)APP_WHEEL_NUM; i++)
     {
         if (!(base[i] > 0.0f))
         {
@@ -305,26 +291,26 @@ static void ControlNormalForceUpdate(AppDrvLibChassisForceCtrlInstance_s *inst,
     if (base_sum <= 1e-3f)
     {
         /* 称重全 0/无效：退回名义质量分布，保证摩擦圆不会全闭 */
-        base[CTRL_WHEEL_LF] = APP_CHASSIS_MASS_LF * APP_CHASSIS_GRAVITY;
-        base[CTRL_WHEEL_LB] = APP_CHASSIS_MASS_LB * APP_CHASSIS_GRAVITY;
-        base[CTRL_WHEEL_RB] = APP_CHASSIS_MASS_RB * APP_CHASSIS_GRAVITY;
-        base[CTRL_WHEEL_RF] = APP_CHASSIS_MASS_RF * APP_CHASSIS_GRAVITY;
+        base[APP_WHEEL_LF] = APP_CHASSIS_MASS_LF * APP_CHASSIS_GRAVITY;
+        base[APP_WHEEL_LB] = APP_CHASSIS_MASS_LB * APP_CHASSIS_GRAVITY;
+        base[APP_WHEEL_RB] = APP_CHASSIS_MASS_RB * APP_CHASSIS_GRAVITY;
+        base[APP_WHEEL_RF] = APP_CHASSIS_MASS_RF * APP_CHASSIS_GRAVITY;
         base_sum = 0.0f;
-        for (uint8_t i = 0u; i < (uint8_t)APP_DRVLIB_CHASSIS_FORCE_CTRL_WHEEL_NUM; i++)
+        for (uint8_t i = 0u; i < (uint8_t)APP_WHEEL_NUM; i++)
         {
             base_sum += base[i];
         }
     }
 
-    float fn[APP_DRVLIB_CHASSIS_FORCE_CTRL_WHEEL_NUM];
-    for (uint8_t i = 0u; i < (uint8_t)APP_DRVLIB_CHASSIS_FORCE_CTRL_WHEEL_NUM; i++)
+    float fn[APP_WHEEL_NUM];
+    for (uint8_t i = 0u; i < (uint8_t)APP_WHEEL_NUM; i++)
     {
         fn[i] = base[i];
     }
 
 #if (APP_CHASSIS_ALLOC_LOAD_TRANSFER != 0u)
-    float ax = obs->acc_filt[0];
-    float ay = obs->acc_filt[1];
+    float ax = obs->fused->acc_filt[0];
+    float ay = obs->fused->acc_filt[1];
     if (!isfinite(ax))
     {
         ax = 0.0f;
@@ -342,15 +328,15 @@ static void ControlNormalForceUpdate(AppDrvLibChassisForceCtrlInstance_s *inst,
     {
         const float df_lon = APP_CHASSIS_MASS_ALL * ax * CHASSIS_CG_HEIGHT / (2.0f * wheelbase);
         const float df_lat = APP_CHASSIS_MASS_ALL * ay * CHASSIS_CG_HEIGHT / (2.0f * track);
-        fn[CTRL_WHEEL_LF] = base[CTRL_WHEEL_LF] - df_lon - df_lat;
-        fn[CTRL_WHEEL_LB] = base[CTRL_WHEEL_LB] + df_lon - df_lat;
-        fn[CTRL_WHEEL_RB] = base[CTRL_WHEEL_RB] + df_lon + df_lat;
-        fn[CTRL_WHEEL_RF] = base[CTRL_WHEEL_RF] - df_lon + df_lat;
+        fn[APP_WHEEL_LF] = base[APP_WHEEL_LF] - df_lon - df_lat;
+        fn[APP_WHEEL_LB] = base[APP_WHEEL_LB] + df_lon - df_lat;
+        fn[APP_WHEEL_RB] = base[APP_WHEEL_RB] + df_lon + df_lat;
+        fn[APP_WHEEL_RF] = base[APP_WHEEL_RF] - df_lon + df_lat;
     }
 #endif
 
     float sum = 0.0f;
-    for (uint8_t i = 0u; i < (uint8_t)APP_DRVLIB_CHASSIS_FORCE_CTRL_WHEEL_NUM; i++)
+    for (uint8_t i = 0u; i < (uint8_t)APP_WHEEL_NUM; i++)
     {
         if (!(fn[i] > 0.0f))
         {
@@ -361,16 +347,16 @@ static void ControlNormalForceUpdate(AppDrvLibChassisForceCtrlInstance_s *inst,
     if (sum > 1e-3f)
     {
         const float k = base_sum / sum;
-        for (uint8_t i = 0u; i < (uint8_t)APP_DRVLIB_CHASSIS_FORCE_CTRL_WHEEL_NUM; i++)
+        for (uint8_t i = 0u; i < (uint8_t)APP_WHEEL_NUM; i++)
         {
             fn[i] *= k;
         }
     }
 
-    for (uint8_t i = 0u; i < (uint8_t)APP_DRVLIB_CHASSIS_FORCE_CTRL_WHEEL_NUM; i++)
+    for (uint8_t i = 0u; i < (uint8_t)APP_WHEEL_NUM; i++)
     {
         d->normal_force[i] = fn[i];
-        d->friction_radius[i] = inst->mu * d->normal_force[i];
+        d->friction_radius[i] = APP_CHASSIS_ALLOC_MU * d->normal_force[i];
         if (!(d->friction_radius[i] >= 0.0f))
         {
             d->friction_radius[i] = 0.0f;
@@ -381,34 +367,25 @@ static void ControlNormalForceUpdate(AppDrvLibChassisForceCtrlInstance_s *inst,
 /*============================================
  *              对外接口
  *============================================*/
-int8_t AppDrvLibChassisForceCtrlInit(AppDrvLibChassisForceCtrlInstance_s *inst,
-                                     const AppDrvLibChassisForceCtrlConfig_s *cfg)
+int8_t ChassisForceCtrlInit(ChassisForceCtrlInstance_s *inst)
 {
-    if (inst == NULL || cfg == NULL)
-    {
+    if (inst == NULL || !(APP_CHASSIS_ALLOC_MU > 0.0f))
         return -1;
-    }
-    if (!(cfg->mu > 0.0f))
-    {
-        return -1;
-    }
 
     memset(inst, 0, sizeof(*inst));
-    inst->mu = cfg->mu;
     inst->last_mode = (uint8_t)CHASSIS_MODE_STOP;
 
     ControlPidInit(inst);
     return 0;
 }
 
-void AppDrvLibChassisForceCtrlStop(AppDrvLibChassisForceCtrlInstance_s *inst,
-                                   const AppDrvLibChassisEskfData_s *obs)
+void ChassisForceCtrlStop(ChassisForceCtrlInstance_s *inst, const ChassisFeedback_s *obs)
 {
     if (inst == NULL)
     {
         return;
     }
-    AppDrvLibChassisForceCtrlData_s *data = &inst->data;
+    ChassisForceCtrlData_s *data = &inst->data;
     data->cmd_valid = 0u;
     data->force_run = 0u;
     data->vx_cmd = data->vy_cmd = data->w_cmd = 0.0f;
@@ -422,7 +399,7 @@ void AppDrvLibChassisForceCtrlStop(AppDrvLibChassisForceCtrlInstance_s *inst,
     ControlUpdatePidDebug(inst);
 }
 
-static void ControlApplyWheelSpeedLimit(AppDrvLibChassisForceCtrlData_s *data)
+static void ControlApplyWheelSpeedLimit(ChassisForceCtrlData_s *data)
 {
     const float rated = CHASSIS_WHEEL_RADIUS * CHASSIS_WHEEL_RATED_RADPS;
     const float speed = Lib_Math_Sqrt(data->vx_cmd * data->vx_cmd + data->vy_cmd * data->vy_cmd);
@@ -438,16 +415,14 @@ static void ControlApplyWheelSpeedLimit(AppDrvLibChassisForceCtrlData_s *data)
     data->w_cmd = Lib_Math_Clamp(data->w_cmd, -yaw_limit, yaw_limit);
 }
 
-void AppDrvLibChassisForceCtrlUpdateCommands(AppDrvLibChassisForceCtrlInstance_s *inst,
-                                             const AppDrvLibChassisForceCtrlInput_s *in,
-                                             float dt_s)
+void ChassisForceCtrlUpdateCommands(ChassisForceCtrlInstance_s *inst, const ChassisForceCtrlInput_s *in, float dt_s)
 {
     if (inst == NULL || in == NULL)
     {
         return;
     }
 
-    AppDrvLibChassisForceCtrlData_s *d = &inst->data;
+    ChassisForceCtrlData_s *d = &inst->data;
     d->cmd_valid = 0u;
     d->vx_cmd = 0.0f;
     d->vy_cmd = 0.0f;
@@ -468,9 +443,8 @@ void AppDrvLibChassisForceCtrlUpdateCommands(AppDrvLibChassisForceCtrlInstance_s
         inst->last_mode = effective_mode;
     }
 
-    if ((link_ok == 0u) || (mode == CHASSIS_MODE_STOP) || mode > CHASSIS_MODE_FREE ||
-        !isfinite(dt_s) || dt_s <= 0.0f || !isfinite(in->theta) || !isfinite(in->vx) ||
-        !isfinite(in->vy) || !isfinite(in->w) || !isfinite(in->yaw_delta_rad))
+    if ((link_ok == 0u) || (mode == CHASSIS_MODE_STOP) || mode > CHASSIS_MODE_FREE || !isfinite(dt_s) || dt_s <= 0.0f || !isfinite(in->theta) ||
+        !isfinite(in->vx) || !isfinite(in->vy) || !isfinite(in->w) || !isfinite(in->yaw_delta_rad))
     {
         LibPIDReset(&inst->pid_yaw_angle);
         return;
@@ -524,21 +498,18 @@ void AppDrvLibChassisForceCtrlUpdateCommands(AppDrvLibChassisForceCtrlInstance_s
     d->cmd_valid = 1u;
 }
 
-void AppDrvLibChassisForceCtrlUpdateForce(AppDrvLibChassisForceCtrlInstance_s *inst,
-                                          const AppDrvLibChassisForceCtrlInput_s *in,
-                                          const AppDrvLibChassisEskfData_s *obs,
-                                          float dt_s)
+void ChassisForceCtrlUpdateForce(ChassisForceCtrlInstance_s *inst, const ChassisForceCtrlInput_s *in, const ChassisFeedback_s *obs, float dt_s)
 {
     if (inst == NULL || in == NULL || obs == NULL)
     {
         return;
     }
 
-    AppDrvLibChassisForceCtrlData_s *d = &inst->data;
+    ChassisForceCtrlData_s *d = &inst->data;
 
-    d->vx_fb = obs->control_vx;
-    d->vy_fb = obs->control_vy;
-    d->w_fb = obs->control_w;
+    d->vx_fb = obs->vx;
+    d->vy_fb = obs->vy;
+    d->w_fb = obs->w;
 
     /* 法向力不依赖力控是否 block：始终按观测算，VOFA 能看到实际摩擦圆 */
     ControlNormalForceUpdate(inst, obs);
@@ -565,21 +536,11 @@ void AppDrvLibChassisForceCtrlUpdateForce(AppDrvLibChassisForceCtrlInstance_s *i
 
     if (block != 0u)
     {
-        AppDrvLibChassisForceCtrlStop(inst, obs);
+        ChassisForceCtrlStop(inst, obs);
         return;
     }
 
     ControlFfUpdate(inst, obs, in->yaw_delta_rad, dt_s);
     ControlForcePidUpdate(inst, obs, dt_s);
     ControlUpdatePidDebug(inst);
-}
-
-const AppDrvLibChassisForceCtrlData_s *AppDrvLibChassisForceCtrlGetData(
-    const AppDrvLibChassisForceCtrlInstance_s *inst)
-{
-    if (inst == NULL)
-    {
-        return NULL;
-    }
-    return &inst->data;
 }

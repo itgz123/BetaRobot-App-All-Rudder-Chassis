@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """分析 10 维底盘 ESKF 的 64 通道 VOFA 记录。
 
-通道布局见 app_chassis.c 的 ChassisVofaEstimateSend / appdrvlib README：
+通道布局见 app_chassis.c 的 ChassisVofaEstimateSend / lib/README.md：
   方案 A = 10 维 ESKF，方案 B = BMI088 ESKF 姿态 + IMU w + 轮速正解 vx/vy。
 
 用法：
@@ -690,7 +690,7 @@ def main() -> int:
         L.append(f"没有 c < {args.low_conf} 的事件。")
     if any_invalid:
         L.append("")
-        L.append("> ⚠ **无效轮与置信度**：以下轮在轨迹里 `wheel_valid=0`；旧 appdrvlib 对无效轮不接置信度量测，")
+        L.append("> ⚠ **无效轮与置信度**：以下轮在轨迹里 `wheel_valid=0`；旧版观测器 对无效轮不接置信度量测，")
         L.append("> 过程恢复会把置信度拉回 1（新 lib_chassis_eskf 已改为输出 conf=0；Fn_static 由 4 个称重输入，动态=static×conf）：")
         for i, w in enumerate(WHEELS):
             frac = 100.0 * np.mean(valid_wheels[:, i])
@@ -750,7 +750,7 @@ def main() -> int:
     L.append("")
     L.append("## 附：64 通道映射")
     L.append("")
-    L.append("见 `appdrvlib/README.md` 或 `app_chassis.c` 的 `ChassisVofaEstimateSend` 注释。")
+    L.append("见 `lib/README.md` 或 `app_chassis.c` 的 `ChassisVofaEstimateSend` 注释。")
     L.append("")
 
     report_path = os.path.join(out_dir, "report.md")

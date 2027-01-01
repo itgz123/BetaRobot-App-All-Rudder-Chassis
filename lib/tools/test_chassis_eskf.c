@@ -1,6 +1,6 @@
 /**
  * @file test_chassis_eskf.c
- * @brief appdrvlib_chassis_eskf PC 端仿真（全舵 4 轮 + 6 轴 IMU + 单轮打滑）
+ * @brief lib_chassis_eskf PC 端仿真（全舵 4 轮 + 6 轴 IMU + 单轮打滑）
  *
  * 目的：用真值轨迹驱动真实 C 模块，验证
  *   - 10 维 ESKF 的符号/线性化（姿态、速度、w、置信度）；
@@ -23,7 +23,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "appdrvlib_chassis_eskf.h"
+#include "chassis_eskf_config.h"
 #include "lib_chassis.h"
 
 #define SIM_DT 0.002f
@@ -226,16 +226,12 @@ int main(int argc, char **argv)
     LibChassisState_s state = {0};
 
     /* 观测器 */
-    APP_DRVLIB_CHASSIS_ESKF_INSTANCE_DEF(sim_eskf);
-    AppDrvLibChassisEskfConfig_s cfg;
-    AppDrvLibChassisEskfDefaultConfig(&cfg);
-    cfg.half_len_m = SIM_HALF_LEN;
-    cfg.half_width_m = SIM_HALF_WIDTH;
-    cfg.wheel_radius_m = SIM_WHEEL_R;
+    LIB_CHASSIS_ESKF_INSTANCE_DEF(sim_eskf, 4, 4);
+    LibChassisEskfConfig_s cfg = ChassisEskfConfig(&kin_cfg);
     cfg.gravity_mps2 = SIM_G;
-    if (AppDrvLibChassisEskfInit(&sim_eskf, &cfg) != 0)
+    if (LibChassisEskfInit(&sim_eskf, &cfg) != 0)
     {
-        fprintf(stderr, "AppDrvLibChassisEskfInit failed\n");
+        fprintf(stderr, "LibChassisEskfInit failed\n");
         return 1;
     }
 
@@ -266,9 +262,9 @@ int main(int argc, char **argv)
         memset(&ref, 0, sizeof(ref));
         LibChassisInverse(&kin, twist, &ref);
 
-        float steer_noisy[APP_DRVLIB_CHASSIS_ESKF_WHEEL_NUM] = {0};
-        float wheel_noisy[APP_DRVLIB_CHASSIS_ESKF_WHEEL_NUM] = {0};
-        for (uint8_t i = 0u; i < APP_DRVLIB_CHASSIS_ESKF_WHEEL_NUM; i++)
+        float steer_noisy[4u] = {0};
+        float wheel_noisy[4u] = {0};
+        for (uint8_t i = 0u; i < 4u; i++)
         {
             steer_noisy[i] = ref.steer_target[i] + 0.0005f * RandN();
             wheel_noisy[i] = ref.wheel_speed[i] * wheel_scale + 0.01f * RandN();
@@ -281,35 +277,16 @@ int main(int argc, char **argv)
         vector3_t fwd = {0};
         const int fwd_ok = (LibChassisForward(&kin, &state, &fwd) == 0) ? 1 : 0;
 
-        AppDrvLibChassisEskfInput_s in;
-        memset(&in, 0, sizeof(in));
-        for (uint8_t i = 0u; i < 3u; i++)
-        {
-            in.gyro[i] = gyro[i];
-            in.acc[i] = acc[i];
-        }
-        in.imu_valid = 1u;
-        in.tilt_meas_ok = tilt_ok;
-        in.r_inflate = 1.0f;
-        for (uint8_t i = 0u; i < APP_DRVLIB_CHASSIS_ESKF_WHEEL_NUM; i++)
-        {
-            in.steer_angle[i] = steer_noisy[i];
-            in.wheel_speed[i] = wheel_noisy[i];
-            in.wheel_valid[i] = 1u;
-        }
-        in.fwd_vx = fwd.x;
-        in.fwd_vy = fwd.y;
-        in.fwd_w = fwd.z;
-        in.fwd_valid = (uint8_t)fwd_ok;
-        /* 模拟 4 个称重传感器实测静态支持力：动态值 = 此值 × ESKF conf */
-        in.fn_static_valid = 1u;
-        for (uint8_t i = 0u; i < 4u; i++)
-            in.fn_static[i] = 34.0f;
-        in.has_q_seed = 1u;
-        in.q_seed = q_truth;
+        LibImuPreproc_Output_s imu = {.valid = 1u, .fresh = 1u, .tilt_meas_ok = tilt_ok, .r_inflate = 1.0f, .dt = SIM_DT};
+        memcpy(imu.gyro, gyro, sizeof(imu.gyro));
+        memcpy(imu.acc, acc, sizeof(imu.acc));
+        const uint8_t valid[4] = {1, 1, 1, 1};
+        const float fn[4] = {34, 34, 34, 34};
+        const LibChassisEskfInput_s in = {.imu = &imu, .chassis_state = &state, .wheel_valid = valid,
+            .fn_static = fn, .fn_static_valid = 1u, .has_q_seed = 1u, .q_seed = q_truth};
 
-        AppDrvLibChassisEskfUpdate(&sim_eskf, &in, SIM_DT);
-        const AppDrvLibChassisEskfData_s obs = AppDrvLibChassisEskfGetData(&sim_eskf);
+        LibChassisEskfUpdate(&sim_eskf, &in, SIM_DT);
+        const LibChassisEskfData_s obs = LibChassisEskfGetData(&sim_eskf);
 
         /* ---- 64 通道 VOFA 帧（与 app_chassis.c 的 ChassisVofaEstimateSend 对应） ---- */
         float ch[65];
@@ -336,9 +313,9 @@ int main(int argc, char **argv)
             flags |= 1u << 0;
         if (obs.seeded)
             flags |= 1u << 1;
-        if (in.imu_valid)
+        if (imu.valid)
             flags |= 1u << 2;
-        if (obs.fwd_valid)
+        if (fwd_ok)
             flags |= 1u << 3;
         if (obs.acc_gate_on)
             flags |= 1u << 4;
@@ -364,21 +341,21 @@ int main(int argc, char **argv)
             ch[36 + i] = state.steer_angle[i];
             ch[40 + i] = obs.fn_static[i];
             ch[44 + i] = obs.fn_dynamic[i];
-            ch[48 + i] = obs.p_diag[APP_DRVLIB_CHASSIS_ESKF_IDX_C_LF + i];
+            ch[48 + i] = obs.p_diag[LIB_CHASSIS_ESKF_IDX_C(i)];
         }
-        ch[52] = obs.p_diag[APP_DRVLIB_CHASSIS_ESKF_IDX_THETA_X];
-        ch[53] = obs.p_diag[APP_DRVLIB_CHASSIS_ESKF_IDX_THETA_Y];
-        ch[54] = obs.p_diag[APP_DRVLIB_CHASSIS_ESKF_IDX_THETA_Z];
-        ch[55] = obs.p_diag[APP_DRVLIB_CHASSIS_ESKF_IDX_VX];
-        ch[56] = obs.p_diag[APP_DRVLIB_CHASSIS_ESKF_IDX_VY];
-        ch[57] = obs.p_diag[APP_DRVLIB_CHASSIS_ESKF_IDX_W];
+        ch[52] = obs.p_diag[LIB_CHASSIS_ESKF_IDX_THETA_X];
+        ch[53] = obs.p_diag[LIB_CHASSIS_ESKF_IDX_THETA_Y];
+        ch[54] = obs.p_diag[LIB_CHASSIS_ESKF_IDX_THETA_Z];
+        ch[55] = obs.p_diag[LIB_CHASSIS_ESKF_IDX_VX];
+        ch[56] = obs.p_diag[LIB_CHASSIS_ESKF_IDX_VY];
+        ch[57] = obs.p_diag[LIB_CHASSIS_ESKF_IDX_W];
         ch[58] = gyro[0];
         ch[59] = gyro[1];
         ch[60] = gyro[2];
         ch[61] = acc[0];
         ch[62] = acc[1];
         ch[63] = acc[2];
-        ch[64] = in.r_inflate;
+        ch[64] = imu.r_inflate;
 
         const uint64_t t_us = (uint64_t)(t * 1.0e6f + 0.5f);
         WriteVofaRow(fv, t_us, ch);
@@ -452,28 +429,23 @@ int main(int argc, char **argv)
         fail = 1;
     }
 
-    /* 适配层无效轮：conf 必须置 0、Fn_dynamic 必须为 0，且其余 3 舵轮仍能正解 */
+    /* 无效轮：conf 必须置 0、Fn_dynamic 必须为 0，且其余 3 舵轮仍能正解 */
     {
-        AppDrvLibChassisEskfInput_s iv;
-        memset(&iv, 0, sizeof(iv));
-        iv.imu_valid = 1u;
-        iv.tilt_meas_ok = 1u;
-        iv.r_inflate = 1.0f;
-        iv.acc[2] = SIM_G;
-        iv.fn_static_valid = 1u;
-        for (int i = 0; i < 4; i++)
-        {
-            iv.wheel_valid[i] = (uint8_t)(i == 0 ? 0u : 1u);
-            iv.fn_static[i] = 34.0f;
-        }
+        const LibImuPreproc_Output_s imu = {.valid = 1u, .fresh = 1u, .tilt_meas_ok = 1u, .r_inflate = 1.0f,
+            .dt = SIM_DT, .acc = {0, 0, SIM_G}};
+        const LibChassisState_s rest = {0};
+        const uint8_t valid[4] = {0, 1, 1, 1};
+        const float fn[4] = {34, 34, 34, 34};
+        const LibChassisEskfInput_s iv = {.imu = &imu, .chassis_state = &rest, .wheel_valid = valid,
+            .fn_static = fn, .fn_static_valid = 1u};
         for (int k = 0; k < 5; k++)
-            AppDrvLibChassisEskfUpdate(&sim_eskf, &iv, SIM_DT);
-        const AppDrvLibChassisEskfData_s od = AppDrvLibChassisEskfGetData(&sim_eskf);
+            LibChassisEskfUpdate(&sim_eskf, &iv, SIM_DT);
+        const LibChassisEskfData_s od = LibChassisEskfGetData(&sim_eskf);
         if ((od.wheel_valid[0] != 0u) || (od.conf[0] != 0.0f) || (od.fn_static[0] < 33.9f) ||
-            (od.fn_dynamic[0] != 0.0f) || (od.fwd_est_valid == 0u))
+            (od.fn_dynamic[0] != 0.0f) || (od.fwd_valid == 0u))
         {
-            printf("FAIL: invalid LF adapter: wv0=%u conf0=%.3f fn_static0=%.3f fn_dyn0=%.3f fwd_est_valid=%u\n",
-                   od.wheel_valid[0], od.conf[0], od.fn_static[0], od.fn_dynamic[0], od.fwd_est_valid);
+            printf("FAIL: invalid LF: wv0=%u conf0=%.3f fn_static0=%.3f fn_dyn0=%.3f fwd_valid=%u\n",
+                   od.wheel_valid[0], od.conf[0], od.fn_static[0], od.fn_dynamic[0], od.fwd_valid);
             fail = 1;
         }
     }

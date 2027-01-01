@@ -1,5 +1,5 @@
 #include "wheel_id.h"
-#include "wheel_force_observer.h"
+#include "wheel_id_parameter.h"
 #include "wheel_availability.h"
 #include "robot_def.h"
 #include <assert.h>
@@ -41,7 +41,7 @@ static void TestWheelDynamics(void)
 {
     for (unsigned i = 0; i < APP_WHEEL_NUM; ++i)
     {
-        const WheelIdParameter *p = &wheel_id_parameters[i];
+        const LibMotorDynamicsConfig_s *p = &wheel_id_parameters[i];
         assert(WheelFrictionTorqueNm(i, 0.0f) == 0.0f);
         for (int sign = -1; sign <= 1; sign += 2)
         {
@@ -54,9 +54,9 @@ static void TestWheelDynamics(void)
             const float loss = sign * (fc + b1 * edge + b2 * (50.0f - edge));
             const float ff = WheelDriveFeedforwardNm(i, omega, 0, 0, 0, 0.05f, -sign, 0, 0);
             assert(fabsf(ff - (loss - sign * 20.0f * p->inertia)) < 1e-6f);
-            WheelForceObserver observer = {0};
+            LibMotorLoadObserver_s observer = {0};
             for (uint64_t t = 2000; t <= 100000; t += 2000)
-                WheelForceObserve(&observer, i, t, t, omega, loss, 0.05f);
+                LibMotorDynamicsObserve(&observer, &wheel_id_parameters[i], &wheel_load_filter, t, t, omega, loss, 0.05f);
             assert(observer.valid && fabsf(observer.force_n) < 1e-5f);
         }
     }
@@ -66,13 +66,13 @@ static void TestWheelAvailability(void)
 {
     for (int sign = -1; sign <= 1; sign += 2)
     {
-        WheelForceObserver f = {0};
+        LibMotorLoadObserver_s f = {0};
         WheelAvailability a = {0};
         const float omega = sign * 20.0f;
         const float loss = WheelFrictionTorqueNm(0, omega);
         for (uint64_t t = 2000; t <= 62000; t += 2000)
         {
-            WheelForceObserve(&f, 0, t, t, omega, loss, 0.05f);
+            LibMotorDynamicsObserve(&f, &wheel_id_parameters[0], &wheel_load_filter, t, t, omega, loss, 0.05f);
             WheelAvailabilityObserve(&a, &f, 0.05f, (float)sign, true);
             assert(a.valid == (t == 62000) && a.q == 1.0f && a.weight == 1.0f);
         }
@@ -107,7 +107,7 @@ static void TestWheelAvailability(void)
         assert(!a.valid && !a.timestamp_us);
         WheelAvailabilityObserve(&a, &f, 0.05f, 0.0f, true);
         assert(a.valid && a.q == 0.0f);
-        WheelForceObserve(&f, 0, f.timestamp_us + 21000, f.timestamp_us, omega, loss, 0.05f);
+        LibMotorDynamicsObserve(&f, &wheel_id_parameters[0], &wheel_load_filter, f.timestamp_us + 21000, f.timestamp_us, omega, loss, 0.05f);
         WheelAvailabilityObserve(&a, &f, 0.05f, 0.0f, true);
         assert(!a.valid && a.q == 1.0f && a.weight == 1.0f);
     }
@@ -115,13 +115,13 @@ static void TestWheelAvailability(void)
 
 static void TestBidirectionalAvailability(void)
 {
-    WheelForceObserver f[4] = {0};
+    LibMotorLoadObserver_s f[4] = {0};
     WheelAvailability a[4] = {0};
     // 同一车速下，LF 欠速、RB 超速。另两轮速度一致，正反舵向均可作参考。
     const float speed[4] = {5.0f, -20.0f, 35.0f, 20.0f};
     for (unsigned i = 0; i < 4; ++i)
     {
-        f[i] = (WheelForceObserver){.timestamp_us = 1000, .omega_radps = speed[i], .valid = true};
+        f[i] = (LibMotorLoadObserver_s){.timestamp_us = 1000, .omega_radps = speed[i], .valid = true};
         WheelAvailabilityObserve(&a[i], &f[i], 0.05f, i == 1 ? -1.0f : 1.0f, true);
     }
     assert(WheelAvailabilityCompare(a, f) == 1.0f);
@@ -155,7 +155,7 @@ static void TestBidirectionalAvailability(void)
 
 static void TestFastSpin(void)
 {
-    WheelForceObserver f[4] = {0};
+    LibMotorLoadObserver_s f[4] = {0};
     WheelAvailability w[4] = {0};
     for (unsigned i = 0; i < 4; ++i)
         w[i].valid = true;
@@ -181,7 +181,7 @@ static void TestFastSpin(void)
 static void TestLoadedPeerSpin(void)
 {
     // 正向上坡1，约 45.104 s。前轮带载但速度不一致，两个后轮正反舵向空转。
-    WheelForceObserver f[4] = {0};
+    LibMotorLoadObserver_s f[4] = {0};
     WheelAvailability w[4] = {0};
     const float force[] = {-36.5f, -0.3f, 1.37f, 47.1f};
     const float r[] = {0.084f, 2.15f, 1.89f, 0.16f};

@@ -89,7 +89,7 @@
 #define IMU_TILT_ABNORMAL_RAD DEG_TO_RAD(IMU_TILT_ABNORMAL_DEG)
 
 /*============================================
- *              10 维底盘 ESKF（appdrvlib）
+ *              10 维底盘 ESKF（lib_chassis_eskf）
  *============================================*/
 /* 接入控制的观测源选择：
  *   0 = IMU 6 状态独立观测（BMI088 姿态/陀螺）+ 轮速独立正解 vx/vy；
@@ -101,7 +101,7 @@
 /* 反馈新鲜度窗口：舵轮/轮向反馈超过此值，本拍该轮不参与观测器（正解也判无效）。 */
 #define APP_CHASSIS_OBS_FEEDBACK_TIMEOUT_US 100000u
 
-/* ESKF 噪声（单位见 appdrvlib_chassis_eskf.h）。q_* 越大越信 IMU/机动，
+/* ESKF 噪声（单位见 lib_chassis_eskf.h）。q_* 越大越信 IMU/机动，
  * r_* 越大越不信对应量测；初值先按现有 BMI088 ESKF 默认门限取。 */
 #define APP_CHASSIS_ESKF_Q_ATT 1.0e-5f           // rad²/s
 #define APP_CHASSIS_ESKF_Q_V 2.5e-3f             // (m/s)²/s
@@ -428,7 +428,7 @@
 #define APP_CHASSIS_WHEEL_ID_VEL_KI 0.4f     // 速度环积分增益 (N·m/rad)
 #define APP_CHASSIS_WHEEL_ID_DT_MAX_S 0.004f // PID 计算步长上限 (s)
 
-/* 各轮惯量、摩擦和过零速度尺度见 app_chassis/wheel_id_parameter.h。 */
+/* 各轮惯量、摩擦和过零速度尺度见 lib/wheel_id_parameter.h。 */
 /* 架空试验保护。 */
 #define APP_CHASSIS_WHEEL_ID_SETTLE_US 1000000u   // 启动静置时间 (μs)
 #define APP_CHASSIS_WHEEL_ID_START_SPEED_MAX 0.5f // 静置结束允许的轮速上限 (rad/s)
@@ -470,7 +470,7 @@
 
 /* 分配器能力/输出宏：
  *   COMPUTE_MIN_NORM = 每拍计算最小范数分解（lib_chassis 的 (J⁺)ᵀ·W）
- *   COMPUTE_SOCP     = 力控有效时每个 500Hz 底盘拍计算 lib/lib_chassis_torque_alloc
+ *   COMPUTE_SOCP     = 力控有效时每个 500Hz 底盘拍计算 BetaRobot/lib/lib_chassis_torque_alloc
  *                      （内部调用仓库 BetaRobot/lib/lib_ipm 的通用原对偶内点法）
  *                      联合目标加按需固定比例重分配，或三级字典序 SOCP，含摩擦圆、
  *                      轮端力矩上限和功率上限；静态工作区、无堆依赖

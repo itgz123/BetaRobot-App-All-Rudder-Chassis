@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# test_chassis_eskf.sh — appdrvlib_chassis_eskf 主机端仿真 + 自检
+# test_chassis_eskf.sh — lib_chassis_eskf 主机端仿真 + 自检
 #
 # 用法：./test_chassis_eskf.sh [输出目录] [轮速尺度，默认 1.0]
 # 产物：输出目录/vofa_sim.csv（64ch 观测器帧）、truth_sim.csv（真值）
@@ -13,14 +13,16 @@ WHEEL_SCALE=${2:-1.0}
 mkdir -p "$OUT_DIR" || exit 1
 BIN="$OUT_DIR/test_chassis_eskf"
 
+stub=$(mktemp -d) || exit 1
+trap 'rm -f "$stub/bsp_map.h" "$stub/drv_bmi088.h"; rmdir "$stub"' EXIT
+touch "$stub/bsp_map.h" "$stub/drv_bmi088.h"
 lib=../../BetaRobot/lib
 flags=(
-    -O2 -Wall -Wextra -std=c11 -DLIB_ESKF_USED -DAPP_DRVLIB_CHASSIS_ESKF_HOST_TEST
+    -O2 -Wall -Wextra -std=c11 -DLIB_ESKF_USED -I"$stub" -I../.. -I../../app_chassis
     -I.. -I"$lib/lib_math" -I"$lib/lib_kf" -I"$lib/lib_kf/lib_eskf"
     -I"$lib/lib_chassis" -I"$lib/lib_chassis_eskf" -I"$lib/lib_imu_preproc"
 )
 sources=(
-    ../appdrvlib_chassis_eskf.c
     "$lib/lib_kf/lib_eskf/lib_eskf.c"
     "$lib/lib_chassis/lib_chassis.c"
     "$lib/lib_chassis_eskf/lib_chassis_eskf.c"

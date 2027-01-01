@@ -20,7 +20,11 @@ cmake --build --preset Release
 主机自检使用 GCC，不需要连接开发板：
 
 ```bash
-bash appdrvlib/tools/test_chassis_eskf.sh
+bash lib/tools/test_chassis_eskf.sh
 bash lib/tools/test_chassis_torque_alloc.sh
+bash BetaRobot/lib/lib_chassis_torque_alloc/tools/test_instances.sh
+bash BetaRobot/lib/lib_motor_dynamics/tools/test_motor_dynamics.sh
+bash BetaRobot/lib/lib_motor_power/tools/test_motor_power.sh
+bash lib/tools/test_mu_id.sh
 bash lib/tools/test_wheel_id.sh  # 需要 Python 3 和 NumPy
 ```

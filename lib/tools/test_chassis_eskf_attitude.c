@@ -11,7 +11,7 @@
 #include <stdio.h>
 #include <string.h>
 
-#include "appdrvlib_chassis_eskf.h"
+#include "chassis_eskf_config.h"
 
 #define TILT_DT 0.002f
 #define TILT_G 9.80665f
@@ -19,10 +19,16 @@
 
 int main(void)
 {
-    APP_DRVLIB_CHASSIS_ESKF_INSTANCE_DEF(tilt_eskf);
-    AppDrvLibChassisEskfConfig_s cfg;
-    AppDrvLibChassisEskfDefaultConfig(&cfg);
-    if (AppDrvLibChassisEskfInit(&tilt_eskf, &cfg) != 0)
+    LIB_CHASSIS_ESKF_INSTANCE_DEF(tilt_eskf, 4, 4);
+    LibChassisConfig_s geometry = {.num = 4};
+    for (int i = 0; i < 4; ++i)
+    {
+        geometry.wheel[i] = (LibChassisWheel_s){.kind = LIB_CHASSIS_WHEEL_RUDDER, .radius = 0.05025f,
+            .x = i == 0 || i == 3 ? 0.1535f : -0.1535f, .y = i < 2 ? 0.1535f : -0.1535f, .roller_angle = M_PI_2};
+    }
+    LibChassisEskfConfig_s cfg = ChassisEskfConfig(&geometry);
+    cfg.gravity_mps2 = TILT_G;
+    if (LibChassisEskfInit(&tilt_eskf, &cfg) != 0)
     {
         fprintf(stderr, "init failed\n");
         return 1;
@@ -36,19 +42,17 @@ int main(void)
     int seed_once = 1;
     for (int k = 0; k < TILT_STEPS; k++)
     {
-        AppDrvLibChassisEskfInput_s in;
-        memset(&in, 0, sizeof(in));
-        in.acc[2] = TILT_G;
-        in.imu_valid = 1u;
-        in.tilt_meas_ok = 1u;
-        in.r_inflate = 1.0f;
-        in.fwd_valid = 0u; /* 不走轮速加速度门控 */
+        const LibImuPreproc_Output_s imu = {.acc = {0, 0, TILT_G}, .valid = 1u, .fresh = 1u,
+            .tilt_meas_ok = 1u, .r_inflate = 1.0f, .dt = TILT_DT};
+        const LibChassisState_s state = {0};
+        const uint8_t valid[4] = {0};
+        LibChassisEskfInput_s in = {.imu = &imu, .chassis_state = &state, .wheel_valid = valid};
         in.has_q_seed = (uint8_t)seed_once;
         in.q_seed = q_seed;
         seed_once = 0;
 
-        AppDrvLibChassisEskfUpdate(&tilt_eskf, &in, TILT_DT);
-        const AppDrvLibChassisEskfData_s d = AppDrvLibChassisEskfGetData(&tilt_eskf);
+        LibChassisEskfUpdate(&tilt_eskf, &in, TILT_DT);
+        const LibChassisEskfData_s d = LibChassisEskfGetData(&tilt_eskf);
         if ((k % 250) == 0 || k == TILT_STEPS - 1)
         {
             printf("t=%.2fs roll=%+.5f pitch=%+.5f norm=%.5f valid=%u upd=%u gate=%u\n", (float)k * TILT_DT, d.euler.roll, d.euler.pitch,

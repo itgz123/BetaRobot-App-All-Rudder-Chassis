@@ -10,14 +10,11 @@ add_executable(${PROJECT_NAME})
 target_sources(${PROJECT_NAME} PRIVATE
     app/app.c                                 # 初始化、周期任务与运行统计
     app_chassis/app_chassis.c                 # 底盘控制、云台通信与遥测
-    app_chassis/wheel_id.c                    # 四轮同步架空辨识，由 app_parameter.h 开关控制
-    app_chassis/mu_id.c                       # 顶墙动摩擦辨识
-    appdrvlib/appdrvlib_chassis_eskf.c         # IMU 与轮速融合观测
-    appdrvlib/appdrvlib_chassis_force_ctrl.c   # 速度指令到车体广义力的闭环控制
-    appdrvlib/appdrvlib_chassis_torque_alloc.c # 最小范数与 SOCP 分配器适配
-    lib/lib_chassis_torque_alloc.c             # 底盘 SOCP 模型，调用框架的通用 IPM
+    app_chassis/chassis_imu.c                 # BMI088 采集、标定和姿态估计
+    app_chassis/chassis_force_ctrl.c          # 指令、闭环控制和载荷转移
+    lib/wheel_id.c                            # 四轮同步架空辨识
+    lib/mu_id.c                               # 顶墙动摩擦辨识
     lib/lib_chassis_jz_id.c                    # 绕 Z 轴转动惯量辨识
-    lib/lib_rls_power.c                        # 功率模型参数辨识
     lib/lib_rls_steer.c                        # 舵向模型参数辨识
 )
 
@@ -26,7 +23,6 @@ target_include_directories(${PROJECT_NAME} PRIVATE
     .           # 硬件定义、控制与 RLS 参数
     app         # 任务接口、跨板消息和 VOFA 配置
     app_chassis # 底盘任务接口
-    appdrvlib   # 观测、力控和分配器适配层
     lib         # 底盘专用算法；通用库由 BetaRobot 添加
 )
 
@@ -54,7 +50,9 @@ betarobot_use(
     LIB_RLS                   # 递推最小二乘辨识
     LIB_CHASSIS_ALL_RUDDER    # 四舵轮几何配置和底盘运动学
     LIB_CHASSIS_ESKF          # 底盘融合观测器
-    LIB_IPM                   # SOCP 力分配使用的原对偶内点法
+    LIB_CHASSIS_TORQUE_ALLOC  # 四轮 SOCP 模型，自动引入 LIB_IPM
+    LIB_MOTOR_DYNAMICS        # 传动摩擦、惯量前馈与外力观测
+    LIB_MOTOR_POWER           # 电机组功率预测与 RLS 辨识
     LIB_MOTOR                 # 电机反馈处理和三级级联 PID
 
     DRV_BMI088                # BMI088 数据采集

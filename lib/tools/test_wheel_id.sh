@@ -6,8 +6,9 @@ trap 'rm -f "$tmp"/{bsp_map.h,drv_bmi088.h,robot_def.h,sim,record.csv}; rmdir "$
 touch "$tmp/bsp_map.h" "$tmp/drv_bmi088.h"
 grep -E '^#define APP_WHEEL_(TORQUE_CONSTANT|GEAR_RATIO) ' robot_def.h > "$tmp/robot_def.h"
 gcc -std=gnu23 -O2 -Wall -Wextra -Werror -DAPP_CHASSIS_WHEEL_ID_ENABLE=1u \
-    -I"$tmp" -I. -Iapp_chassis -IBetaRobot/drv/drv_vofa -IBetaRobot/lib/lib_math \
-    app_chassis/wheel_id.c lib/tools/test_wheel_id.c -lm -o "$tmp/sim"
+    -IBetaRobot/lib/lib_motor_dynamics BetaRobot/lib/lib_motor_dynamics/lib_motor_dynamics.c \
+    -I"$tmp" -I. -Iapp_chassis -Ilib -IBetaRobot/drv/drv_vofa -IBetaRobot/lib/lib_math \
+    lib/wheel_id.c lib/tools/test_wheel_id.c -lm -o "$tmp/sim"
 "$tmp/sim" > "$tmp/record.csv"
 PYTHONPATH=lib/tools python3 -B - "$tmp/record.csv" <<'PY'
 from pathlib import Path

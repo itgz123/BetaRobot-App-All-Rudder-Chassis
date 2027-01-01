@@ -8,7 +8,7 @@
 #include "lib_active_set.h"
 #include "lib_addm.h"
 #endif
-#include "../lib_chassis_torque_alloc.c"
+#include "../../BetaRobot/lib/lib_chassis_torque_alloc/lib_chassis_torque_alloc.c"
 
 enum { CASES = 10000, REPEATS = 7, WARMUP = 200 };
 enum { DENSE, STRUCTURED, PRUNED, SPARSE, IPM_COUNT };
@@ -66,38 +66,38 @@ static LibChassisTorqueAllocInput_s MakeInput(int aggressive)
 }
 
 #ifdef BENCH_EXPERIMENTAL
-static int SolveCone(const float *initial, float *solution, LibActiveSetResult_s *active, LibAddmResult_s *addm)
+static int SolveCone(LtaWorkspace_s *ws, const float *initial, float *solution, LibActiveSetResult_s *active, LibAddmResult_s *addm)
 {
     LibSocpAffine_s equalities[LTA_MAX_EQ] = {0}, bounds[LTA_MAX_INEQ] = {0};
     LibSocpAffine_s friction[4][2] = {0}, power[5] = {0};
     LibSocpCone_s cones[5] = {0};
-    LibSocpProblem_s problem = {.n = LTA_VAR_NUM, .meq = s_lta.eq_num,
+    LibSocpProblem_s problem = {.n = LTA_VAR_NUM, .meq = ws->eq_num,
                                 .eq = equalities, .ineq = bounds, .cones = cones};
     for (int col = 0; col < LTA_VAR_KXY; ++col)
     {
-        problem.diagonal[col] = LTA_JOINT_FORCE_WEIGHT;
+        problem.diagonal[col] = ws->cfg.joint_force_weight;
     }
     problem.diagonal[LTA_VAR_KXY] = 1.0f;
-    problem.diagonal[LTA_VAR_KZ] = s_lta.cfg.joint_yaw_weight;
+    problem.diagonal[LTA_VAR_KZ] = ws->cfg.joint_yaw_weight;
     const float zero[LTA_VAR_NUM] = {0};
-    LtaIpmGrad(&s_lta, zero, problem.linear);
-    for (int row = 0; row < s_lta.eq_num; ++row)
+    LtaIpmGrad(ws, zero, problem.linear);
+    for (int row = 0; row < ws->eq_num; ++row)
     {
-        memcpy(equalities[row].coeff, s_lta.eq_a[row], sizeof(s_lta.eq_a[row]));
-        equalities[row].offset = -s_lta.eq_b[row];
+        memcpy(equalities[row].coeff, ws->eq_a[row], sizeof(ws->eq_a[row]));
+        equalities[row].offset = -ws->eq_b[row];
     }
-    for (int row = 0; row < s_lta.ineq_num; ++row)
+    for (int row = 0; row < ws->ineq_num; ++row)
     {
-        if (s_lta.ineq_type[row] == LTA_INEQ_LINEAR)
+        if (ws->ineq_type[row] == LTA_INEQ_LINEAR)
         {
             LibSocpAffine_s *bound = &bounds[problem.mineq++];
-            bound->coeff[s_lta.ineq_var[row]] = s_lta.ineq_a[row];
-            bound->offset = s_lta.ineq_b[row];
+            bound->coeff[ws->ineq_var[row]] = ws->ineq_a[row];
+            bound->offset = ws->ineq_b[row];
         }
-        else if (s_lta.ineq_type[row] == LTA_INEQ_FRICTION)
+        else if (ws->ineq_type[row] == LTA_INEQ_FRICTION)
         {
-            const int wheel = s_lta.ineq_wheel[row];
-            const float scale = sqrtf(s_lta.ineq_a[row]);
+            const int wheel = ws->ineq_wheel[row];
+            const float scale = sqrtf(ws->ineq_a[row]);
             friction[wheel][0].coeff[wheel] = scale;
             friction[wheel][1].coeff[4 + wheel] = scale;
             cones[problem.ncones++] = (LibSocpCone_s){.dim = 2, .rows = friction[wheel], .axis.offset = 1.0f};
@@ -106,8 +106,8 @@ static int SolveCone(const float *initial, float *solution, LibActiveSetResult_s
         {
             for (int wheel = 0; wheel < 4; ++wheel)
             {
-                power[wheel].coeff[wheel] = 2.0f * sqrtf(s_lta.power_c * s_lta.power_p[wheel]);
-                power[4].coeff[wheel] = -s_lta.power_d * s_lta.power_q[wheel];
+                power[wheel].coeff[wheel] = 2.0f * sqrtf(ws->power_c * ws->power_p[wheel]);
+                power[4].coeff[wheel] = -ws->power_d * ws->power_q[wheel];
             }
             LibSocpCone_s *cone = &cones[problem.ncones++];
             cone->dim = 5;
@@ -120,28 +120,28 @@ static int SolveCone(const float *initial, float *solution, LibActiveSetResult_s
     {
         LibAddmConfig_s admm_config;
         LibAddmDefaultConfig(&admm_config);
-        admm_config.tol = s_lta.cfg.tol;
+        admm_config.tol = ws->cfg.tol;
         return LibAddmSolve(&addm_ws, &admm_config, &problem, initial, solution, addm);
     }
     LibActiveSetConfig_s config;
     LibActiveSetDefaultConfig(&config);
-    config.tol = s_lta.cfg.tol;
+    config.tol = ws->cfg.tol;
     return LibActiveSetSolve(&active_ws, &config, &problem, solution, active);
 }
 #endif
 
-static float Violation(const float *solution)
+static float Violation(LtaWorkspace_s *ws, const float *solution)
 {
     float equalities[LTA_MAX_EQ], inequalities[LTA_MAX_INEQ], jacobian[LTA_MAX_INEQ][LIB_IPM_MAX_VAR];
-    LtaIpmEq(&s_lta, solution, equalities, jacobian);
-    LtaIpmIneq(&s_lta, solution, inequalities, jacobian);
+    LtaIpmEq(ws, solution, equalities, jacobian);
+    LtaIpmIneq(ws, solution, inequalities, jacobian);
     float worst = 0.0f;
-    for (int row = 0; row < s_lta.eq_num; ++row)
+    for (int row = 0; row < ws->eq_num; ++row)
     {
         if (!isfinite(equalities[row])) return INFINITY;
         worst = fmaxf(worst, fabsf(equalities[row]));
     }
-    for (int row = 0; row < s_lta.ineq_num; ++row)
+    for (int row = 0; row < ws->ineq_num; ++row)
     {
         if (!isfinite(inequalities[row])) return INFINITY;
         worst = fmaxf(worst, inequalities[row]);
@@ -149,11 +149,11 @@ static float Violation(const float *solution)
     return worst;
 }
 
-static float Objective(const float *solution)
+static float Objective(LtaWorkspace_s *ws, const float *solution)
 {
     float midpoint[LTA_VAR_NUM], gradient[LTA_VAR_NUM];
     for (int col = 0; col < LTA_VAR_NUM; ++col) midpoint[col] = 0.5f * solution[col];
-    LtaIpmGrad(&s_lta, midpoint, gradient);
+    LtaIpmGrad(ws, midpoint, gradient);
     float value = 0.0f;
     for (int col = 0; col < LTA_VAR_NUM; ++col) value += gradient[col] * solution[col];
     return value;
@@ -166,14 +166,14 @@ static uint64_t NowNs(void)
     return (uint64_t)stamp.tv_sec * 1000000000u + (uint64_t)stamp.tv_nsec;
 }
 
-static void Benchmark(int group, int index, int count)
+static void Benchmark(LtaWorkspace_s *ws, int group, int index, int count)
 {
     const LibChassisTorqueAllocInput_s input = MakeInput(group != 0);
     LibChassisTorqueAllocOutput_s output = {0};
     float initial[LTA_VAR_NUM] = {0};
-    LtaPrepareModel(&input);
-    if (LtaTryMinNormFastPath(&input, &output, initial)) return;
-    if (!LtaBuildEqualities(1u, &input) || !LtaSetEqualityRhs(1u, 0.0f, 0.0f)) abort();
+    LtaPrepareModel(ws, &input);
+    if (LtaTryMinNormFastPath(ws, &input, &output, initial)) return;
+    if (!LtaBuildEqualities(ws, 1u, &input) || !LtaSetEqualityRhs(ws, 1u, 0.0f, 0.0f)) abort();
     uint8_t row_counts[SOLVERS];
     uint64_t elapsed[SOLVERS][REPEATS];
     int status[SOLVERS];
@@ -189,35 +189,35 @@ static void Benchmark(int group, int index, int count)
         for (int turn = 0; turn < count; ++turn)
         {
             const int solver = (index + WARMUP + repeat + turn) % count;
-            s_lta.cfg.use_structured_ipm = (uint8_t)(solver >= STRUCTURED && solver <= SPARSE);
-            s_lta.cfg.prune_redundant_torque_bounds = (uint8_t)(solver == PRUNED || solver == SPARSE);
-            s_lta.cfg.use_sparse_residuals = (uint8_t)(solver == SPARSE);
-            LtaBuildInequalities();
-            row_counts[solver] = s_lta.ineq_num;
+            ws->cfg.use_structured_ipm = (uint8_t)(solver >= STRUCTURED && solver <= SPARSE);
+            ws->cfg.prune_redundant_torque_bounds = (uint8_t)(solver == PRUNED || solver == SPARSE);
+            ws->cfg.use_sparse_residuals = (uint8_t)(solver == SPARSE);
+            LtaBuildInequalities(ws, 0u);
+            row_counts[solver] = ws->ineq_num;
             const uint64_t start = NowNs();
             if (solver < IPM_COUNT)
             {
-                memcpy(s_lta.x, initial, sizeof(initial));
+                memcpy(ws->x, initial, sizeof(initial));
                 iterations[solver] = 0;
-                status[solver] = LtaStageSolve(1u, &iterations[solver]);
+                status[solver] = LtaStageSolve(ws, 1u, &iterations[solver]);
             }
 #ifdef BENCH_EXPERIMENTAL
             else if (solver == ACTIVE_SET)
             {
-                status[solver] = SolveCone(initial, solutions[solver], &active_result, NULL);
+                status[solver] = SolveCone(ws, initial, solutions[solver], &active_result, NULL);
             }
             else
             {
-                status[solver] = SolveCone(initial, solutions[solver], NULL, &addm_result);
+                status[solver] = SolveCone(ws, initial, solutions[solver], NULL, &addm_result);
             }
 #endif
             elapsed[solver][repeat] = NowNs() - start;
-            if (solver < IPM_COUNT) memcpy(solutions[solver], s_lta.x, sizeof(initial));
+            if (solver < IPM_COUNT) memcpy(solutions[solver], ws->x, sizeof(initial));
         }
     }
     if (index < 0) return;
-    s_lta.cfg.prune_redundant_torque_bounds = 0u;
-    LtaBuildInequalities();
+    ws->cfg.prune_redundant_torque_bounds = 0u;
+    LtaBuildInequalities(ws, 0u);
 #ifdef BENCH_EXPERIMENTAL
     iterations[ACTIVE_SET] = active_result.iterations;
     iterations[ADMM] = addm_result.iterations;
@@ -233,16 +233,16 @@ static void Benchmark(int group, int index, int count)
         if (status[solver] == 0)
         {
             LibChassisTorqueAllocOutput_s checked = {0};
-            LtaFillOutput(&input, &checked, solution);
+            LtaFillOutput(ws, &input, &checked, solution);
             float excess_n = 0.0f;
             float excess_nm = 0.0f;
             for (int wheel = 0; wheel < 4; ++wheel)
             {
                 const float force = hypotf(checked.radial_force_n[wheel], checked.lateral_force_n[wheel]);
-                excess_n = fmaxf(excess_n, force - s_lta.fric_radius_n[wheel]);
-                excess_nm = fmaxf(excess_nm, fabsf(checked.wheel_torque_nm[wheel]) - s_lta.cfg.torque_max_nm[wheel]);
+                excess_n = fmaxf(excess_n, force - ws->fric_radius_n[wheel]);
+                excess_nm = fmaxf(excess_nm, fabsf(checked.wheel_torque_nm[wheel]) - ws->cfg.torque_max_nm[wheel]);
             }
-            printf(",%.9g,%.9g,%.9g,%.9g,%.9g,%.9g,%.9g", Violation(solution), Objective(solution),
+            printf(",%.9g,%.9g,%.9g,%.9g,%.9g,%.9g,%.9g", Violation(ws, solution), Objective(ws, solution),
                    checked.k_xy, checked.k_z, excess_n, fmaxf(0.0f, checked.power_w - input.power_limit_w), excess_nm);
         }
         else printf(",nan,nan,nan,nan,nan,nan,nan");
@@ -253,6 +253,8 @@ static void Benchmark(int group, int index, int count)
 
 int main(int argc, char **argv)
 {
+    LibChassisTorqueAllocInstance_s instance;
+    LibChassisTorqueAllocInstance_s *ws = &instance;
     LibChassisTorqueAllocConfig_s config;
     LibChassisTorqueAllocDefaultConfig(&config);
     if (argc >= 2) config.tol = strtof(argv[1], NULL);
@@ -279,8 +281,8 @@ int main(int argc, char **argv)
             config.torque_max_nm[0] = 12.0f * radius;
             config.torque_max_nm[1] = 24.0f * radius;
         }
-        if (LibChassisTorqueAllocInit(&config) != 0) return 1;
-        for (int index = -WARMUP; index < CASES; ++index) Benchmark(group, index, count);
+        if (LibChassisTorqueAllocInit(ws, &config) != 0) return 1;
+        for (int index = -WARMUP; index < CASES; ++index) Benchmark(ws, group, index, count);
     }
     return 0;
 }

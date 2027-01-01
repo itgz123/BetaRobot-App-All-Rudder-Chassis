@@ -41,11 +41,18 @@
 #define APP_RLS_POWER_PARAM_MIN 0.8f
 #define APP_RLS_POWER_PARAM_MAX 1.2f
 
+/* 功率 RLS 遗忘因子、协方差和新息限幅（0 关闭）。 */
+#define APP_RLS_POWER_LAMBDA 0.999f
+#define APP_RLS_POWER_P_INIT 100.0f
+#define APP_RLS_POWER_P_MIN 1.0e-9f
+#define APP_RLS_POWER_P_MAX 1.0e6f
+#define APP_RLS_POWER_INNOVATION_LIMIT_W 0.0f
+
 /*============================================
  *              RLS 归一化尺度
  *============================================*/
 /* 通用 RLS 求解器在归一化参数空间运行；这些是物理量对归一化 θ 的尺度。
- * 原来位于 lib/lib_rls_*.h，现统一放在本头文件，库头只做别名。 */
+ * 功率尺度通过 LibMotorPowerConfig_s 传入，舵向库头使用宏别名。 */
 #define APP_RLS_POWER_KT_SCALE_NM_PER_A APP_RLS_POWER_KT_INIT_NM_PER_A
 #define APP_RLS_POWER_K1_SCALE_W_PER_RADPS APP_RLS_POWER_K1_INIT_W_PER_RADPS
 #define APP_RLS_POWER_K2_SCALE_W_PER_A2 APP_RLS_POWER_K2_INIT_W_PER_A2

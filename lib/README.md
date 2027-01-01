@@ -1,15 +1,40 @@
-# RLS 简单封装（功率/舵向）与底盘专用 SOCP 模型
+# 底盘应用算法与框架接口
 
-> 位置：`lib/`。基于根目录 `BetaRobot/lib/lib_rls` 的通用 RLS。
-> 两个模块已接入 500 Hz 控制任务：每 20ms 调用一次 Update；功率 RLS 当前更新并输出预测，舵向 RLS 的 `update_enable` 暂为 0（搁置）。二者**都不写回控制参数、不进入控制链路**。
-> RLS 调度、更新/预测开关、静态功率标定阈值和归一化尺度统一在 `app_rls_parameter.h`。
-> 原 `lib_rls_chassis`（整车质量/惯量/摩擦 RLS）及 `APP_RLS_CHASSIS_*`、`APP_CHASSIS_FRIC_*` 已删除；`lib_chassis_jz_id` 独立进行逐频等效惯量辨识，见 [调试指南 §9](../docs/tuning_guide.md)。
->
-> 同目录的 `lib_chassis_torque_alloc.c/.h` 是四轮底盘专用 SOCP 模型（10 变量、单次联合目标或三级字典序、摩擦圆/轮端力矩/功率约束）；其通用 IPM 内核在仓库 `BetaRobot/lib/lib_ipm`，本文件只保留底盘建模、等式降秩、快路径和阶段调度。说明见 [lib_chassis_torque_alloc.md](lib_chassis_torque_alloc.md)。
+## 应用专用算法
+
+- [四轮架空辨识](wheel_id.c) 和 [顶墙动摩擦辨识](mu_id.c) 分别使用 `APP_CHASSIS_WHEEL_ID_ENABLE` 和 `APP_CHASSIS_MU_ID_ENABLE` 选择。
+- [轮端参数](wheel_id_parameter.h) 保存四轮惯量、正反向两段摩擦、外力观测滤波参数和轮端前馈投影。
+- [可输出度](wheel_availability.h) 根据单轮外力和轮心速度残差调整有效摩擦半径、重分配权重和前馈。
+- [舵向 RLS](lib_rls_steer.c) 与 [整车 Jz 辨识](lib_chassis_jz_id.c) 使用本车的控制和采样约定。
+
+## 观测与控制
+
+[底盘任务](../app_chassis/app_chassis.c) 依次读取 [BMI088 姿态](../app_chassis/chassis_imu.c)、更新 [融合 ESKF](../BetaRobot/lib/lib_chassis_eskf/README.md)、执行 [闭环力控](../app_chassis/chassis_force_ctrl.c)，最后调用力矩分配库并检查输出。运动学、融合和 SOCP 共用轮序 LF、LB、RB、RF 和同一份几何配置。
+
+`APP_CHASSIS_CONTROL_OBS_SOURCE` 默认选融合结果。独立模式使用 IMU 姿态、机体系角速度及轮速正解。融合输出中的 `fn_dynamic` 为静态载荷乘以置信度，供诊断。SOCP 使用闭环控制器的静态载荷与加速度载荷转移，再按可输出度调整摩擦圆。
+
+| 调试变量 | 内容 |
+|---|---|
+| `s_bmi088_eskf.data` | 独立姿态、陀螺及加速度 |
+| `s_chassis_state` | 当前轮速、舵角 |
+| `g_chassis_eskf.data` | 融合姿态与速度、各轮残差和置信度 |
+| `s_feedback` | 本拍选用的反馈 |
+| `s_chassis_force_ctrl.data` | 广义力、前馈和法向载荷 |
+| `s_socp_out_latest`、`s_alloc_ok` | 原始求解结果和输出许可 |
+
+在应用根目录运行 `bash lib/tools/test_chassis_eskf.sh` 验证融合和倾角收敛。观测帧通道布局见 `ChassisVofaEstimateSend`，分析工具在 [tools](tools)。
+
+## 框架库
+
+- [四轮 SOCP 分配器](../BetaRobot/lib/lib_chassis_torque_alloc/README.md) 根据轮荷、舵角、力矩与功率约束分配轮力。
+- [电机动力学](../BetaRobot/lib/lib_motor_dynamics/README.md) 计算分段摩擦、惯量前馈与外力。轮位标定和车体加速度投影留在 [wheel_id_parameter.h](wheel_id_parameter.h)。
+- [电机功率](../BetaRobot/lib/lib_motor_power/README.md) 计算功率并辨识参数。应用传入四轮电流、转速和超电功率，辨识结果参与 SOCP 功率约束。
+
+RLS 调度、门控、标定窗口和归一化尺度见 `app_rls_parameter.h`。逐频惯量辨识见 [调试指南](../docs/tuning_guide.md)。
 
 | 模块 | RLS 辨识 | 先手填/不参与 RLS | 需要的数据 |
 |---|---|---|---|
-| `lib_rls_power` | `Kt_w`、`k1`、`k2` | `k3_idle`（启动静止自动标定）、初始物理值、RLS 参数、`update_enable` | 超容功率（只含 4 轮向）、4 轮向电流/速度 |
+| `lib_motor_power` | `Kt_w`、`k1`、`k2` | `k3_idle`（启动静止自动标定）、初始物理值、RLS 参数、`update_enable` | 超容功率（只含 4 轮向）、4 轮向电流/速度 |
 | `lib_rls_steer` | 4 路舵向各自的 `J`、`B`、`Fc` | `Kt_steer`、`bias`、初始值、alpha 由调用方提供 | 4 个舵电机的电流、速度、角加速度 |
 
 ## 模型
@@ -24,16 +49,8 @@ Kt_steer·I - bias = J·alpha + B·omega + Fc·sign(omega)
 
 ## 接口
 
-每个模块都有：
+功率模型用 `LIB_MOTOR_POWER_INSTANCE_DEF` 分配实例，由应用填写 `LibMotorPowerConfig_s`，依次调用 `LibMotorPowerInit`、`LibMotorPowerUpdate`。舵向模型沿用 `LibRlsSteer` 系列接口。当前功率拟合开启，舵向拟合关闭。
 
-```c
-LibRls<Type>DefaultConfig(&cfg);   /* 先填默认值 */
-LibRls<Type>Init(&cfg);            /* 0 成功；-1 配置/solver 非法 */
-LibRls<Type>Update(&in, &out);     /* 每拍调用，输出预测和当前参数 */
-LibRls<Type>Reset();               /* 恢复初值 */
-```
-
-- 库默认 `update_enable=0`；当前 app 用 `APP_RLS_*_UPDATE_ENABLE` 配置：功率=1，舵向=0。拟合参数只写入 RLS 输出结构，未接控制/前馈。
 - 输入 `valid` / `valid_mask` 由调用方做新鲜度、反馈、激励、打滑、饱和、换向等门控；模块不替你判断样本是否可辨识。
 - 模块内部不做低通滤波；app 当前用 `acc_filt`、steer 预测 LPF 等已有滤波量输入，功率 RLS 直接用超容负载功率和 4 轮原始电流/速度。
 - 超容 `chassis_power_w` 只测 4 个轮向电机（规则只限制这 4 个），功率 RLS 不使用舵向电流/速度。
@@ -53,7 +70,7 @@ LibRls<Type>Reset();               /* 恢复初值 */
 
 - `ChassisRlsInit()` 在 `AppChassisInit()` 末尾初始化功率/舵向 2 个 RLS，`update_enable` 取 `app_rls_parameter.h`（功率=1、舵向=0），初始值取现有功率/舵向参数；
 - `ChassisRlsUpdate()` 在控制任务中每 20ms 运行一次，功率 RLS 只在超容反馈时间戳更新时拟合并输出预测；舵向 RLS 用当前反馈；
-- 控制帧/观测器帧不受 RLS 参数影响；
+- 功率模型的最新参数用于后续控制拍，舵向模型仅供诊断；
 - RLS 数据通过 67ch RLS VOFA 帧输出（`APP_CHASSIS_VOFA_FRAME_SELECT=RLS`）：
   - CH1~4 功率 Kt_w/k1/k2/k3（k3 为手动静态项）；
   - CH5~10 整车 Jz/尺度离线诊断：w_cmd、w_fb、w_imu、w_fwd、Mz_actual、Mz_cmd；

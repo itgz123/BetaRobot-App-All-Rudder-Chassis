@@ -98,7 +98,7 @@
 
 | 信号 | 固件来源 | 当前控制 VOFA（CONTROL） | 当前观测器 VOFA（OBSERVER） | 对 RLS 的状态 |
 |---|---|---|---|---|
-| 请求/分配广义力 W=(Fx,Fy,Mz) | `AppDrvLibChassisForceCtrlData_s`（请求 W）+ `AppDrvLibChassisAllocatorData_s`（分配结果） | CH1~3；CH25~40 分配力矩/侧向力 | 不直接有 | 可用作控制参考；**不是实测 W**，摩擦/惯量 RLS 的 y 不能用它替代实测 |
+| 请求/分配广义力 W=(Fx,Fy,Mz) | `ChassisForceCtrlData_s`（请求 W）+ `LibChassisTorqueAllocOutput_s`（分配结果） | CH1~3；CH25~40 分配力矩/侧向力 | 不直接有 | 可用作控制参考；**不是实测 W**，摩擦/惯量 RLS 的 y 不能用它替代实测 |
 | 逐轮驱动电机转速/电流/扭矩/温度 | `g_chassis_wheel_data`（`DrvDJIMotorBroadcastData_s`） | 不直接有 | 只有轮速正解 CH32~35 等；无电流/扭矩/温度 | 固件可用，**需加日志**；Kt/方向/轮径要先确认 |
 | 舵向角度 | `g_steer_joint_rad`、`obs` | CH21~24（分配用预测舵角） | CH36~39（实测舵角） | 可用；注意控制和观测的“预测/实测”含义不同 |
 | 舵向转速/电流/温度 | `g_chassis_steer_data` / `g_steer_current` 等 | 不直接有 | 未全部记录 | 固件可用，需加日志；用于舵向摩擦/预测辨识 |

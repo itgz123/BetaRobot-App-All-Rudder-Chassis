@@ -189,7 +189,7 @@ $$
 
 ## 6. 500 Hz 工程接入清单
 
-当前 `app_chassis/app_chassis.c` 中观测和 SOCP 并行计算为 500 Hz，实际下发仍由 100 Hz 最小范数控制器负责。先保留该隔离；沿 `ChassisObserverUpdate` → `ChassisForceControl` → `ChassisSocpSolve` 传递同拍快照。在 app 层决定物理方向和牛顿单位的上下限，`lib/lib_chassis_torque_alloc.c` 只负责执行约束。
+当前 `app_chassis/app_chassis.c` 中观测和 SOCP 并行计算为 500 Hz，实际下发仍由 100 Hz 最小范数控制器负责。先保留该隔离；沿 `ChassisObserverUpdate` → `ChassisForceControl` → `ChassisSocpSolve` 传递同拍快照。在 app 层决定物理方向和牛顿单位的上下限，`BetaRobot/lib/lib_chassis_torque_alloc/lib_chassis_torque_alloc.c` 只负责执行约束。
 
 ```text
 对齐融合速度、实测舵角、舵速、轮载、电流和实际下发参考

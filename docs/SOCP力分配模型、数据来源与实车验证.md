@@ -24,7 +24,7 @@
 | 2 | RB 右后 | −0.1535 | −0.1535 | 3 | 4.6947484 |
 | 3 | RF 右前 | +0.1535 | −0.1535 | 4 | 1.55929148 |
 
-四轮轮向方向均为 +1，舵向方向均为 −1。`robot_def.h` 的 ID 宏为 1/2/3/4，部分旧注释为 4/2/1/3，以上按宏列出，仍需按实车接线核实。`ChassisKinematicsInit` → `LibChassisAllRudderInit` → `AppDrvLibChassisTorqueAllocInit` 将位置、半径复制到求解器。
+四轮轮向方向均为 +1，舵向方向均为 −1。`robot_def.h` 的 ID 宏为 1/2/3/4，部分旧注释为 4/2/1/3，以上按宏列出，仍需按实车接线核实。`ChassisKinematicsInit` → `LibChassisAllRudderInit` → `ChassisSocpInit` 将位置、半径复制到求解器。
 
 10 个物理变量为四轮接地纵向力 $F_{ri}$（沿轮面滚动方向）、四轮侧向力 $F_{ti}$（滚动方向左转 90°）、平动实现比例 $k_{xy}$ 和横摆实现比例 $k_z$。两种力均以 N 表示。求解器内部将 8 个力除以 $F_0$。接地轮矩 $\tau_i=R_iF_{ri}$，**没有独立的侧向力执行器**。
 
@@ -60,11 +60,11 @@ $$
 \end{aligned}}
 $$
 
-另有 $0\le k_{xy},k_z\le1$。平动两轴共用一个比例，不改变目标平动力方向。零载荷、零驱动能力和功率预算耗尽等情况另加固定零力等式。实现：`lib/lib_chassis_torque_alloc.c` 的 `LtaBuildEqualities`、`LtaPrepareModel`。
+另有 $0\le k_{xy},k_z\le1$。平动两轴共用一个比例，不改变目标平动力方向。零载荷、零驱动能力和功率预算耗尽等情况另加固定零力等式。实现：`BetaRobot/lib/lib_chassis_torque_alloc/lib_chassis_torque_alloc.c` 的 `LtaBuildEqualities`、`LtaPrepareModel`。
 
 ### 2.1 期望广义力从哪里来
 
-`app_chassis/app_chassis.c` 的 `AppChassisRun` 从 CAN2 获取云台速度、模式和 DM4310 位置。`appdrvlib/appdrvlib_chassis_force_ctrl.c` 的 `AppDrvLibChassisForceCtrlUpdateCommands` 用云台相对角 $\psi=\operatorname{wrap}(position-offset)$ 把平动指令旋转到车体系，得到限速前的平动目标。
+`app_chassis/app_chassis.c` 的 `AppChassisRun` 从 CAN2 获取云台速度、模式和 DM4310 位置。`app_chassis/chassis_force_ctrl.c` 的 `ChassisForceCtrlUpdateCommands` 用云台相对角 $\psi=\operatorname{wrap}(position-offset)$ 把平动指令旋转到车体系，得到限速前的平动目标。
 
 $$
 \begin{bmatrix}v_x^{cmd}\\v_y^{cmd}\end{bmatrix}_{\rm prelimit}=
@@ -72,7 +72,7 @@ $$
 \begin{bmatrix}v_x^{gimbal}\\v_y^{gimbal}\end{bmatrix}.
 $$
 
-NORMAL/HOLE 用角度外环（$K_p=2$）加云台角速度前馈；GYRO 用设定自转角速度；FREE 设为 0；STOP、通信失效或云台角无效时禁止力控。`appdrvlib/appdrvlib_chassis_eskf.c` 选择融合 ESKF 的 $v_x,v_y,\omega_z$、负的 Euler pitch 和 Euler roll。融合无效时控制反馈置零，不自动切独立正解；分析必须检查有效位。
+NORMAL/HOLE 用角度外环（$K_p=2$）加云台角速度前馈；GYRO 用设定自转角速度；FREE 设为 0；STOP、通信失效或云台角无效时禁止力控。`app_chassis/app_chassis.c` 选择融合 ESKF 的 $v_x,v_y,\omega_z$、负的 Euler pitch 和 Euler roll。融合无效时控制反馈置零，不自动切独立正解；分析必须检查有效位。
 
 普通模式每 2 ms 更新速度目标。平动目标限于额定轮端线速，横摆上限扣除上一拍实测平动速度占用的轮速。舵角逆解和速度 PID 共享限速后的指令，平动松杆时目标直接归零。见 [调参指南 §6.1](tuning_guide.md#61-当前力控结构理解后再调)。
 
@@ -102,7 +102,7 @@ $$
 
 ### 3.1 电机力矩
 
-[四轮参数](../app_chassis/wheel_id_parameter.h) 保留各轮原辨识惯量，双向摩擦使用[四轮同步架空复测](四轮架空辨识.md)中固定惯量后的拟合值。正常力控使用当前有符号轮速选择库仑与黏性系数，反转时也填正幅值。按本拍分配舵角将限幅、低通后的指令加速度投影到各轮滚动方向。令 $a_x,a_y,\alpha_z$ 分别为控制器的 ax_cmd、ay_cmd、alpha_cmd。
+[四轮参数](../lib/wheel_id_parameter.h) 保留各轮原辨识惯量，双向摩擦使用[四轮同步架空复测](四轮架空辨识.md)中固定惯量后的拟合值。正常力控使用当前有符号轮速选择库仑与黏性系数，反转时也填正幅值。按本拍分配舵角将限幅、低通后的指令加速度投影到各轮滚动方向。令 $a_x,a_y,\alpha_z$ 分别为控制器的 ax_cmd、ay_cmd、alpha_cmd。
 
 $$
 \alpha_i=\frac{(a_x-y_i\alpha_z)c_i+(a_y+x_i\alpha_z)s_i}{R_i},\qquad
@@ -166,7 +166,7 @@ $$
 | $K_3$ | 4.237813 W | 启动静态标定，整车只加一次 |
 | $P_{max}$ | **70 / 170 W** | 裁判预算 75 W，额外功率档增加 100 W，统一预留 5 W。按云台 `mode_boost` bit3 切换，发给超电的裁判输入预算保持 75 W |
 
-`app_rls_parameter.h`、`ChassisRlsUpdate`、`lib/lib_rls_power.c`：用四个电机的实测电流和电机侧转速组成 $[\sum I_i\omega_{mi},\sum|\omega_{mi}|,\sum I_i^2]$，拟合超电 `chassis_power_w` 减 $K_3$。静态标定要求四轮电流绝对值不超过 0.3 A、转速绝对值不超过 0.5 rad/s、反馈有效，取 50 次平均（约 1 s，不保证是 50 个不同的超电帧）。在线更新还要求底盘使能、轮反馈新鲜、超电协议有效且 DCDC 开、新超电帧、静态标定完成、RLS 未冻结。
+`app_rls_parameter.h`、`ChassisRlsUpdate`、`BetaRobot/lib/lib_motor_power/lib_motor_power.c`：用四个电机的实测电流和电机侧转速组成 $[\sum I_i\omega_{mi},\sum|\omega_{mi}|,\sum I_i^2]$，拟合超电 `chassis_power_w` 减 $K_3$。静态标定要求四轮电流绝对值不超过 0.3 A、转速绝对值不超过 0.5 rad/s、反馈有效，取 50 次平均（约 1 s，不保证是 50 个不同的超电帧）。在线更新还要求底盘使能、轮反馈新鲜、超电协议有效且 DCDC 开、新超电帧、静态标定完成、RLS 未冻结。
 
 `ChassisForceControl` 和 `LtaPreparePower` 使用当拍已有参数。$K_t>10^{-6}$ 且其余系数非负时请求启用，库另查有限性；未要求 RLS 刚更新或已标定。冻结时可能沿用旧参数。未启用时不加功率行；可用预算不超过 $10^{-6}$ W 时保守固定影响功率的驱动力为零。若基础损耗已超限，零力也不能保证总功率合规，须单列。
 
@@ -276,7 +276,7 @@ CSV `I0` 为发送时 DWT 时间戳（µs），`I1… I118` 对应 CH1…118。�
 
 在同一次运行的连续记录中，整拍超时率可按 ΔCH80 / (4 × ΔCH67) 计算。CH79 每四拍只采样一次，无法据此确定所有拍的最大耗时。旧版 87 通道日志的前 2、3 拍状态在 CH84、85，104、156 通道日志的前 2、3 拍状态在 CH103、104。旧版 93、102 通道日志 CH89–92 对应单向评分，CH8–11 含置信度乘子。
 
-[轮端动量观测](../app_chassis/wheel_force_observer.h) 在普通控制下每拍用于双向评分。按每个轮向电机的 CAN 反馈时间戳计算 $u=G K_t I-\tau_{loss}(\omega)$，$I$ 来自 CH47–50 同源的实测电流，$K_t=0.02$ N·m/A。使用各轮辨识的正反向库仑、黏性摩擦和轮端惯量。以 $T=20$ ms 做一阶低通，合并力矩积分和角动量变化得到
+[轮端动量观测](../BetaRobot/lib/lib_motor_dynamics/lib_motor_dynamics.c) 在普通控制下每拍用于双向评分。按每个轮向电机的 CAN 反馈时间戳计算 $u=G K_t I-\tau_{loss}(\omega)$，$I$ 来自 CH47–50 同源的实测电流，$K_t=0.02$ N·m/A。使用各轮辨识的正反向库仑、黏性摩擦和轮端惯量。以 $T=20$ ms 做一阶低通，合并力矩积分和角动量变化得到
 
 $$
 \hat F_k=\frac{T\hat F_{k-1}+[\tfrac12(u_k+u_{k-1})\Delta t-J(\omega_k-\omega_{k-1})]/R}{T+\Delta t}.
@@ -322,7 +322,7 @@ CH65：bit0–2 模式（0 STOP、1 NORMAL、2 GYRO、3 HOLE、4 FREE）；3–1
 
 ### 低负载空转与可输出度
 
-[四轮可输出度](../app_chassis/wheel_availability.h) 在普通控制下每拍使用本轮 CAN 反馈和当前 ESKF 后验速度。令 $e_i$ 为 $\max(0,|R\omega_i|-|v_{proj,i}|)$ 的 20 ms 一阶低通结果。与轮端外力使用相同的反馈时间步长，重复帧保持。每四拍只发送最新结果，不能直接用 125 Hz 日志重做完整的 500 Hz 滤波。可用 CH85–88 和 CH68–71 逐帧复核以下公式，其中 $\operatorname{sat}$ 截断至 $[0,1]$。
+[四轮可输出度](../lib/wheel_availability.h) 在普通控制下每拍使用本轮 CAN 反馈和当前 ESKF 后验速度。令 $e_i$ 为 $\max(0,|R\omega_i|-|v_{proj,i}|)$ 的 20 ms 一阶低通结果。与轮端外力使用相同的反馈时间步长，重复帧保持。每四拍只发送最新结果，不能直接用 125 Hz 日志重做完整的 500 Hz 滤波。可用 CH85–88 和 CH68–71 逐帧复核以下公式，其中 $\operatorname{sat}$ 截断至 $[0,1]$。
 
 $$
 q_i=1-\operatorname{sat}\left(\frac{e_i-0.15}{0.35}\right)

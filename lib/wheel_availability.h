@@ -2,7 +2,7 @@
 #define APP_CHASSIS_WHEEL_AVAILABILITY_H
 
 #include "app_parameter.h"
-#include "wheel_force_observer.h"
+#include "wheel_id_parameter.h"
 
 /* q 保留单向评分用于对照，控制使用 control_q。1 表示缺少降权证据。 */
 typedef struct
@@ -42,7 +42,7 @@ static inline float WheelAvailabilityRisk(float residual_mps, float force_n, flo
     return speed * load;
 }
 
-static inline void WheelAvailabilityObserve(WheelAvailability *s, const WheelForceObserver *force,
+static inline void WheelAvailabilityObserve(WheelAvailability *s, const LibMotorLoadObserver_s *force,
                                             float radius_m, float projected_mps, bool projection_valid)
 {
     const uint64_t stamp = force->timestamp_us;
@@ -106,7 +106,7 @@ static inline void WheelAvailabilityApplyDrive(WheelAvailability *w, float rim_m
 /* 两个独立参考。S1 取第二小速度残差，S2 取第二大外力幅值。
  * S2 只抑制低于 LOAD_HI 的轮，提供参考的两轮都必须超过 LOAD_HI。 */
 static inline float WheelAvailabilityCompare(WheelAvailability wheels[APP_WHEEL_NUM],
-                                             const WheelForceObserver forces[APP_WHEEL_NUM])
+                                             const LibMotorLoadObserver_s forces[APP_WHEEL_NUM])
 {
     float first = APP_CHASSIS_WHEEL_PEER_HI_MPS;
     float second = first;

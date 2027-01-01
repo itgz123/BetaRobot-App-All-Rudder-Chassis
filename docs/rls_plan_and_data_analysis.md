@@ -12,7 +12,7 @@
 |---|---|---:|---|
 | 调参 | `调参` | 117 | 已单独开 `## 调参` 标题；PID、滤波、ESKF 噪声、限幅、阈值等 |
 | 辨识 | `辨识` | 8 | 离线实验 + VOFA + PC 脚本；包括 IMU 零偏/温漂、`CHASSIS_CG_HEIGHT` 等 |
-| 功率 RLS | `调参`（`APP_RLS_POWER_*`） | 16 | `lib_rls_power` 已建；宏在 app_rls_parameter.h，当前仍归调参；数据/4 已收敛 |
+| 功率 RLS | `调参`（`APP_RLS_POWER_*`） | 16 | `lib_motor_power` 已建；宏在 app_rls_parameter.h，当前仍归调参；数据/4 已收敛 |
 | 整车 RLS（已删除） | — | 0 | `lib_rls_chassis`、`APP_RLS_CHASSIS_*`、`APP_CHASSIS_FRIC_*` 已删除；整车 Jz 改逐频辨识 |
 | 舵向 RLS | `舵向rls` | 6 | `lib_rls_steer` 已建；6 个 `APP_STEER_PREDICT_*` 已从 `调参`/`优化算法设置` 移入；J/B/Fc 在模块配置中，尚未写成 robot/app 宏 |
 | 官方手册 | `官方手册` | 6 | 轮向 Kt=0.02、舵向 Kt=0.741，以及 M3508 20A/9400/9085rpm、GM6020 320rpm；按你的计划先用手册值 |
@@ -171,7 +171,7 @@ J_s·alpha + B_s·omega + Fc_s·sign(omega) + T_load ≈ Kt_s·I_s
 
 | 文件 | 模型/拟合参数（RLS） | 手动填写 |
 |---|---|---|
-| [lib_rls_power.h](../lib/lib_rls_power.h) | `Kt_w`、`k1`、`k2` | `k3_idle` 自动静态标定、初始物理值、update 门控；超容功率只含 4 轮向 |
+| [lib_motor_power.h](../BetaRobot/lib/lib_motor_power/lib_motor_power.h) | `Kt_w`、`k1`、`k2` | `k3_idle` 自动静态标定、初始物理值、update 门控；超容功率只含 4 轮向 |
 | [lib_rls_steer.h](../lib/lib_rls_steer.h) | 4 路舵向各自 `J、B、Fc` | `Kt_steer`、`bias`、初始值；alpha 由调用方差分/滤波提供 |
 
 - 两个模块都用现有 `BetaRobot/lib/lib_rls` 求解器，静态分配、无 malloc；库默认 `update_enable=0`。当前由 `app_rls_parameter.h` 配置：功率 RLS 更新=1，舵向 RLS 更新=0（暂搁置）。
